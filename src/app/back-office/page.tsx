@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
@@ -5,6 +6,8 @@ import { WorkspaceShell } from '@/components/workspace/shell';
 import { Icon } from '@/components/workspace/icon';
 import { bookingData } from '@/modules/bookings/fields';
 import styles from './back-office.module.css';
+
+export const metadata: Metadata = { title: 'BO' };
 
 interface SearchParams {
   tab?: string;
@@ -52,6 +55,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
       )
     `)
     .eq('branch_id', branchId)
+    .is('deleted_at', null)
     .in('state', ['bo_review', 'allocated'])
     .order('updated_at', { ascending: false });
 

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
@@ -5,6 +6,8 @@ import { WorkspaceShell } from '@/components/workspace/shell';
 import { Icon } from '@/components/workspace/icon';
 import { bookingData } from '@/modules/bookings/fields';
 import styles from './accessories.module.css';
+
+export const metadata: Metadata = { title: 'Accessories' };
 
 interface SearchParams {
   tab?: string;
@@ -63,6 +66,7 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
       )
     `)
     .eq('branch_id', branchId)
+    .is('deleted_at', null)
     .order('updated_at', { ascending: false });
 
   if (error) throw new Error('Accessories queue unavailable');

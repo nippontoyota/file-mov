@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireSales, bookingSuggestions } from '@/modules/bookings/session';
@@ -5,6 +6,8 @@ import { generateSampleBookingData } from '@/modules/bookings/fields';
 import { WorkspaceShell } from '@/components/workspace/shell';
 import { DraftEditor } from '@/components/bookings/draft-editor';
 import styles from '@/components/bookings/booking.module.css';
+
+export const metadata: Metadata = { title: 'New Booking' };
 
 export default async function NewBooking({ searchParams }: { searchParams: Promise<{ test?: string; as?: string }> }) {
   const params = await searchParams;

@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
 import { requireSales } from '@/modules/bookings/session';
@@ -9,6 +10,21 @@ import { ActionForm } from '@/components/action-form';
 import { createTestBooking } from '@/modules/bookings/actions';
 import { DeleteBookingButton } from '@/components/bookings/delete-booking-button';
 import styles from '@/components/bookings/booking.module.css';
+
+export async function generateMetadata({ searchParams }: { searchParams: Promise<{ as?: string }> }): Promise<Metadata> {
+  const params = await searchParams;
+  if (params.as) {
+    return { title: params.as.toUpperCase() };
+  }
+  try {
+    const session = await requireSales();
+    const role = session.memberships[0]?.role || 'SO';
+    return { title: role };
+  } catch {
+    return { title: 'SO' };
+  }
+}
+
 export default async function Bookings({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; search_by?: string; as?: string }> }) {
   const params = await searchParams;
   const asParam = params.as || '';
@@ -21,9 +37,6 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
   const result = await query;
   if(result.error) throw new Error('Booking list unavailable');
   const canCreate=session.memberships.some(m=>m.role==='SO');
-  const isSO = session.memberships.some(m => m.role === 'SO');
-  const isTL = session.memberships.some(m => m.role === 'TL');
-  const isSM = session.memberships.some(m => m.role === 'SM');
   const asQuery = asParam ? `?as=${asParam}` : '';
   const title=session.memberships.some(m=>m.role==='BO') ? 'Back Office files' :
     session.memberships.some(m=>m.role==='Insurance') ? 'Insurance files' :
@@ -32,18 +45,6 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
     session.memberships.some(m=>m.role==='SM') ? 'Branch bookings' :
     session.memberships.some(m=>m.role==='TL') ? 'Team bookings' : 'My bookings';
   return <WorkspaceShell {...session} page="bookings">
-    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '20px', padding: '10px 14px', background: '#ffffff', border: '1px solid var(--line)', borderRadius: '8px', fontSize: '13px' }}>
-      <span style={{ fontWeight: 600, color: 'var(--muted)' }}>Tab Role:</span>
-      <Link href="/bookings?as=so" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isSO ? 'var(--red)' : '#f1f5f9', color: isSO ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>SO (Sales Officer)</Link>
-      <Link href="/bookings?as=tl" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isTL ? 'var(--red)' : '#f1f5f9', color: isTL ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>TL (Team Leader)</Link>
-      <Link href="/bookings?as=sm" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isSM ? 'var(--red)' : '#f1f5f9', color: isSM ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>SM (Sales Manager)</Link>
-      <Link href="/cashier" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Cashier Desk</Link>
-      <Link href="/back-office" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Back Office Desk</Link>
-      <Link href="/insurance" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Insurance Desk</Link>
-      <Link href="/accounts" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Accounts Desk</Link>
-      <Link href="/accessories" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Accessories Desk</Link>
-      <Link href="/security" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Security Desk</Link>
-    </div>
     <div className={styles.pageHeader}>
       <div><span className={styles.eyebrow}>Sales & Fulfilment / Customer files</span><h1>{title}</h1><p>Saved booking details for your assigned scope.</p></div>
       {canCreate && <div className={styles.actionsGroup}>

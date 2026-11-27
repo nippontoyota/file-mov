@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { randomUUID } from "node:crypto";
 import { requireAdmin } from "@/modules/identity/session";
 import { changeMembership, createStaffAccount, finishStaffAccount, createStaffTeam } from "@/modules/identity/actions";
@@ -8,6 +9,8 @@ import { WorkspaceShell } from "@/components/workspace/shell";
 import { Icon } from "@/components/workspace/icon";
 import { roles } from "@/components/workspace/roles";
 import styles from "@/components/workspace/workspace.module.css";
+
+export const metadata: Metadata = { title: "Admin" };
 
 const actionLabels: Record<string, string> = {
   "booking.draft_created": "Booking draft created", "booking.draft_updated": "Booking draft updated",

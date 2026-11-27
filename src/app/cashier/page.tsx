@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -9,6 +10,8 @@ import { verifyPayment } from '@/modules/cashier/actions';
 import { bookingData } from '@/modules/bookings/fields';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import styles from './cashier.module.css';
+
+export const metadata: Metadata = { title: 'Cashier' };
 
 const methods = [
   { key: 'card', label: 'Card', icon: 'card' as IconName, sub: 'POS Debit & Credit' },
@@ -32,13 +35,16 @@ export default async function CashierPage({ searchParams }: { searchParams: Prom
 
   const { data: payments, error } = await session.client
     .from('booking_payments')
-    .select('id,booking_id,amount,payment_method,payment_type,reference_no,proof_document_id,status,receipt_no,verified_at,created_at,bookings(customer_id,data),booking_documents(id,filename,status)')
+    .select('id,booking_id,amount,payment_method,payment_type,reference_no,proof_document_id,status,receipt_no,verified_at,created_at,bookings(customer_id,data,deleted_at),booking_documents(id,filename,status)')
     .eq('branch_id', branchId)
     .order('created_at', { ascending: false });
 
   if (error) throw new Error('Cashier payments queue unavailable');
 
-  const allPayments = payments || [];
+  const allPayments = (payments || []).filter(p => {
+    const booking = p.bookings as { customer_id: string | null; data: unknown; deleted_at: string | null } | null;
+    return booking && !booking.deleted_at;
+  });
 
   // Compute metrics per payment method
   const stats = Object.fromEntries(methods.map(m => {
