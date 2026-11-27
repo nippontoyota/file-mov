@@ -12,6 +12,15 @@ import styles from "./workspace.module.css";
 type Session = Awaited<ReturnType<typeof requireStaff>>;
 export function WorkspaceShell({ profile, memberships, page, children }: Pick<Session, "profile" | "memberships"> & { page: "workspace" | "staff" | "bookings" | "cashier" | "back-office" | "insurance" | "accounts" | "accessories" | "security"; children: ReactNode }) {
   const canCreateBooking = memberships.some(m => m.role === "SO");
+  const isCashier = memberships.some(m => m.role === "Cashier" || m.role === "Admin");
+  const isBO = memberships.some(m => m.role === "BO" || m.role === "Admin");
+  const isInsurance = memberships.some(m => m.role === "Insurance" || m.role === "Admin");
+  const isAccounts = memberships.some(m => m.role === "Accounts" || m.role === "Admin");
+  const isAccessories = memberships.some(m => m.role === "Accessories" || m.role === "Admin");
+  const isSecurity = memberships.some(m => m.role === "Security" || m.role === "Admin");
+  const isAdmin = memberships.some(m => m.role === "Admin");
+  const hasDesks = isCashier || isBO || isInsurance || isAccounts || isAccessories || isSecurity;
+
   const bookingLabel = memberships.some(m => m.role === "BO") ? "Back Office files" :
     memberships.some(m => m.role === "Insurance") ? "Insurance files" :
     memberships.some(m => m.role === "Accounts") ? "Accounts files" :
@@ -31,16 +40,24 @@ export function WorkspaceShell({ profile, memberships, page, children }: Pick<Se
       <Link href="/bookings" aria-current={page === "bookings" ? "page" : undefined}><Icon name="folder" />{bookingLabel}</Link>
       {canCreateBooking && <Link href="/bookings/new"><Icon name="document" />New booking</Link>}
 
-      <p className={styles.navLabel}>Departmental Desks</p>
-      <Link href="/cashier" aria-current={page === "cashier" ? "page" : undefined}><Icon name="wallet" />Cashier desk</Link>
-      <Link href="/back-office" aria-current={page === "back-office" ? "page" : undefined}><Icon name="car" />Back Office desk</Link>
-      <Link href="/insurance" aria-current={page === "insurance" ? "page" : undefined}><Icon name="shield" />Insurance desk</Link>
-      <Link href="/accounts" aria-current={page === "accounts" ? "page" : undefined}><Icon name="card" />Accounts desk</Link>
-      <Link href="/accessories" aria-current={page === "accessories" ? "page" : undefined}><Icon name="tools" />Accessories desk</Link>
-      <Link href="/security" aria-current={page === "security" ? "page" : undefined}><Icon name="shield" />Security desk</Link>
+      {hasDesks && (
+        <>
+          <p className={styles.navLabel}>Departmental Desks</p>
+          {isCashier && <Link href="/cashier" aria-current={page === "cashier" ? "page" : undefined}><Icon name="wallet" />Cashier desk</Link>}
+          {isBO && <Link href="/back-office" aria-current={page === "back-office" ? "page" : undefined}><Icon name="car" />Back Office desk</Link>}
+          {isInsurance && <Link href="/insurance" aria-current={page === "insurance" ? "page" : undefined}><Icon name="shield" />Insurance desk</Link>}
+          {isAccounts && <Link href="/accounts" aria-current={page === "accounts" ? "page" : undefined}><Icon name="card" />Accounts desk</Link>}
+          {isAccessories && <Link href="/accessories" aria-current={page === "accessories" ? "page" : undefined}><Icon name="tools" />Accessories desk</Link>}
+          {isSecurity && <Link href="/security" aria-current={page === "security" ? "page" : undefined}><Icon name="shield" />Security desk</Link>}
+        </>
+      )}
 
-      <p className={styles.navLabel}>Administration</p>
-      <Link href="/staff" aria-current={page === "staff" ? "page" : undefined}><Icon name="users" />Staff access</Link>
+      {isAdmin && (
+        <>
+          <p className={styles.navLabel}>Administration</p>
+          <Link href="/staff" aria-current={page === "staff" ? "page" : undefined}><Icon name="users" />Staff access</Link>
+        </>
+      )}
     </nav>
     <div className={styles.sidebarBottom}>
       <div className={styles.identity}><span className={styles.avatar}>{initials}</span><span><strong>{profile.display_name}</strong><small>{assignedRoles.map(role => roles[role]?.name || role).join(" · ")}</small></span></div>
