@@ -39,6 +39,7 @@ import { uuid } from '@/lib/errors';
 import { WorkspaceShell } from '@/components/workspace/shell';
 import { DraftEditor } from '@/components/bookings/draft-editor';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { ObfPreviewModal } from '@/components/bookings/obf-preview-modal';
 import styles from '@/components/bookings/booking.module.css';
 
 interface AccessoryItem {
@@ -170,7 +171,18 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
 
   return <WorkspaceShell {...session} page="bookings">
     <Link href={`/bookings${asParam ? `?as=${asParam}` : ''}`} className={styles.back}>Back to bookings</Link>
-    <div className={styles.pageHeader}><div><span className={styles.eyebrow}>Customer file / Booking details</span><h1>{data.customer_name || 'Booking file'}</h1><p><strong>Customer ID: {b.customer_id || 'Not entered'}</strong></p><p>{data.booking_number ? `Booking ${data.booking_number}` : `File ${b.id.slice(0,8)}`} · {b.branches?.name}</p></div><span className={styles.status}>{statusLabel} · v{b.revision}</span></div>
+    <div className={styles.pageHeader}>
+      <div>
+        <span className={styles.eyebrow}>Customer file / Booking details</span>
+        <h1>{data.customer_name || 'Booking file'}</h1>
+        <p><strong>Customer ID: {b.customer_id || 'Not entered'}</strong></p>
+        <p>{data.booking_number ? `Booking ${data.booking_number}` : `File ${b.id.slice(0,8)}`} · {b.branches?.name}</p>
+      </div>
+      <div className={styles.actionsGroup}>
+        <ObfPreviewModal booking={b} advancePayment={payment} />
+        <span className={styles.status}>{statusLabel} · v{b.revision}</span>
+      </div>
+    </div>
     {b.state === 'draft' && latestReturn && (
       <div style={{ padding: '14px 18px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#991b1b' }}>
         <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>File returned by Team Leader for correction:</strong>
