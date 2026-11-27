@@ -27,37 +27,37 @@ export function DraftEditor({
   editable?: boolean;
   suggestions?: BookingSuggestions;
 }) {
-  // If id is present (existing saved booking), start in saved display mode; click "Edit details" to modify.
+  // If id is present (existing saved booking), start in saved display mode; click "Edit" to modify.
   const [isEditing, setIsEditing] = useState(!id);
 
   if (!isEditing && id) {
     return (
-      <div className={styles.editor}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', padding: '14px 18px', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', marginBottom: '22px' }}>
-          <div>
-            <strong style={{ color: '#065f46', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20 6L9 17l-5-5" />
-              </svg>
-              <span>Order Booking Details Saved</span>
-            </strong>
-            <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#047857' }}>
-              Customer data, vehicle preferences, and registration details are saved in the file.
-            </p>
-          </div>
-          {editable && (
+      <div className={`${styles.editor} ${styles.editorSaved}`}>
+        {editable && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
             <button
               type="button"
               onClick={() => setIsEditing(true)}
-              className={styles.secondaryAction}
-              style={{ background: '#ffffff', color: '#065f46', borderColor: '#6ee7b7' }}
+              className={styles.editButton}
             >
-              Edit details
+              Edit
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         <BookingFields data={data} editable={false} suggestions={suggestions} />
+
+        {editable && (
+          <div style={{ marginTop: '24px', paddingTop: '18px', borderTop: '1px solid #e2ece5' }}>
+            <button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              className={styles.editButton}
+            >
+              Edit
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -68,7 +68,7 @@ export function DraftEditor({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <span style={{ fontSize: '14px', fontWeight: 650, color: 'var(--ink)' }}>Editing Booking Details</span>
           <button type="button" onClick={() => setIsEditing(false)} className={styles.secondaryAction}>
-            Cancel editing
+            Cancel
           </button>
         </div>
       )}
