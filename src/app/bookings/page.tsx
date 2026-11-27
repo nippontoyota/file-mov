@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { requireSales } from '@/modules/bookings/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { WorkspaceShell } from '@/components/workspace/shell';
-import { SearchSelect } from '@/components/search-select';
 import { Icon } from '@/components/workspace/icon';
 import { ActionForm } from '@/components/action-form';
 import { createTestBooking } from '@/modules/bookings/actions';
@@ -25,15 +24,17 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
   }
 }
 
-export default async function Bookings({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; search_by?: string; as?: string }> }) {
+export default async function Bookings({ searchParams }: { searchParams: Promise<{ q?: string; page?: string; as?: string }> }) {
   const params = await searchParams;
   const asParam = params.as || '';
   const session = await requireSales(asParam);
   const q = typeof params.q==='string' ? params.q.trim().slice(0,200) : '';
-  const searchBy = params.search_by==='name' ? 'name' : 'customer_id';
   const page = /^\d{1,5}$/.test(params.page || '') ? Math.max(1,Math.min(Number(params.page),10000)) : 1;
   let query = session.client.from('bookings').select('id,state,customer_id,data,revision,updated_at,so_name', { count:'exact' }).is('deleted_at', null).order('updated_at',{ascending:false}).range((page-1)*50,page*50-1);
-  if(q) query=searchBy==='customer_id' ? query.eq('customer_id',q) : query.ilike('data->>customer_name',`%${q.replace(/[%_\\]/g,'\\$&')}%`);
+  if (q) {
+    const sanitized = q.replace(/[%_\\]/g, '\\$&');
+    query = query.or(`customer_id.ilike.%${sanitized}%,data->>customer_name.ilike.%${sanitized}%,data->>booking_number.ilike.%${sanitized}%`);
+  }
   const result = await query;
   if(result.error) throw new Error('Booking list unavailable');
   const canCreate=session.memberships.some(m=>m.role==='SO');
@@ -54,7 +55,19 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
         </ActionForm>
       </div>}
     </div>
-    <form action="/bookings" className={styles.search}><label>Search by<SearchSelect key={searchBy} name="search_by" label="Search by" defaultValue={searchBy} options={[{value:"customer_id",label:"Customer ID"},{value:"name",label:"Customer name"}]} /></label><label>Search value<input name="q" defaultValue={q} maxLength={200} placeholder="Customer ID or name" type="search" /></label><button>Search</button></form>
+    <form action="/bookings" className={styles.search} style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+      {asParam && <input type="hidden" name="as" value={asParam} />}
+      <input
+        name="q"
+        defaultValue={q}
+        maxLength={200}
+        placeholder="Search bookings by customer name, ID, or booking number..."
+        type="search"
+        style={{ flex: 1, padding: '10px 14px', borderRadius: '7px', border: '1px solid var(--line)', fontSize: '14px', background: 'white' }}
+      />
+      <button className={styles.secondaryAction} type="submit">Search</button>
+      {q && <Link href={`/bookings${asQuery}`} className={styles.secondaryAction}>Clear</Link>}
+    </form>
     <div className={styles.list}>
       <div className={styles.columns} aria-hidden="true"><span>Customer ID</span><span>Customer / booking</span><span>Vehicle</span><span>Last saved</span><span>Action</span></div>
       {!result.data.length && <div className={styles.empty}><Icon name="folder" /><h2>{q ? 'No matching bookings' : 'No booking files yet'}</h2><p>{q ? 'Check the Customer ID or search by customer name.' : canCreate ? 'Create a file for a confirmed booking to get started.' : 'Booking drafts from your Sales Officers will appear here.'}</p></div>}
@@ -75,6 +88,6 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
         </span>
       </div>;})}
     </div>
-    <div className={styles.pagination}><span>{result.count || 0} files{q ? ' matching your search' : ''}</span>{page>1 && <Link href={`/bookings?${new URLSearchParams({q,search_by:searchBy,page:String(page-1)})}`}>Previous</Link>}{page*50<(result.count || 0) && <Link href={`/bookings?${new URLSearchParams({q,search_by:searchBy,page:String(page+1)})}`}>Next</Link>}</div>
+    <div className={styles.pagination}><span>{result.count || 0} files{q ? ' matching your search' : ''}</span>{page>1 && <Link href={`/bookings?${new URLSearchParams({...(q?{q}:{}),page:String(page-1)})}`}>Previous</Link>}{page*50<(result.count || 0) && <Link href={`/bookings?${new URLSearchParams({...(q?{q}:{}),page:String(page+1)})}`}>Next</Link>}</div>
   </WorkspaceShell>;
 }

@@ -40,6 +40,7 @@ import { WorkspaceShell } from '@/components/workspace/shell';
 import { DraftEditor } from '@/components/bookings/draft-editor';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { ObfPreviewModal } from '@/components/bookings/obf-preview-modal';
+import { VersionHistoryModal } from '@/components/bookings/version-history-modal';
 import styles from '@/components/bookings/booking.module.css';
 
 interface AccessoryItem {
@@ -180,6 +181,7 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
       </div>
       <div className={styles.actionsGroup}>
         <ObfPreviewModal booking={b} advancePayment={payment} />
+        <VersionHistoryModal history={history.data || []} currentRevision={b.revision} />
         <span className={styles.status}>{statusLabel} · v{b.revision}</span>
       </div>
     </div>
@@ -203,7 +205,12 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
         <div style={{ marginTop: '16px', padding: '18px 20px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
             <div>
-              <strong style={{ fontSize: '18px' }}>₹{Number(payment.amount).toLocaleString('en-IN')}</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: '#059669', background: '#ecfdf5', padding: '2px 8px', borderRadius: '4px', border: '1px solid #a7f3d0' }}>
+                  Advance Recorded & Saved
+                </span>
+              </div>
+              <strong style={{ fontSize: '20px' }}>₹{Number(payment.amount).toLocaleString('en-IN')}</strong>
               <span style={{ marginLeft: '12px', padding: '3px 8px', background: '#f1f3f5', borderRadius: '4px', fontSize: '12px', fontWeight: 600, textTransform: 'uppercase' }}>
                 {payment.payment_method}
               </span>
@@ -213,12 +220,27 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
             </div>
             <div>
               <span className={payment.status === 'verified' ? styles.badgePassed : styles.badgePending}>
-                {payment.status === 'verified' ? `Receipt #${payment.receipt_no} Issued by Cashier` : 'Awaiting Cashier Receipt Confirmation'}
+                {payment.status === 'verified' ? `Receipt #${payment.receipt_no} Issued by Cashier` : 'Awaiting Cashier Confirmation'}
               </span>
             </div>
           </div>
+
+          {payment.status !== 'verified' && (
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+              <span style={{ fontSize: '13px', color: '#1e40af', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                Sent to Cashier Desk. Cashier will confirm receipt and generate receipt number.
+              </span>
+              <Link href="/cashier" target="_blank" className={styles.secondaryAction} style={{ fontSize: '12px', padding: '5px 12px' }}>
+                Open Cashier Desk ↗
+              </Link>
+            </div>
+          )}
+
           {payment.proof_document_id && (
-            <div style={{ marginTop: '10px' }}>
+            <div style={{ marginTop: '12px' }}>
               <DocumentPreviewModal
                 documentId={payment.proof_document_id}
                 label="Preview customer payment slip"
@@ -234,7 +256,7 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
           <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
             Enter the customer booking token payment. This will route to the Cashier Counter for receipt confirmation.
           </p>
-          <ActionForm action={recordPayment} label="Record Booking Advance">
+          <ActionForm action={recordPayment} label="Record Booking Advance & Send to Cashier">
             <input type="hidden" name="operation" value={randomUUID()} />
             <input type="hidden" name="booking" value={id} />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px', marginBottom: '12px' }}>
@@ -2575,7 +2597,5 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
         </div>
       </section>
     )}
-
-    <section className={styles.history}><h2>Save history</h2><ol>{history.data.map(v=><li key={v.revision}><span>Version {v.revision} · {v.actor_name} · {v.document_ids.length} documents</span><small>{new Intl.DateTimeFormat('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}).format(new Date(v.recorded_at))}</small></li>)}</ol><p className={styles.note}>Showing the latest 20 saves. Earlier versions are retained.</p></section>
   </WorkspaceShell>;
 }
