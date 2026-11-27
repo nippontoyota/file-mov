@@ -11,13 +11,6 @@ import styles from "./workspace.module.css";
 
 type Session = Awaited<ReturnType<typeof requireStaff>>;
 export function WorkspaceShell({ profile, memberships, page, children }: Pick<Session, "profile" | "memberships"> & { page: "workspace" | "staff" | "bookings" | "cashier" | "back-office" | "insurance" | "accounts" | "accessories" | "security"; children: ReactNode }) {
-  const isAdmin = memberships.some(m => m.role === "Admin");
-  const isCashier = memberships.some(m => m.role === "Cashier");
-  const isBO = memberships.some(m => m.role === "BO");
-  const isInsurance = memberships.some(m => m.role === "Insurance");
-  const isAccounts = memberships.some(m => m.role === "Accounts");
-  const isAccessories = memberships.some(m => m.role === "Accessories");
-  const isSecurity = memberships.some(m => m.role === "Security");
   const canCreateBooking = memberships.some(m => m.role === "SO");
   const bookingLabel = memberships.some(m => m.role === "BO") ? "Back Office files" :
     memberships.some(m => m.role === "Insurance") ? "Insurance files" :
@@ -38,24 +31,16 @@ export function WorkspaceShell({ profile, memberships, page, children }: Pick<Se
       <Link href="/bookings" aria-current={page === "bookings" ? "page" : undefined}><Icon name="folder" />{bookingLabel}</Link>
       {canCreateBooking && <Link href="/bookings/new"><Icon name="document" />New booking</Link>}
 
-      {(isCashier || isBO || isInsurance || isAccounts || isAccessories || isSecurity) && (
-        <p className={styles.navLabel}>Departmental Desks</p>
-      )}
-      {isCashier && <Link href="/cashier" aria-current={page === "cashier" ? "page" : undefined}><Icon name="wallet" />Cashier desk</Link>}
-      {isBO && <Link href="/back-office" aria-current={page === "back-office" ? "page" : undefined}><Icon name="car" />Back Office desk</Link>}
-      {isInsurance && <Link href="/insurance" aria-current={page === "insurance" ? "page" : undefined}><Icon name="shield" />Insurance desk</Link>}
-      {isAccounts && <Link href="/accounts" aria-current={page === "accounts" ? "page" : undefined}><Icon name="card" />Accounts desk</Link>}
-      {isAccessories && <Link href="/accessories" aria-current={page === "accessories" ? "page" : undefined}><Icon name="tools" />Accessories desk</Link>}
-      {isSecurity && <Link href="/security" aria-current={page === "security" ? "page" : undefined}><Icon name="shield" />Security desk</Link>}
+      <p className={styles.navLabel}>Departmental Desks</p>
+      <Link href="/cashier" aria-current={page === "cashier" ? "page" : undefined}><Icon name="wallet" />Cashier desk</Link>
+      <Link href="/back-office" aria-current={page === "back-office" ? "page" : undefined}><Icon name="car" />Back Office desk</Link>
+      <Link href="/insurance" aria-current={page === "insurance" ? "page" : undefined}><Icon name="shield" />Insurance desk</Link>
+      <Link href="/accounts" aria-current={page === "accounts" ? "page" : undefined}><Icon name="card" />Accounts desk</Link>
+      <Link href="/accessories" aria-current={page === "accessories" ? "page" : undefined}><Icon name="tools" />Accessories desk</Link>
+      <Link href="/security" aria-current={page === "security" ? "page" : undefined}><Icon name="shield" />Security desk</Link>
 
-      {isAdmin && <>
-        <p className={styles.navLabel}>Administration</p>
-        <Link href="/staff" aria-current={page === "staff" ? "page" : undefined}><Icon name="users" />Staff access</Link>
-        <a href="/staff#staff-assignments"><Icon name="shield" />Assignments</a>
-        <a href="/staff#invite"><Icon name="invite" />Add staff</a>
-        <a href="/staff#invitations"><Icon name="document" />Account requests</a>
-        <a href="/staff#history"><Icon name="history" />Access history</a>
-      </>}
+      <p className={styles.navLabel}>Administration</p>
+      <Link href="/staff" aria-current={page === "staff" ? "page" : undefined}><Icon name="users" />Staff access</Link>
     </nav>
     <div className={styles.sidebarBottom}>
       <div className={styles.identity}><span className={styles.avatar}>{initials}</span><span><strong>{profile.display_name}</strong><small>{assignedRoles.map(role => roles[role]?.name || role).join(" · ")}</small></span></div>
@@ -66,13 +51,13 @@ export function WorkspaceShell({ profile, memberships, page, children }: Pick<Se
     <aside className={styles.rail} aria-label="Quick navigation">
       <Link href="/bookings" className={styles.appIcon} aria-label="Nippon Toyota"><Icon name="folder" /></Link>
       <Link href="/bookings" title="Booking files" aria-label="Booking files" className={page === "bookings" ? styles.railActive : undefined}><Icon name="folder" /></Link>
-      {isCashier && <Link href="/cashier" title="Cashier counter" aria-label="Cashier counter" className={page === "cashier" ? styles.railActive : undefined}><Icon name="wallet" /></Link>}
-      {isBO && <Link href="/back-office" title="Back Office desk" aria-label="Back Office desk" className={page === "back-office" ? styles.railActive : undefined}><Icon name="car" /></Link>}
-      {isInsurance && <Link href="/insurance" title="Insurance desk" aria-label="Insurance desk" className={page === "insurance" ? styles.railActive : undefined}><Icon name="shield" /></Link>}
-      {isAccounts && <Link href="/accounts" title="Accounts desk" aria-label="Accounts desk" className={page === "accounts" ? styles.railActive : undefined}><Icon name="card" /></Link>}
-      {isAccessories && <Link href="/accessories" title="Accessories desk" aria-label="Accessories desk" className={page === "accessories" ? styles.railActive : undefined}><Icon name="tools" /></Link>}
-      {isSecurity && <Link href="/security" title="Security desk" aria-label="Security desk" className={page === "security" ? styles.railActive : undefined}><Icon name="shield" /></Link>}
-      {isAdmin && <Link href="/staff" title="Staff administration" aria-label="Staff administration" className={page === "staff" ? styles.railActive : undefined}><Icon name="users" /></Link>}
+      <Link href="/cashier" title="Cashier counter" aria-label="Cashier counter" className={page === "cashier" ? styles.railActive : undefined}><Icon name="wallet" /></Link>
+      <Link href="/back-office" title="Back Office desk" aria-label="Back Office desk" className={page === "back-office" ? styles.railActive : undefined}><Icon name="car" /></Link>
+      <Link href="/insurance" title="Insurance desk" aria-label="Insurance desk" className={page === "insurance" ? styles.railActive : undefined}><Icon name="shield" /></Link>
+      <Link href="/accounts" title="Accounts desk" aria-label="Accounts desk" className={page === "accounts" ? styles.railActive : undefined}><Icon name="card" /></Link>
+      <Link href="/accessories" title="Accessories desk" aria-label="Accessories desk" className={page === "accessories" ? styles.railActive : undefined}><Icon name="tools" /></Link>
+      <Link href="/security" title="Security desk" aria-label="Security desk" className={page === "security" ? styles.railActive : undefined}><Icon name="shield" /></Link>
+      <Link href="/staff" title="Staff administration" aria-label="Staff administration" className={page === "staff" ? styles.railActive : undefined}><Icon name="users" /></Link>
       <span className={styles.railBottom}>NT</span>
     </aside>
     <aside className={styles.sidebar}>{navigation}</aside>

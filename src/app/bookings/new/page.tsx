@@ -6,8 +6,9 @@ import { WorkspaceShell } from '@/components/workspace/shell';
 import { DraftEditor } from '@/components/bookings/draft-editor';
 import styles from '@/components/bookings/booking.module.css';
 
-export default async function NewBooking({ searchParams }: { searchParams: Promise<{ test?: string }> }) {
-  const session = await requireSales();
+export default async function NewBooking({ searchParams }: { searchParams: Promise<{ test?: string; as?: string }> }) {
+  const params = await searchParams;
+  const session = await requireSales(params.as || 'so');
   const scopes = session.memberships.filter(m => m.role==='SO');
   if (!scopes.length) redirect('/bookings');
   const isTest = (await searchParams).test === '1';

@@ -15,6 +15,8 @@ const actionLabels: Record<string, string> = {
   "membership.activated": "Assignment activated", "membership.deactivated": "Assignment deactivated",
 };
 
+export const dynamic = "force-dynamic";
+
 export default async function Staff() {
   const { client, profile, memberships: own } = await requireAdmin();
   const branches = own.filter(m => m.role === "Admin").sort((a, b) => (a.branches?.name || "").localeCompare(b.branches?.name || ""));

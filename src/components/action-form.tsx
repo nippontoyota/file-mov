@@ -24,6 +24,12 @@ export function ActionForm({ action, children, label, secondary = false, disable
     // The native server action remains the fallback before hydration.
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    if (typeof window !== "undefined") {
+      const asParam = new URLSearchParams(window.location.search).get("as");
+      if (asParam && !form.has("as_role")) {
+        form.append("as_role", asParam);
+      }
+    }
     startTransition(() => submit(form));
   }}>
     <div title={disabled ? disabledReason : undefined} style={disabled ? { cursor: 'not-allowed', display: 'inline-block' } : undefined}>

@@ -48,9 +48,11 @@ interface AccessoryItem {
   remarks?: string;
 }
 
-export default async function Booking({params}:{params:Promise<{id:string}>}) {
-  const session=await requireSales();
+export default async function Booking({params, searchParams}:{params:Promise<{id:string}>; searchParams?: Promise<{ as?: string }>}) {
   const {id}=await params;
+  const query = searchParams ? await searchParams : {};
+  const asParam = query.as || '';
+  const session=await requireSales(asParam);
   if(!uuid.test(id)) notFound();
   const result=await session.client.from('bookings').select('id,state,customer_id,data,branch_id,team_id,so_id,so_name,revision,branches(name),teams(name)').eq('id',id).maybeSingle();
   if(result.error) throw new Error('Booking file unavailable');
@@ -152,7 +154,19 @@ export default async function Booking({params}:{params:Promise<{id:string}>}) {
     'Approved by Sales — Back Office coordination';
 
   return <WorkspaceShell {...session} page="bookings">
-    <Link href="/bookings" className={styles.back}>Back to bookings</Link>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '16px', padding: '10px 14px', background: '#ffffff', border: '1px solid var(--line)', borderRadius: '8px', fontSize: '13px' }}>
+      <span style={{ fontWeight: 600, color: 'var(--muted)' }}>Tab Role:</span>
+      <Link href={`/bookings/${id}?as=so`} style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isSO ? 'var(--red)' : '#f1f5f9', color: isSO ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>SO (Sales Officer)</Link>
+      <Link href={`/bookings/${id}?as=tl`} style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isTL ? 'var(--red)' : '#f1f5f9', color: isTL ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>TL (Team Leader)</Link>
+      <Link href={`/bookings/${id}?as=sm`} style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: isSM ? 'var(--red)' : '#f1f5f9', color: isSM ? '#ffffff' : 'var(--ink)', fontWeight: 600 }}>SM (Sales Manager)</Link>
+      <Link href="/cashier" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Cashier Desk</Link>
+      <Link href="/back-office" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Back Office Desk</Link>
+      <Link href="/insurance" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Insurance Desk</Link>
+      <Link href="/accounts" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Accounts Desk</Link>
+      <Link href="/accessories" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Accessories Desk</Link>
+      <Link href="/security" target="_blank" style={{ padding: '4px 10px', borderRadius: '4px', textDecoration: 'none', background: '#f1f5f9', color: 'var(--ink)', fontWeight: 500 }}>Security Desk</Link>
+    </div>
+    <Link href={`/bookings${asParam ? `?as=${asParam}` : ''}`} className={styles.back}>Back to bookings</Link>
     <div className={styles.pageHeader}><div><span className={styles.eyebrow}>Customer file / Booking details</span><h1>{data.customer_name || 'Booking file'}</h1><p><strong>Customer ID: {b.customer_id || 'Not entered'}</strong></p><p>{data.booking_number ? `Booking ${data.booking_number}` : `File ${b.id.slice(0,8)}`} · {b.branches?.name}</p></div><span className={styles.status}>{statusLabel} · v{b.revision}</span></div>
     {b.state === 'draft' && latestReturn && (
       <div style={{ padding: '14px 18px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#991b1b' }}>

@@ -39,6 +39,20 @@ export default function Login() {
               <PasswordField />
               <div className={styles.recovery}><Link href="/recover">Forgot password?</Link></div>
             </ActionForm>
+            <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--line)' }}>
+              <p style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted)', margin: '0 0 8px 0' }}>Direct desk access (Open simultaneously in tabs):</p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                <Link href="/bookings?as=so" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Sales Officer</Link>
+                <Link href="/bookings?as=tl" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Team Leader</Link>
+                <Link href="/bookings?as=sm" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Sales Manager</Link>
+                <Link href="/cashier" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Cashier</Link>
+                <Link href="/back-office" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Back Office</Link>
+                <Link href="/insurance" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Insurance</Link>
+                <Link href="/accounts" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Accounts</Link>
+                <Link href="/accessories" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Accessories</Link>
+                <Link href="/security" target="_blank" style={{ fontSize: '11px', padding: '4px 8px', background: '#f1f5f9', borderRadius: '4px', textDecoration: 'none', color: '#1e293b', fontWeight: 600 }}>Security</Link>
+              </div>
+            </div>
             <div className={styles.secure}><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="4.5" y="8" width="11" height="9" rx="2" /><path d="M7 8V5a3 3 0 0 1 6 0v3M10 11v3" /></svg>Secure access. Your individual account.</div>
           </section>
           <p className={styles.help}>New to the team? <span>Contact your branch administrator.</span></p>
