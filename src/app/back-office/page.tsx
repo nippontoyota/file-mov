@@ -279,8 +279,8 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
 
                   {/* Action Column */}
                   <div>
-                    <Link href={`/bookings/${b.id}`} className={styles.openButton}>
-                      Open File →
+                    <Link href={`/back-office/${b.id}`} className={styles.openButton}>
+                      Open Workbench →
                     </Link>
                   </div>
                 </div>

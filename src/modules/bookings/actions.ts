@@ -277,6 +277,7 @@ export async function approveSM(_:ActionState,form:FormData):Promise<ActionState
 
 export async function recordBOPdi(_:ActionState,form:FormData):Promise<ActionState>{
  const {client}=await requireStaff();const id=String(form.get('booking'));const operation=String(form.get('operation'));const revision=Number(form.get('revision'));
+ const returnTo = textField(form, 'return_to', 200);
  const status=textField(form,'pdi_status',20);
  const inspector=textField(form,'inspector',100);
  const notes=textField(form,'notes',1000);
@@ -284,7 +285,11 @@ export async function recordBOPdi(_:ActionState,form:FormData):Promise<ActionSta
  if(!status || !['passed','rework','failed'].includes(status)) return {error:'Choose a valid PDI status (Passed, Rework, or Failed).'};
  const result=await client.rpc('record_bo_pdi',{p_operation:operation,p_booking:id,p_revision:revision,p_status:status,p_inspector:inspector,p_notes:notes});
  if(result.error) return {error:safeError(result.error)};
- revalidatePath('/bookings');redirect(`/bookings/${id}`);
+ revalidatePath('/bookings');
+ revalidatePath('/back-office');
+ revalidatePath(`/bookings/${id}`);
+ revalidatePath(`/back-office/${id}`);
+ redirect(returnTo || `/bookings/${id}`);
 }
 
 export async function recordBOVahanAndStatutory(_: ActionState, form: FormData): Promise<ActionState> {
@@ -365,10 +370,14 @@ export async function recordBOVahanAndStatutory(_: ActionState, form: FormData):
     p_disclaimer_signed: disclaimer,
   });
 
+  const returnTo = textField(form, 'return_to', 200);
+
   if (result.error) return { error: safeError(result.error) };
   revalidatePath('/bookings');
   revalidatePath('/back-office');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
 }
 
 export async function dispatchBODepartment(_: ActionState, form: FormData): Promise<ActionState> {
@@ -377,6 +386,7 @@ export async function dispatchBODepartment(_: ActionState, form: FormData): Prom
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
   const dept = textField(form, 'target_dept', 20);
+  const returnTo = textField(form, 'return_to', 200);
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before dispatching.' };
@@ -395,13 +405,16 @@ export async function dispatchBODepartment(_: ActionState, form: FormData): Prom
   if (result.error) return { error: safeError(result.error) };
   revalidatePath('/bookings');
   revalidatePath('/back-office');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
 }
 
 export async function fillDemoBOPrep(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
   const id = String(form.get('booking'));
   let revision = Number(form.get('revision'));
+  const returnTo = textField(form, 'return_to', 200);
   if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before running demo pre-fill.' };
   }
@@ -458,7 +471,9 @@ export async function fillDemoBOPrep(_: ActionState, form: FormData): Promise<Ac
 
   revalidatePath('/bookings');
   revalidatePath('/back-office');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
 }
 
 export async function softDeleteBooking(_: ActionState, form: FormData): Promise<ActionState> {
