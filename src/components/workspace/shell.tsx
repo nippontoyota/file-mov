@@ -48,18 +48,6 @@ export function WorkspaceShell({ profile, memberships, page, children }: Pick<Se
     </div>
   </>;
   return <div className={`${styles.shell} ${hanken.className}`}>
-    <aside className={styles.rail} aria-label="Quick navigation">
-      <Link href="/bookings" className={styles.appIcon} aria-label="Nippon Toyota"><Icon name="folder" /></Link>
-      <Link href="/bookings" title="Booking files" aria-label="Booking files" className={page === "bookings" ? styles.railActive : undefined}><Icon name="folder" /></Link>
-      <Link href="/cashier" title="Cashier counter" aria-label="Cashier counter" className={page === "cashier" ? styles.railActive : undefined}><Icon name="wallet" /></Link>
-      <Link href="/back-office" title="Back Office desk" aria-label="Back Office desk" className={page === "back-office" ? styles.railActive : undefined}><Icon name="car" /></Link>
-      <Link href="/insurance" title="Insurance desk" aria-label="Insurance desk" className={page === "insurance" ? styles.railActive : undefined}><Icon name="shield" /></Link>
-      <Link href="/accounts" title="Accounts desk" aria-label="Accounts desk" className={page === "accounts" ? styles.railActive : undefined}><Icon name="card" /></Link>
-      <Link href="/accessories" title="Accessories desk" aria-label="Accessories desk" className={page === "accessories" ? styles.railActive : undefined}><Icon name="tools" /></Link>
-      <Link href="/security" title="Security desk" aria-label="Security desk" className={page === "security" ? styles.railActive : undefined}><Icon name="shield" /></Link>
-      <Link href="/staff" title="Staff administration" aria-label="Staff administration" className={page === "staff" ? styles.railActive : undefined}><Icon name="users" /></Link>
-      <span className={styles.railBottom}>NT</span>
-    </aside>
     <aside className={styles.sidebar}>{navigation}</aside>
     <div className={styles.main}>
       <div className={styles.mobileBar}>
