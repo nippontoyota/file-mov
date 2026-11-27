@@ -12,8 +12,8 @@ export function BookingFields({data,editable,suggestions}:{data:BookingData;edit
   function update(key:keyof BookingData,value:string) {setValues(previous=>({...previous,[key]:value}));}
   function choices(key:string) {
     if(key==='model' || key==='registration_model') return [...new Set([...toyotaModels,...(suggestions.model || [])])];
-    if(key.includes('colour') && key!=='interior_colour') return [...new Set([...(modelColours[effective[key==='registration_colour'?'registration_model':'model'] || ''] || []),...(suggestions[key] || []),...(suggestions.colour_1 || []),...(suggestions.colour_2 || [])])];
-    if(key.includes('suffix')) return [...new Set([...(suggestions.suffix_1 || []),...(suggestions.suffix_2 || []),...(suggestions.registration_suffix || [])])];
+    if(key.includes('colour') && key!=='interior_colour') return [...new Set([...(modelColours[effective[key==='registration_colour'?'registration_model':'model'] || ''] || []),...(suggestions[key] || []),...(suggestions.colour_1 || [])])];
+    if(key.includes('suffix')) return [...new Set([...(suggestions.suffix_1 || []),...(suggestions.registration_suffix || [])])];
     return suggestions[key] || [];
   }
   return <>
@@ -25,15 +25,16 @@ export function BookingFields({data,editable,suggestions}:{data:BookingData;edit
       {group==='Vehicle preferences' && <p>Search the suggestions or enter the value from the booking file.</p>}
       {group==='Registration details' && <>
         <label className={styles.confirm}><input type="checkbox" checked={same} onChange={event=>setSame(event.target.checked)} disabled={!editable} />Registration details are the same as booking details</label>
-        <p>{same ? 'Uses the booking name, address, PIN, model, first suffix and first colour. Updates here follow the booking details above.' : 'Enter the registered owner’s details separately.'} BO verifies registration information later.</p>
+        <p>{same ? 'Uses the booking name, address, PIN, model, suffix and colour. Updates here follow the booking details above.' : 'Enter the registered owner’s details separately.'} BO verifies registration information later.</p>
       </>}
       <div className={styles.fields}>{bookingFields.filter(f=>f.group===group).map(field=>{
         const multiline='type' in field && field.type==='textarea';
         const readOnly=!editable || (group==='Registration details' && same);
         const options='options' in field ? [{value:'',label:'Not recorded'},...field.options.map(([value,label])=>({value,label}))] : choices(field.key).map(value=>({value,label:value}));
-        const suggest=['model','suffix_1','suffix_2','colour_1','colour_2','interior_colour','tl_name','registration_model','registration_suffix','registration_colour'].includes(field.key);
+        const suggest=['model','suffix_1','colour_1','interior_colour','tl_name','registration_model','registration_suffix','registration_colour'].includes(field.key);
         const value=effective[field.key] || '';
-        return <label key={field.key} className={multiline?styles.wide:undefined}>{field.label}
+        return <label key={field.key} className={multiline?styles.wide:undefined}>
+          <span>{field.label} <strong className={styles.requiredStar} aria-hidden="true">*</strong></span>
           {!readOnly && ('options' in field || suggest) ? <SearchSelect name={field.key} label={field.label} options={options} allowCustom={!('options' in field)} value={value} onChange={v=>update(field.key,v)} />
             : multiline ? <textarea aria-label={field.label} name={field.key} value={value} onChange={event=>update(field.key,event.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
             : <input aria-label={field.label} name={field.key} value={'options' in field && readOnly ? field.options.find(([v])=>v===value)?.[1] || 'Not recorded' : value} onChange={event=>update(field.key,event.target.value)} type={'type' in field ? field.type:'text'} maxLength={200} readOnly={readOnly} autoComplete="off" />}

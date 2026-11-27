@@ -14,6 +14,7 @@
 .section p { margin:0 0 22px; font-size:14px; color:var(--muted); }
 .fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px 22px; }
 .fields label { margin:0; font-size:14px; font-weight:550; min-width:0; }
+.requiredStar { color:#dc2626; font-weight:700; margin-left:3px; }
 .fields input, .fields select, .fields textarea { background:#fafbfc; border-color:#d4dbe0; font-size:16px; min-width:0; max-width:100%; }
 .wide { grid-column:1 / -1; }
 .scope { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; margin-bottom:22px; }

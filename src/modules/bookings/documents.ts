@@ -11,5 +11,5 @@ export function inspectDocument(bytes: Uint8Array, mime: string) {
 export const requiredBookingFields = {
   customer_code:'Customer ID', booking_number:'Booking number', booking_date:'Booking date',
   enquiry_number:'Enquiry reference', customer_name:'Customer name', communication_address:'Customer address',
-  contact_person:'Contact person', pin:'PIN', model:'Model', suffix_1:'First suffix', colour_1:'First colour',
+  contact_person:'Contact person', pin:'PIN', model:'Model', suffix_1:'Suffix', colour_1:'Colour',
 };
