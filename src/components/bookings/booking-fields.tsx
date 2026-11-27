@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { SearchSelect } from '@/components/search-select';
 import { bookingFields,bookingGroups,registrationCopies,type BookingData } from '@/modules/bookings/fields';
 import { toyotaModels,modelColours,type BookingSuggestions } from '@/modules/bookings/options';
@@ -7,6 +7,10 @@ import styles from './booking.module.css';
 export function BookingFields({data,editable,suggestions}:{data:BookingData;editable:boolean;suggestions:BookingSuggestions}) {
   const [values,setValues]=useState(data);
   const [same,setSame]=useState(data.registration_same==='yes');
+  useEffect(()=>{
+    setValues(data);
+    setSame(data.registration_same==='yes');
+  },[data]);
   const effective={...values};
   if(same) for(const [target,source] of Object.entries(registrationCopies)) effective[target as keyof BookingData]=values[source] || '';
   function update(key:keyof BookingData,value:string) {setValues(previous=>({...previous,[key]:value}));}
@@ -34,10 +38,10 @@ export function BookingFields({data,editable,suggestions}:{data:BookingData;edit
         const suggest=['model','suffix_1','colour_1','interior_colour','tl_name','registration_model','registration_suffix','registration_colour'].includes(field.key);
         const value=effective[field.key] || '';
         return <label key={field.key} className={multiline?styles.wide:undefined}>
-          <span>{field.label} <strong className={styles.requiredStar} aria-hidden="true">*</strong></span>
+          <span>{field.label} {editable && <strong className={styles.requiredStar} aria-hidden="true">*</strong>}</span>
           {!readOnly && ('options' in field || suggest) ? <SearchSelect name={field.key} label={field.label} options={options} allowCustom={!('options' in field)} value={value} onChange={v=>update(field.key,v)} />
-            : multiline ? <textarea aria-label={field.label} name={field.key} value={value} onChange={event=>update(field.key,event.target.value)} maxLength={2000} rows={3} readOnly={readOnly} />
-            : <input aria-label={field.label} name={field.key} value={'options' in field && readOnly ? field.options.find(([v])=>v===value)?.[1] || 'Not recorded' : value} onChange={event=>update(field.key,event.target.value)} type={'type' in field ? field.type:'text'} maxLength={200} readOnly={readOnly} autoComplete="off" />}
+            : multiline ? <textarea aria-label={field.label} name={field.key} value={value} onChange={event=>update(field.key,event.target.value)} maxLength={2000} rows={3} readOnly={readOnly} disabled={!editable} />
+            : <input aria-label={field.label} name={field.key} value={'options' in field && readOnly ? field.options.find(([v])=>v===value)?.[1] || 'Not recorded' : value} onChange={event=>update(field.key,event.target.value)} type={'type' in field ? field.type:'text'} maxLength={200} readOnly={readOnly} disabled={!editable} autoComplete="off" />}
         </label>;
       })}</div>
     </section>)}

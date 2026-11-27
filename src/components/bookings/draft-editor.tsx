@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { ActionForm } from '@/components/action-form';
 import { Icon } from '@/components/workspace/icon';
 import { saveBooking } from '@/modules/bookings/actions';
@@ -30,21 +30,16 @@ export function DraftEditor({
   // If id is present (existing saved booking), start in saved display mode; click "Edit" to modify.
   const [isEditing, setIsEditing] = useState(!id);
 
+  // Return to locked/saved view whenever a save completes (revision changes).
+  useEffect(() => {
+    if (id) {
+      setIsEditing(false);
+    }
+  }, [revision, id]);
+
   if (!isEditing && id) {
     return (
       <div className={`${styles.editor} ${styles.editorSaved}`}>
-        {editable && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
-            <button
-              type="button"
-              onClick={() => setIsEditing(true)}
-              className={styles.editButton}
-            >
-              Edit
-            </button>
-          </div>
-        )}
-
         <BookingFields data={data} editable={false} suggestions={suggestions} />
 
         {editable && (
