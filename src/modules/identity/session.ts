@@ -48,10 +48,14 @@ export async function getClientForRole(roleKey: string): Promise<CachedSession> 
     return cached;
   }
 
+  const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || "public") as "public";
   const client = createClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!,
-    { auth: { persistSession: false, autoRefreshToken: false } }
+    {
+      db: { schema },
+      auth: { persistSession: false, autoRefreshToken: false },
+    }
   );
 
   const { data, error } = await client.auth.signInWithPassword({

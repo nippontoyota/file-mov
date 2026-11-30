@@ -50,15 +50,19 @@ export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request: { headers: requestHeaders } });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || "public") as "public";
   if (url && key && !key.startsWith("replace-")) {
-    const client = createServerClient(url, key, { cookies: {
-      getAll: () => request.cookies.getAll(),
-      setAll(values) {
-        values.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request: { headers: requestHeaders } });
-        values.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+    const client = createServerClient(url, key, {
+      db: { schema },
+      cookies: {
+        getAll: () => request.cookies.getAll(),
+        setAll(values) {
+          values.forEach(({ name, value }) => request.cookies.set(name, value));
+          response = NextResponse.next({ request: { headers: requestHeaders } });
+          values.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
+        },
       },
-    } });
+    });
     // Refresh and verify identity; protected pages and commands check active DB scope again.
     await client.auth.getUser();
   }

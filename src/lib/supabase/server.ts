@@ -11,14 +11,18 @@ export function isConfigured() {
 export async function userClient() {
   const store = await cookies();
   const key = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!;
+  const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || "public") as "public";
   return createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!, key,
-    { cookies: {
-      getAll: () => store.getAll(),
-      setAll(values) {
-        try { values.forEach(({ name, value, options }) => store.set(name, value, options)); }
-        catch { /* Read-only Server Components: proxy refreshes cookies. */ }
+    {
+      db: { schema },
+      cookies: {
+        getAll: () => store.getAll(),
+        setAll(values) {
+          try { values.forEach(({ name, value, options }) => store.set(name, value, options)); }
+          catch { /* Read-only Server Components: proxy refreshes cookies. */ }
+        },
       },
-    } },
+    },
   );
 }
