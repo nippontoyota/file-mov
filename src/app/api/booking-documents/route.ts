@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { userClient } from '@/lib/supabase/server';
+import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid } from '@/lib/errors';
 import { documentLimit, inspectDocument } from '@/modules/bookings/documents';
 export const runtime='nodejs';
@@ -8,8 +8,8 @@ export async function POST(request:Request) {
   const allowed=new Set([configured.origin]);
   if(['localhost','127.0.0.1'].includes(configured.hostname)) { for(const host of ['localhost','127.0.0.1']) { const local=new URL(configured);local.hostname=host;allowed.add(local.origin); } }
   if(!allowed.has(request.headers.get('origin') || '')) return Response.json({error:'Request origin not allowed.'},{status:403});
-  const client=await userClient();
-  if(!(await client.auth.getUser()).data.user) return Response.json({error:'Sign in to upload documents.'},{status:401});
+  const { client, user } = await requireStaff();
+  if(!user) return Response.json({error:'Sign in to upload documents.'},{status:401});
   const secret=process.env.DOCUMENT_VERIFICATION_SECRET;
   if(!secret) return Response.json({error:'Document verification is not configured.'},{status:503});
   try {

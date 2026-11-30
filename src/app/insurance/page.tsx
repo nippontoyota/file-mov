@@ -3,8 +3,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { WorkspaceShell } from '@/components/workspace/shell';
+import { ActionForm } from '@/components/action-form';
 import { Icon } from '@/components/workspace/icon';
 import { bookingData } from '@/modules/bookings/fields';
+import { simulateInsurancePolicyIssue } from '@/modules/bookings/actions';
 import styles from './insurance.module.css';
 
 export const metadata: Metadata = { title: 'Insurance' };
@@ -12,16 +14,18 @@ export const metadata: Metadata = { title: 'Insurance' };
 interface SearchParams {
   tab?: string;
   q?: string;
+  as?: string;
 }
 
 export default async function InsurancePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const session = await requireStaff();
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'ins');
   const insuranceMembership = session.memberships.find(m => ['Insurance', 'BO', 'SM', 'Admin'].includes(m.role));
   if (!insuranceMembership) redirect('/workspace');
 
   const branchId = insuranceMembership.branch_id;
   const branchName = insuranceMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
@@ -248,9 +252,18 @@ export default async function InsurancePage({ searchParams }: { searchParams: Pr
 
                   {/* Action Column */}
                   <div>
-                    <Link href={`/bookings/${b.id}#insurance`} className={styles.openButton}>
-                      {isIssued ? 'View Policy →' : 'Issue Policy →'}
-                    </Link>
+                    {isIssued ? (
+                      <Link href={`/bookings/${b.id}#insurance`} className={styles.openButton}>
+                        View Policy →
+                      </Link>
+                    ) : (
+                      <ActionForm action={simulateInsurancePolicyIssue} label="Issue Policy (Simulate)">
+                        <input type="hidden" name="booking" value={b.id} />
+                        <input type="hidden" name="revision" value={b.revision} />
+                        <input type="hidden" name="as" value={asParam} />
+                        <input type="hidden" name="return_to" value={`/insurance?toast=policy_issued${asParam ? `&as=${asParam}` : ''}`} />
+                      </ActionForm>
+                    )}
                   </div>
                 </div>
               );

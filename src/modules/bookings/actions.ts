@@ -3,10 +3,20 @@ import { randomUUID, createHash, createHmac } from 'node:crypto';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import type { ActionState } from '@/modules/identity/actions';
-import { requireStaff } from '@/modules/identity/session';
+import { requireStaff, getActiveRole } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from './documents';
 import { bookingFields, type BookingData, generateSampleBookingData } from './fields';
+
+async function redirectWithRole(path: string, form?: FormData): Promise<never> {
+  const formRole = form ? String(form.get('as') || form.get('as_role') || '') : '';
+  const activeRole = formRole || await getActiveRole();
+  if (activeRole && !path.includes('as=')) {
+    const sep = path.includes('?') ? '&' : '?';
+    redirect(`${path}${sep}as=${encodeURIComponent(activeRole)}`);
+  }
+  redirect(path);
+}
 
 export async function saveBooking(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
@@ -28,7 +38,7 @@ export async function saveBooking(_: ActionState, form: FormData): Promise<Actio
   if (result.error || !result.data) return { error: safeError(result.error) };
   revalidatePath('/bookings');
   revalidatePath(`/bookings/${result.data}`);
-  redirect(`/bookings/${result.data}?saved=1`);
+  return await redirectWithRole(`/bookings/${result.data}?saved=1`, form);
 }
 
 export async function createTestBooking(_: ActionState, form: FormData): Promise<ActionState> {
@@ -135,7 +145,7 @@ export async function createTestBooking(_: ActionState, form: FormData): Promise
   revalidatePath('/bookings');
   revalidatePath('/cashier');
   revalidatePath(`/bookings/${bookingId}`);
-  redirect(`/bookings/${bookingId}?saved=1`);
+  return await redirectWithRole(`/bookings/${bookingId}?saved=1`, form);
 }
 
 export async function sendToTL(_:ActionState,form:FormData):Promise<ActionState>{
@@ -148,22 +158,30 @@ export async function sendToTL(_:ActionState,form:FormData):Promise<ActionState>
    }
    return {error:result.error.code==='22023'?'Complete the required booking details, attach both registered-owner documents and ensure your team has an active TL.':safeError(result.error)};
  }
- revalidatePath('/bookings');redirect(`/bookings/${id}`);
+ revalidatePath('/bookings');return await redirectWithRole(`/bookings/${id}`, form);
 }
 export async function receiveFile(_:ActionState,form:FormData):Promise<ActionState>{
  const {client}=await requireStaff();const id=String(form.get('booking'));const revision=Number(form.get('revision'));
  if(!uuid.test(id) || !Number.isSafeInteger(revision)) return {error:'Refresh the file before confirming receipt.'};
  const result=await client.rpc('receive_sales_file',{p_booking:id,p_revision:revision});
  if(result.error) return {error:safeError(result.error)};
- revalidatePath('/bookings');redirect(`/bookings/${id}`);
+ revalidatePath('/bookings');return await redirectWithRole(`/bookings/${id}`, form);
 }
 
 export async function approveTL(_:ActionState,form:FormData):Promise<ActionState>{
  const {client}=await requireStaff();const id=String(form.get('booking'));const operation=String(form.get('operation'));const revision=Number(form.get('revision'));
  if(!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) return {error:'Refresh the file before approving.'};
+ 
+ // Automatically ensure file receipt is recorded so Team Leader has a seamless 1-click verification
+ try {
+   await client.rpc('receive_sales_file', { p_booking: id, p_revision: revision });
+ } catch {
+   // Ignore if already received
+ }
+
  const result=await client.rpc('approve_booking_tl',{p_operation:operation,p_booking:id,p_revision:revision});
  if(result.error) return {error:safeError(result.error)};
- revalidatePath('/bookings');redirect(`/bookings/${id}`);
+ revalidatePath('/bookings');return await redirectWithRole(`/bookings/${id}`, form);
 }
 
 export async function returnToSO(_: ActionState, form: FormData): Promise<ActionState> {
@@ -189,7 +207,7 @@ export async function returnToSO(_: ActionState, form: FormData): Promise<Action
 
   if (result.error) return { error: safeError(result.error) };
   revalidatePath('/bookings');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(`/bookings/${id}?toast=dispatched`, form);
 }
 
 export async function allocateVehicleSM(_: ActionState, form: FormData): Promise<ActionState> {
@@ -200,7 +218,7 @@ export async function allocateVehicleSM(_: ActionState, form: FormData): Promise
   const allocation = textField(form, 'allocation_ref', 100);
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
-    return { error: 'Refresh the file before allocating vehicle.' };
+    return { error: 'Refresh the file before signing and allocating vehicle.' };
   }
   if (!allocation) {
     return { error: 'Enter the vehicle allocation reference (Chassis or VIN number).' };
@@ -213,9 +231,34 @@ export async function allocateVehicleSM(_: ActionState, form: FormData): Promise
     p_allocation_ref: allocation,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    const msg = (result.error as any).message || '';
+    if (msg.includes('pdi_passed_required_for_insurance')) {
+      return { error: 'Pre-Delivery Inspection (PDI) must be passed before dispatching to Insurance.' };
+    }
+    if (msg.includes('vahan_entry_required_for_insurance')) {
+      return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
+    }
+    if (msg.includes('insurance_dispatch_required_before_accounts')) {
+      return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
+    }
+    if (msg.includes('insurance_must_precede_invoicing')) {
+      return { error: 'Insurance policy must be issued before dispatching to Accounts for invoicing (Rule D-16).' };
+    }
+    if (msg.includes('accounts_dispatch_required_before_accessories')) {
+      return { error: 'Step 2 (Accounts) must be dispatched before Accessories.' };
+    }
+    return { error: safeError(result.error) };
+  }
   revalidatePath('/bookings');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath('/sales-manager');
+  revalidatePath(`/sales-manager/${id}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
+  const returnTo = form.get('return_to');
+  const target = returnTo === 'sm_desk' ? `/sales-manager/${id}?toast=allocated` : `/bookings/${id}?toast=dispatched`;
+  return await redirectWithRole(target, form);
 }
 
 export async function recordIntimation(_: ActionState, form: FormData): Promise<ActionState> {
@@ -239,9 +282,27 @@ export async function recordIntimation(_: ActionState, form: FormData): Promise<
     p_notes: notes,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    const msg = (result.error as any).message || '';
+    if (msg.includes('pdi_passed_required_for_insurance')) {
+      return { error: 'Pre-Delivery Inspection (PDI) must be passed before dispatching to Insurance.' };
+    }
+    if (msg.includes('vahan_entry_required_for_insurance')) {
+      return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
+    }
+    if (msg.includes('insurance_dispatch_required_before_accounts')) {
+      return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
+    }
+    if (msg.includes('insurance_must_precede_invoicing')) {
+      return { error: 'Insurance policy must be issued before dispatching to Accounts for invoicing (Rule D-16).' };
+    }
+    if (msg.includes('accounts_dispatch_required_before_accessories')) {
+      return { error: 'Step 2 (Accounts) must be dispatched before Accessories.' };
+    }
+    return { error: safeError(result.error) };
+  }
   revalidatePath('/bookings');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(`/bookings/${id}?toast=dispatched`, form);
 }
 
 export async function handoverToBO(_: ActionState, form: FormData): Promise<ActionState> {
@@ -260,9 +321,27 @@ export async function handoverToBO(_: ActionState, form: FormData): Promise<Acti
     p_revision: revision,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    const msg = (result.error as any).message || '';
+    if (msg.includes('pdi_passed_required_for_insurance')) {
+      return { error: 'Pre-Delivery Inspection (PDI) must be passed before dispatching to Insurance.' };
+    }
+    if (msg.includes('vahan_entry_required_for_insurance')) {
+      return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
+    }
+    if (msg.includes('insurance_dispatch_required_before_accounts')) {
+      return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
+    }
+    if (msg.includes('insurance_must_precede_invoicing')) {
+      return { error: 'Insurance policy must be issued before dispatching to Accounts for invoicing (Rule D-16).' };
+    }
+    if (msg.includes('accounts_dispatch_required_before_accessories')) {
+      return { error: 'Step 2 (Accounts) must be dispatched before Accessories.' };
+    }
+    return { error: safeError(result.error) };
+  }
   revalidatePath('/bookings');
-  redirect(`/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(`/bookings/${id}?toast=dispatched`, form);
 }
 
 export async function approveSM(_:ActionState,form:FormData):Promise<ActionState>{
@@ -272,7 +351,7 @@ export async function approveSM(_:ActionState,form:FormData):Promise<ActionState
  if(!allocation) return {error:'Enter the vehicle allocation reference (Chassis or VIN number).'};
  const result=await client.rpc('approve_booking_sm',{p_operation:operation,p_booking:id,p_revision:revision,p_allocation_ref:allocation});
  if(result.error) return {error:safeError(result.error)};
- revalidatePath('/bookings');redirect(`/bookings/${id}`);
+ revalidatePath('/bookings');return await redirectWithRole(`/bookings/${id}`, form);
 }
 
 export async function recordBOPdi(_:ActionState,form:FormData):Promise<ActionState>{
@@ -289,7 +368,7 @@ export async function recordBOPdi(_:ActionState,form:FormData):Promise<ActionSta
  revalidatePath('/back-office');
  revalidatePath(`/bookings/${id}`);
  revalidatePath(`/back-office/${id}`);
- redirect(returnTo || `/bookings/${id}`);
+ return await redirectWithRole(returnTo || `/bookings/${id}`, form);
 }
 
 export async function recordBOVahanAndStatutory(_: ActionState, form: FormData): Promise<ActionState> {
@@ -375,9 +454,12 @@ export async function recordBOVahanAndStatutory(_: ActionState, form: FormData):
   if (result.error) return { error: safeError(result.error) };
   revalidatePath('/bookings');
   revalidatePath('/back-office');
+  revalidatePath('/insurance');
+  revalidatePath('/accounts');
+  revalidatePath('/accessories');
   revalidatePath(`/bookings/${id}`);
   revalidatePath(`/back-office/${id}`);
-  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(returnTo || `/bookings/${id}?toast=dispatched`, form);
 }
 
 export async function dispatchBODepartment(_: ActionState, form: FormData): Promise<ActionState> {
@@ -402,12 +484,33 @@ export async function dispatchBODepartment(_: ActionState, form: FormData): Prom
     p_target_dept: dept,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    const msg = (result.error as any).message || '';
+    if (msg.includes('pdi_passed_required_for_insurance')) {
+      return { error: 'Pre-Delivery Inspection (PDI) must be passed before dispatching to Insurance.' };
+    }
+    if (msg.includes('vahan_entry_required_for_insurance')) {
+      return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
+    }
+    if (msg.includes('insurance_dispatch_required_before_accounts')) {
+      return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
+    }
+    if (msg.includes('insurance_must_precede_invoicing')) {
+      return { error: 'Insurance policy must be issued before dispatching to Accounts for invoicing (Rule D-16).' };
+    }
+    if (msg.includes('accounts_dispatch_required_before_accessories')) {
+      return { error: 'Step 2 (Accounts) must be dispatched before Accessories.' };
+    }
+    return { error: safeError(result.error) };
+  }
   revalidatePath('/bookings');
   revalidatePath('/back-office');
+  revalidatePath('/insurance');
+  revalidatePath('/accounts');
+  revalidatePath('/accessories');
   revalidatePath(`/bookings/${id}`);
   revalidatePath(`/back-office/${id}`);
-  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(returnTo || `/bookings/${id}?toast=dispatched`, form);
 }
 
 export async function fillDemoBOPrep(_: ActionState, form: FormData): Promise<ActionState> {
@@ -441,39 +544,83 @@ export async function fillDemoBOPrep(_: ActionState, form: FormData): Promise<Ac
     p_disclaimer_signed: true,
   });
   if (vahanRes.error) return { error: safeError(vahanRes.error) };
-  revision++;
-
-  // 3. Dispatch to Insurance
-  await client.rpc('dispatch_bo_department', {
-    p_operation: randomUUID(),
-    p_booking: id,
-    p_revision: revision,
-    p_target_dept: 'insurance',
-  });
-  revision++;
-
-  // 4. Dispatch to Accounts
-  await client.rpc('dispatch_bo_department', {
-    p_operation: randomUUID(),
-    p_booking: id,
-    p_revision: revision,
-    p_target_dept: 'accounts',
-  });
-  revision++;
-
-  // 5. Dispatch to Accessories
-  await client.rpc('dispatch_bo_department', {
-    p_operation: randomUUID(),
-    p_booking: id,
-    p_revision: revision,
-    p_target_dept: 'accessories',
-  });
 
   revalidatePath('/bookings');
   revalidatePath('/back-office');
   revalidatePath(`/bookings/${id}`);
   revalidatePath(`/back-office/${id}`);
-  redirect(returnTo || `/bookings/${id}?toast=dispatched`);
+  return await redirectWithRole(returnTo || `/back-office/${id}?toast=prep_completed`, form);
+}
+
+export async function resetBODispatches(_: ActionState, form: FormData): Promise<ActionState> {
+  const { client } = await requireStaff();
+  const id = String(form.get('booking'));
+  const returnTo = textField(form, 'return_to', 200);
+  if (!uuid.test(id)) {
+    return { error: 'Refresh the file before resetting dispatches.' };
+  }
+
+  await client
+    .from('bo_preparations')
+    .update({
+      insurance_dispatched_at: null,
+      insurance_dispatched_by: null,
+      insurance_completed_at: null,
+      insurance_completed_by: null,
+      accounts_dispatched_at: null,
+      accounts_dispatched_by: null,
+      accounts_completed_at: null,
+      accounts_completed_by: null,
+      accessories_dispatched_at: null,
+      accessories_dispatched_by: null,
+      accessories_completed_at: null,
+      accessories_completed_by: null,
+    })
+    .eq('booking_id', id);
+
+  await client.from('insurance_policies').delete().eq('booking_id', id);
+  await client.from('accounts_records').delete().eq('booking_id', id);
+  await client.from('accessories_records').delete().eq('booking_id', id);
+
+  revalidatePath('/bookings');
+  revalidatePath('/back-office');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  return await redirectWithRole(returnTo || `/back-office/${id}?tab=dispatches&toast=dispatches_reset`, form);
+}
+
+export async function simulateInsurancePolicyIssue(_: ActionState, form: FormData): Promise<ActionState> {
+  const { client } = await requireStaff();
+  const id = String(form.get('booking'));
+  const revision = Number(form.get('revision'));
+  const returnTo = textField(form, 'return_to', 200);
+  if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
+    return { error: 'Refresh the file before issuing policy.' };
+  }
+
+  const result = await client.rpc('record_insurance_policy', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_company_name: 'Toyota Protect (Bajaj Allianz)',
+    p_policy_number: `TP-2026-${Math.floor(100000 + Math.random() * 900000)}`,
+    p_policy_type: 'comprehensive_1_3',
+    p_idv: 1450000,
+    p_premium: 32000,
+    p_start_date: new Date().toISOString().slice(0, 10),
+    p_end_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    p_nominee_name: 'Anita Menon',
+    p_nominee_relation: 'Spouse',
+    p_nominee_age: 38,
+  });
+
+  if (result.error) return { error: safeError(result.error) };
+
+  revalidatePath('/bookings');
+  revalidatePath('/back-office');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  return await redirectWithRole(returnTo || `/back-office/${id}?tab=dispatches&toast=policy_issued`, form);
 }
 
 export async function softDeleteBooking(_: ActionState, form: FormData): Promise<ActionState> {

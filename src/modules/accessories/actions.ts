@@ -261,6 +261,8 @@ export async function fillDemoAccessories(_: ActionState, form: FormData): Promi
   const { client, memberships } = await requireStaff();
   const id = String(form.get('booking'));
   let revision = Number(form.get('revision'));
+  const returnTo = textField(form, 'return_to', 200);
+  const asParam = textField(form, 'as', 32);
 
   if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
     return { error: 'Invalid booking file.' };
@@ -340,21 +342,16 @@ export async function fillDemoAccessories(_: ActionState, form: FormData): Promi
   if (signRes.error) return { error: safeError(signRes.error) };
   revision++;
 
-  // 5. If user is Admin, also auto-collect to BO and forward to Accounts
-  const isAdmin = memberships.some(m => m.role === 'Admin');
-  if (isAdmin) {
-    const subRes = await client.rpc('submit_accessories_to_bo', {
+  // 5. Auto-forward to Accounts to complete Accessories desk lifecycle
+  const canForward = memberships.some(m => ['BO', 'Admin', 'Accessories'].includes(m.role));
+  if (canForward) {
+    const fwdRes = await client.rpc('forward_accessories_to_accounts', {
       p_operation: randomUUID(),
       p_booking: id,
       p_revision: revision,
     });
-    if (!subRes.error) {
+    if (!fwdRes.error) {
       revision++;
-      await client.rpc('forward_accessories_to_accounts', {
-        p_operation: randomUUID(),
-        p_booking: id,
-        p_revision: revision,
-      });
     }
   }
 
@@ -362,5 +359,12 @@ export async function fillDemoAccessories(_: ActionState, form: FormData): Promi
   revalidatePath('/accessories');
   revalidatePath('/back-office');
   revalidatePath('/accounts');
-  redirect(`/bookings/${id}?toast=accessories`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  const target = returnTo || `/bookings/${id}?toast=accessories`;
+  if (asParam && !target.includes('as=')) {
+    const sep = target.includes('?') ? '&' : '?';
+    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
+  }
+  redirect(target);
 }

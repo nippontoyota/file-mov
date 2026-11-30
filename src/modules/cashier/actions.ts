@@ -7,7 +7,7 @@ import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
 
 export async function recordPayment(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const { client, user } = await requireStaff();
   const id = textField(form, 'booking', 36);
   const operation = textField(form, 'operation', 36);
   const method = textField(form, 'method', 20);
@@ -93,6 +93,7 @@ export async function recordPayment(_: ActionState, form: FormData): Promise<Act
     }
   }
 
+  const actionType = textField(form, 'action_type', 30) || 'record_only';
   const paymentType = textField(form, 'payment_type', 30) || 'booking_advance';
   const result = await client.rpc('record_booking_payment', {
     p_operation: operation,
@@ -105,13 +106,33 @@ export async function recordPayment(_: ActionState, form: FormData): Promise<Act
   });
 
   if (result.error) return { error: safeError(result.error) };
+
   revalidatePath('/cashier');
   revalidatePath(`/bookings/${id}`);
   return {
-    success: paymentType === 'balance_payment'
-      ? 'Vehicle balance payment recorded. Sent to Cashier for verification.'
-      : 'Booking payment advance recorded. Sent to Cashier for verification.',
+    success: 'Booking advance payment saved and dispatched to Cashier desk for verification.',
   };
+}
+
+export async function sendPaymentToCashier(_: ActionState, form: FormData): Promise<ActionState> {
+  const { client } = await requireStaff();
+  const paymentId = textField(form, 'payment_id', 36);
+  const bookingId = textField(form, 'booking_id', 36);
+  if (!paymentId || !uuid.test(paymentId)) return { error: 'Invalid payment record.' };
+
+  const { data: pay } = await client
+    .from('booking_payments')
+    .select('branch_id, booking_id, status')
+    .eq('id', paymentId)
+    .single();
+
+  if (!pay) return { error: 'Payment record not found.' };
+  if (pay.status === 'verified') return { error: 'Payment is already verified by Cashier.' };
+
+  revalidatePath('/cashier');
+  if (bookingId || pay.booking_id) revalidatePath(`/bookings/${bookingId || pay.booking_id}`);
+  revalidatePath('/bookings');
+  return { success: 'Booking advance payment dispatched to Cashier desk for verification.' };
 }
 
 export async function verifyPayment(_: ActionState, form: FormData): Promise<ActionState> {
@@ -210,6 +231,16 @@ export async function verifyPayment(_: ActionState, form: FormData): Promise<Act
     return { error: safeError(result.error) };
   }
 
+  const { data: payRecord } = await client
+    .from('booking_payments')
+    .select('booking_id')
+    .eq('id', paymentId)
+    .maybeSingle();
+
+  if (payRecord?.booking_id) {
+    revalidatePath(`/bookings/${payRecord.booking_id}`);
+  }
+  revalidatePath('/bookings');
   revalidatePath('/cashier');
   return { success: `Receipt ${receiptNo} issued and payment verified.` };
 }

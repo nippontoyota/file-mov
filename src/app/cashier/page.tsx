@@ -9,6 +9,7 @@ import { ActionForm } from '@/components/action-form';
 import { verifyPayment } from '@/modules/cashier/actions';
 import { bookingData } from '@/modules/bookings/fields';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { CashierVerifyForm } from '@/components/cashier/cashier-verify-form';
 import styles from './cashier.module.css';
 
 export const metadata: Metadata = { title: 'Cashier' };
@@ -20,14 +21,15 @@ const methods = [
   { key: 'cash', label: 'Cash', icon: 'cash' as IconName, sub: 'Counter Physical Currency' },
 ] as const;
 
-export default async function CashierPage({ searchParams }: { searchParams: Promise<{ method?: string }> }) {
-  const session = await requireStaff();
+export default async function CashierPage({ searchParams }: { searchParams: Promise<{ method?: string; as?: string }> }) {
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'cashier');
   const cashierMembership = session.memberships.find(m => m.role === 'Cashier');
   if (!cashierMembership) redirect('/workspace');
 
   const branchId = cashierMembership.branch_id;
   const branchName = cashierMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const rawMethod = params.method || '';
   const activeMethod = ['card', 'upi', 'cheque', 'cash', 'all'].includes(rawMethod) ? rawMethod : null;
   const isDetail = Boolean(activeMethod);
@@ -43,7 +45,7 @@ export default async function CashierPage({ searchParams }: { searchParams: Prom
 
   const allPayments = (payments || []).filter(p => {
     const booking = p.bookings as { customer_id: string | null; data: unknown; deleted_at: string | null } | null;
-    return booking && !booking.deleted_at;
+    return !booking || !booking.deleted_at;
   });
 
   // Compute metrics per payment method
@@ -114,6 +116,71 @@ export default async function CashierPage({ searchParams }: { searchParams: Prom
                 View all showroom collections ({allPayments.length}) →
               </Link>
             </div>
+
+            {totalPending > 0 && (
+              <div style={{ marginTop: '36px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+                  <h2 style={{ fontSize: '18px', fontWeight: 750, margin: 0, color: 'var(--ink)' }}>
+                    Pending Verification Queue ({totalPending})
+                  </h2>
+                  <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
+                    Proof is mandatory before confirming receipts
+                  </span>
+                </div>
+
+                <div className={styles.list}>
+                  <div className={styles.tableHeader} aria-hidden="true">
+                    <span>Customer & Booking</span>
+                    <span>Payment Mode</span>
+                    <span>Reference & Date</span>
+                    <span>Amount</span>
+                    <span>Verification / Receipt</span>
+                  </div>
+
+                  {allPayments.filter(p => p.status === 'pending_verification').map(pay => {
+                    const bData = bookingData(pay.bookings?.data);
+                    const hasProof = Boolean(pay.proof_document_id);
+                    return (
+                      <div key={pay.id} className={styles.row}>
+                        <div className={styles.customerCell}>
+                          <strong>{bData.customer_name || 'Customer Name'}</strong>
+                          <small>ID: {pay.bookings?.customer_id || 'Not entered'} · Booking: {bData.booking_number || 'Pending'}</small>
+                          <small>{bData.model || 'Toyota Vehicle'}</small>
+                        </div>
+                        <div>
+                          <span className={styles.methodBadge}>{pay.payment_method}</span>
+                          <span style={{ display: 'inline-block', marginTop: '4px', fontSize: '11px', fontWeight: 600, padding: '2px 6px', borderRadius: '4px', background: pay.payment_type === 'balance_payment' ? '#eff6ff' : '#f1f5f9', color: pay.payment_type === 'balance_payment' ? '#1d4ed8' : '#475569' }}>
+                            {pay.payment_type === 'balance_payment' ? 'Balance' : 'Advance'}
+                          </span>
+                        </div>
+                        <div>
+                          <div style={{ fontWeight: 600 }}>{pay.reference_no}</div>
+                          <small style={{ color: 'var(--muted)', fontSize: '12px' }}>
+                            {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(new Date(pay.created_at))}
+                          </small>
+                        </div>
+                        <div className={styles.amountCell}>
+                          ₹{Number(pay.amount).toLocaleString('en-IN')}
+                        </div>
+                        <div className={styles.actionCell}>
+                          <CashierVerifyForm
+                            paymentId={pay.id}
+                            bookingId={pay.booking_id}
+                            customerName={bData.customer_name}
+                            amount={Number(pay.amount)}
+                            paymentMethod={pay.payment_method}
+                            referenceNo={pay.reference_no}
+                            hasProof={hasProof}
+                            proofDocumentId={pay.proof_document_id}
+                            defaultReceiptNo={`RCP-2026-${(pay.reference_no || '').replace(/\D/g, '').slice(-4) || String(pay.id).slice(0, 4)}`}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -222,70 +289,17 @@ export default async function CashierPage({ searchParams }: { searchParams: Prom
                           )}
                         </div>
                       ) : (
-                        <div>
-                          {hasProof ? (
-                            <>
-                              <div style={{ marginBottom: '6px' }}>
-                                <span className={styles.proofAttachedBadge}>
-                                  <Icon name="document" /> Slip Attached
-                                </span>
-                              </div>
-                              <div style={{ marginBottom: '8px' }}>
-                                <DocumentPreviewModal
-                                  documentId={pay.proof_document_id!}
-                                  label="Preview customer payment slip"
-                                  title={`Payment Slip · ${bData.customer_name || 'Customer'}`}
-                                  subtitle={`${pay.payment_method?.toUpperCase()} · ₹${Number(pay.amount).toLocaleString('en-IN')} · Ref: ${pay.reference_no}`}
-                                />
-                              </div>
-
-                              <ActionForm action={verifyPayment} label="Confirm & Issue Receipt">
-                                <input type="hidden" name="operation" value={randomUUID()} />
-                                <input type="hidden" name="payment_id" value={pay.id} />
-                                <input
-                                  name="receipt_no"
-                                  required
-                                  placeholder="Receipt No (e.g. RCP-00821)"
-                                  className={styles.receiptInput}
-                                  maxLength={50}
-                                />
-                              </ActionForm>
-                            </>
-                          ) : (
-                            <>
-                              <div style={{ marginBottom: '6px' }}>
-                                <span className={styles.proofMissingBadge}>
-                                  <Icon name="alert" /> Proof Missing
-                                </span>
-                              </div>
-                              <p className={styles.instructionText}>
-                                Proof required before approval. Attach counter slip:
-                              </p>
-
-                              <ActionForm action={verifyPayment} label="Attach Proof & Confirm">
-                                <input type="hidden" name="operation" value={randomUUID()} />
-                                <input type="hidden" name="payment_id" value={pay.id} />
-                                <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--muted)', display: 'block', marginBottom: '2px' }}>
-                                  Counter Slip (PDF or JPEG)
-                                  <input
-                                    type="file"
-                                    name="proof_file"
-                                    required
-                                    accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
-                                    className={styles.fileInput}
-                                  />
-                                </label>
-                                <input
-                                  name="receipt_no"
-                                  required
-                                  placeholder="Receipt No (e.g. RCP-00821)"
-                                  className={styles.receiptInput}
-                                  maxLength={50}
-                                />
-                              </ActionForm>
-                            </>
-                          )}
-                        </div>
+                        <CashierVerifyForm
+                          paymentId={pay.id}
+                          bookingId={pay.booking_id}
+                          customerName={bData.customer_name}
+                          amount={Number(pay.amount)}
+                          paymentMethod={pay.payment_method}
+                          referenceNo={pay.reference_no}
+                          hasProof={hasProof}
+                          proofDocumentId={pay.proof_document_id}
+                          defaultReceiptNo={`RCP-2026-${(pay.reference_no || '').replace(/\D/g, '').slice(-4) || String(pay.id).slice(0, 4)}`}
+                        />
                       )}
                     </div>
                   </div>

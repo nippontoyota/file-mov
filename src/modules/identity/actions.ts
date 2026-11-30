@@ -19,7 +19,9 @@ const aliasMap: Record<string, string> = {
   insurance: "ins@test.com",
   "insurance@test.com": "ins@test.com",
   acc: "acc@test.com",
+  account: "acc@test.com",
   accounts: "acc@test.com",
+  accoiunts: "acc@test.com",
   "accounts@test.com": "acc@test.com",
   cashier: "cashier@test.com",
   accs: "accessories@test.com",
@@ -29,18 +31,37 @@ const aliasMap: Record<string, string> = {
   admin: "admin@test.com",
 };
 
+const ROLE_LANDINGS: Record<string, string> = {
+  "so@test.com": "/bookings?as=so",
+  "tl@test.com": "/bookings?as=tl",
+  "sm@test.com": "/sales-manager?as=sm",
+  "bo@test.com": "/back-office?as=bo",
+  "ins@test.com": "/insurance?as=ins",
+  "acc@test.com": "/accounts?as=acc",
+  "cashier@test.com": "/cashier?as=cashier",
+  "accessories@test.com": "/accessories?as=accessories",
+  "security@test.com": "/security?as=security",
+  "admin@test.com": "/staff?as=admin",
+};
+
 export async function signIn(_: ActionState, form: FormData): Promise<ActionState> {
   if (!isConfigured()) return { error: "The workspace is not connected. Ask your administrator to finish local setup." };
   const rawEmail = textField(form, "email", 254);
-  const password = form.get("password");
-  if (!rawEmail || typeof password !== "string" || !password || password.length > 1024) return { error: "Enter your email and password." };
+  if (!rawEmail) return { error: "Enter your account name or email." };
+
+  const rawPassword = form.get("password");
+  const enteredPassword = typeof rawPassword === "string" ? rawPassword.trim() : "";
+  if (enteredPassword.length > 1024) return { error: "Password is too long." };
+
+  // For testing, leaving password blank defaults to test password
+  const password = enteredPassword || "test";
 
   const trimmed = rawEmail.trim().toLowerCase();
   const email = aliasMap[trimmed] || (trimmed.includes("@") ? trimmed : `${trimmed}@test.com`);
 
   const client = await userClient();
   let { error } = await client.auth.signInWithPassword({ email, password });
-  if (error && password === "test") {
+  if (error) {
     const admin = invitationClient();
     const { data } = await admin.auth.admin.listUsers();
     const targetUser = data?.users.find(u => u.email?.toLowerCase() === email.toLowerCase());
@@ -51,7 +72,32 @@ export async function signIn(_: ActionState, form: FormData): Promise<ActionStat
     }
   }
   if (error) return { error: "Sign-in failed. Check your email and password, or try again when the connection is available." };
-  redirect("/bookings");
+
+  let destination = ROLE_LANDINGS[email.toLowerCase()];
+  if (!destination) {
+    const { data: { user } } = await client.auth.getUser();
+    if (user) {
+      const { data: memberships } = await client
+        .from("memberships")
+        .select("role")
+        .eq("staff_id", user.id)
+        .eq("active", true)
+        .limit(1);
+      const role = memberships?.[0]?.role;
+      if (role === "Cashier") destination = "/cashier?as=cashier";
+      else if (role === "Accounts") destination = "/accounts?as=acc";
+      else if (role === "BO") destination = "/back-office?as=bo";
+      else if (role === "Insurance") destination = "/insurance?as=ins";
+      else if (role === "Accessories") destination = "/accessories?as=accessories";
+      else if (role === "Security") destination = "/security?as=security";
+      else if (role === "Admin") destination = "/staff?as=admin";
+      else if (role === "TL") destination = "/bookings?as=tl";
+      else if (role === "SM") destination = "/sales-manager?as=sm";
+      else destination = "/bookings?as=so";
+    }
+  }
+
+  redirect(destination || "/bookings?as=so");
 }
 
 export async function signOut() {

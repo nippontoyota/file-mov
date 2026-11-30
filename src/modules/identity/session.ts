@@ -84,6 +84,32 @@ export async function getClientForRole(roleKey: string): Promise<CachedSession> 
   return sessionObj;
 }
 
+export async function getActiveRole(): Promise<string> {
+  const headerList = await headers();
+  const fromHeader = headerList.get("x-as-role");
+  if (fromHeader) return fromHeader.toLowerCase().trim();
+  const currentPath = headerList.get("x-current-path");
+  if (currentPath) {
+    if (currentPath.startsWith("/cashier")) return "cashier";
+    if (currentPath.startsWith("/back-office")) return "bo";
+    if (currentPath.startsWith("/sales-manager")) return "sm";
+    if (currentPath.startsWith("/insurance")) return "ins";
+    if (currentPath.startsWith("/accounts")) return "acc";
+    if (currentPath.startsWith("/accessories")) return "accessories";
+    if (currentPath.startsWith("/security")) return "security";
+    if (currentPath.startsWith("/staff")) return "admin";
+  }
+  const referer = headerList.get("referer");
+  if (referer) {
+    try {
+      const url = new URL(referer);
+      const asParam = url.searchParams.get("as") || url.searchParams.get("role");
+      if (asParam) return asParam.toLowerCase().trim();
+    } catch {}
+  }
+  return "so";
+}
+
 export async function requireStaff(roleOverride?: string): Promise<CachedSession> {
   if (!isConfigured()) redirect("/login");
 
@@ -92,6 +118,20 @@ export async function requireStaff(roleOverride?: string): Promise<CachedSession
   if (!detectedRole) {
     const headerList = await headers();
     detectedRole = headerList.get("x-as-role") || undefined;
+
+    if (!detectedRole) {
+      const currentPath = headerList.get("x-current-path");
+      if (currentPath) {
+        if (currentPath.startsWith("/cashier")) detectedRole = "cashier";
+        else if (currentPath.startsWith("/back-office")) detectedRole = "bo";
+        else if (currentPath.startsWith("/sales-manager")) detectedRole = "sm";
+        else if (currentPath.startsWith("/insurance")) detectedRole = "ins";
+        else if (currentPath.startsWith("/accounts")) detectedRole = "acc";
+        else if (currentPath.startsWith("/accessories")) detectedRole = "accessories";
+        else if (currentPath.startsWith("/security")) detectedRole = "security";
+        else if (currentPath.startsWith("/staff")) detectedRole = "admin";
+      }
+    }
 
     if (!detectedRole) {
       const referer = headerList.get("referer");
@@ -103,6 +143,7 @@ export async function requireStaff(roleOverride?: string): Promise<CachedSession
             const p = url.pathname;
             if (p.startsWith("/cashier")) detectedRole = "cashier";
             else if (p.startsWith("/back-office")) detectedRole = "bo";
+            else if (p.startsWith("/sales-manager")) detectedRole = "sm";
             else if (p.startsWith("/insurance")) detectedRole = "ins";
             else if (p.startsWith("/accounts")) detectedRole = "acc";
             else if (p.startsWith("/accessories")) detectedRole = "accessories";

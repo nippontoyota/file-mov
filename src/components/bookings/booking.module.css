@@ -7,7 +7,8 @@
 .actionsGroup { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .secondaryAction { display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:12px 18px; border-radius:7px; color:var(--ink); background:white; border:1px solid var(--line); font-weight:600; font-size:14px; white-space:nowrap; text-decoration:none; cursor:pointer; }
 .secondaryAction:hover { background:#f4f5f6; }
-.back { display:inline-block; color:var(--muted); font-size:14px; margin-bottom:18px; }
+.back { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:14px; font-weight:600; margin-bottom:18px; text-decoration:none; }
+.back:hover { color:var(--ink); }
 .editor { background:white; border:1px solid var(--line); border-radius:12px; padding:28px; min-width:0; }
 .editorSaved { background:#f7faf8; border-color:#cde6d8; box-shadow:0 1px 3px rgba(16,185,129,0.05); }
 .editorSaved .fields input, .editorSaved .fields textarea, .editorSaved .fields select { background:#fcfdfc; border-color:#d4e2d9; color:#1e293b; cursor:default; pointer-events:none; }
@@ -22,6 +23,7 @@
 .fields label { margin:0; font-size:14px; font-weight:550; min-width:0; }
 .requiredStar { color:#dc2626; font-weight:700; margin-left:3px; }
 .fields input, .fields select, .fields textarea { background:#fafbfc; border-color:#d4dbe0; font-size:16px; min-width:0; max-width:100%; }
+.fields input:focus, .fields select:focus, .fields textarea:focus, .search input:focus, .search select:focus { outline:none; border-color:var(--red); box-shadow:0 0 0 1px var(--red); }
 .wide { grid-column:1 / -1; }
 .scope { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px; margin-bottom:22px; }
 .scope label { font-size:14px; min-width:0; }
@@ -34,6 +36,8 @@
 .search { display:flex; align-items:end; gap:12px; margin:0 0 24px; }
 .search label { max-width:480px; flex:1; margin:0; font-size:14px; }
 .search input, .search select { font-size:16px; }
+.searchInput { flex:1; padding:10px 14px; border-radius:7px; border:1px solid var(--line); font-size:14px; background:white; min-height:42px; outline:none; transition:border-color 0.15s ease, box-shadow 0.15s ease; }
+.searchInput:focus, .searchInput:focus-visible { outline:none !important; border-color:var(--red) !important; box-shadow:0 0 0 1px var(--red) !important; }
 .search button { min-height:46px; }
 .list { background:white; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
 .row, .columns { display:grid; grid-template-columns:minmax(110px,.8fr) minmax(150px,1.3fr) minmax(120px,1fr) minmax(110px,.8fr) minmax(85px,.5fr); gap:18px; padding:20px 24px; color:var(--ink); align-items:center; }
@@ -85,5 +89,14 @@
 .dispatchCard { padding:18px; border:1px solid var(--line); border-radius:8px; background:#fafbfc; display:flex; flex-direction:column; justify-content:space-between; }
 .dispatchCard h4 { margin:0 0 8px; font-size:15px; }
 .dispatchCard p { font-size:13px; color:var(--muted); margin:0 0 14px; }
+.badgeBlue { background:#e8f0fe; color:#1a73e8; padding:4px 8px; border-radius:4px; font-size:12px; font-weight:600; }
+.dispatchCardWaiting { border-color:#93c5fd; background:#ffffff; box-shadow:0 1px 4px rgba(37,99,235,0.06); }
+.dispatchCardCompleted { border-color:#a7f3d0; background:#ffffff; }
+.dispatchCardLocked { border-color:#e2e8f0; background:#f8fafc; }
+.noticeBoxWaiting { padding:8px 10px; background:#eff6ff; border-left:3px solid #2563eb; border-radius:4px; font-size:12px; color:#1e40af; margin-top:8px; line-height:1.4; }
+.noticeBoxSuccess { padding:8px 10px; background:#f0fdf4; border-left:3px solid #16a34a; border-radius:4px; font-size:12px; color:#166534; margin-top:8px; line-height:1.4; }
+.noticeBoxLocked { padding:8px 10px; background:#f1f5f9; border:1px dashed #cbd5e1; border-radius:4px; font-size:12px; color:#64748b; margin-top:8px; line-height:1.4; }
+.linkBtn { display:inline-block; font-size:12px; font-weight:600; color:#2563eb; margin-top:6px; text-decoration:none; }
+.linkBtn:hover { text-decoration:underline; }
 @media(max-width:900px) { .boGrid,.dispatchGrid { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:800px) { .documentGrid { grid-template-columns:minmax(0,1fr); } .documentCard { padding:18px 16px; } }

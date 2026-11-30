@@ -1,13 +1,16 @@
-:root { --red: #da152b; --ink: #202831; --muted: #58616c; --line: #dce0e4; --paper: #f2f3f4; --green: #24634b; }
+:root { --red: #da152b; --ink: #202831; --muted: #58616c; --line: #dce0e4; --paper: #ffffff; --green: #24634b; }
 * { box-sizing: border-box; }
-body { margin: 0; color: var(--ink); background: var(--paper); font-family: "Segoe UI", Arial, sans-serif; font-size: 15px; }
+body { margin: 0; color: var(--ink); background: #ffffff; font-family: "Segoe UI", Arial, sans-serif; font-size: 15px; }
 a { color: var(--red); text-underline-offset: 4px; }
 button, input, select, textarea { font: inherit; }
 button, .button { border: 1px solid var(--red); border-radius: 6px; background: var(--red); color: white; padding: .85rem 1.1rem; font-weight: 650; cursor: pointer; }
 button:hover { filter: brightness(.92); }
 button:disabled { opacity: .65; cursor: wait; }
 button.secondary { background: white; color: var(--ink); border-color: var(--line); }
-:focus-visible { outline: 3px solid #266eb0; outline-offset: 4px; }
+:focus-visible { outline: 2px solid rgba(218, 21, 43, 0.35); outline-offset: 1px; }
+input:focus, select:focus, textarea:focus, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none !important; border-color: var(--red) !important; box-shadow: 0 0 0 1px var(--red) !important; }
+input[type="search"] { outline: none; }
+input[type="search"]:focus, input[type="search"]:focus-visible { outline: none !important; border-color: var(--red) !important; box-shadow: 0 0 0 1px var(--red) !important; }
 label { display: block; font-weight: 600; font-size: .85rem; margin-bottom: 1.1rem; }
 input, select, textarea { width: 100%; min-height: 44px; border: 1px solid #9daeb9; border-radius: 5px; background: white; padding: .75rem; margin-top: .5rem; color: var(--ink); }
 textarea { resize: vertical; }

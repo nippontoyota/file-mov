@@ -1,0 +1,471 @@
+/* Form 20 Statutory Modal & Document Styles */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.modalWindow {
+  background: #f1f5f9;
+  border-radius: 12px;
+  width: 100%;
+  max-width: 980px;
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  border: 1px solid #cbd5e1;
+}
+
+/* Modal Toolbar */
+.toolbar {
+  background: #ffffff;
+  padding: 12px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+  z-index: 10;
+}
+
+.toolbarTitle {
+  display: flex;
+  flex-direction: column;
+}
+
+.toolbarTitle strong {
+  font-size: 14px;
+  color: #0f172a;
+  letter-spacing: -0.01em;
+}
+
+.toolbarTitle small {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.saveBtn {
+  background: #da152b;
+  color: white;
+  border: 1px solid #da152b;
+  padding: 7px 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.saveBtn:hover:not(:disabled) {
+  background: #b91022;
+  border-color: #b91022;
+}
+
+.saveBtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.printBtn {
+  background: #0f172a;
+  color: white;
+  border: 1px solid #0f172a;
+  padding: 7px 16px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.printBtn:hover {
+  background: #1e293b;
+}
+
+.closeBtn {
+  background: #ffffff;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+  padding: 7px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.closeBtn:hover {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.statusToast {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 4px;
+  animation: fadeIn 0.2s ease;
+}
+
+.statusSuccess {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+
+.statusError {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+/* Document Scroll Body */
+.documentScroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 32px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+  background: #94a3b8;
+}
+
+/* Individual Statutory A4 Page Replica */
+.formPage {
+  background: #ffffff;
+  width: 210mm;
+  min-height: 297mm;
+  padding: 22mm 24mm;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25);
+  font-family: 'Times New Roman', Times, 'Liberation Serif', Georgia, serif;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #111111;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.pageHeader {
+  text-align: center;
+  margin-bottom: 22px;
+}
+
+.formTitle {
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin: 0 0 4px 0;
+}
+
+.formRule {
+  font-size: 12px;
+  font-style: italic;
+  margin: 0 0 6px 0;
+}
+
+.formSubtitle {
+  font-size: 13px;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 0 0 6px 0;
+  line-height: 1.35;
+}
+
+.formNote {
+  font-size: 10.5px;
+  font-style: italic;
+  text-align: justify;
+  margin: 0 0 18px 0;
+  line-height: 1.35;
+}
+
+/* Recipient Section */
+.recipient {
+  margin-bottom: 18px;
+}
+
+.recipientTitle {
+  font-size: 13px;
+  font-weight: normal;
+  margin-bottom: 2px;
+}
+
+.authorityLine {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+
+/* Numbered Field List */
+.fieldRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+  line-height: 1.45;
+}
+
+.fieldNum {
+  font-weight: normal;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fieldLabel {
+  flex: 1;
+}
+
+.fieldDesc {
+  display: block;
+  font-size: 11px;
+  font-style: italic;
+  color: #333333;
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+/* Dotted Statutory Fill-in Inputs */
+.dottedInput {
+  border: none;
+  border-bottom: 1px dotted #222222;
+  background: transparent;
+  font-family: 'Times New Roman', Times, Georgia, serif;
+  font-size: 13px;
+  color: #000000;
+  font-weight: 600;
+  padding: 1px 4px;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.dottedInput:focus {
+  background: #fef3c7;
+  border-bottom: 1.5px solid #da152b;
+  outline: none;
+}
+
+.dottedInputFull {
+  width: 100%;
+}
+
+.dottedInputInline {
+  min-width: 140px;
+}
+
+.dottedSelect {
+  border: none;
+  border-bottom: 1px dotted #222222;
+  background: transparent;
+  font-family: 'Times New Roman', Times, Georgia, serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: #000000;
+  padding: 1px 4px;
+  outline: none;
+  cursor: pointer;
+}
+
+.dottedSelect:focus {
+  background: #fef3c7;
+  border-bottom: 1.5px solid #da152b;
+}
+
+/* Ownership Type Box */
+.ownershipBox {
+  margin: 8px 0 12px 28px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #222222;
+}
+
+.ownershipGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px 16px;
+  margin-top: 4px;
+}
+
+/* Pencil Print Designation Box */
+.pencilBox {
+  border: 1px dashed #666666;
+  background: #fafafa;
+  padding: 8px;
+  margin-top: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: #666666;
+  font-style: italic;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.pencilBox strong {
+  color: #111111;
+  font-family: monospace;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+
+/* Declaration Banner */
+.declaration {
+  margin: 18px 0;
+  text-align: justify;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* Transport Heading */
+.transportHeading {
+  text-align: center;
+  font-weight: bold;
+  font-size: 12px;
+  text-transform: uppercase;
+  margin: 16px 0 14px 0;
+  line-height: 1.35;
+}
+
+/* Signatures Matrix */
+.signatureGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  margin-top: 24px;
+  padding-top: 16px;
+}
+
+.signatureBox {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 80px;
+  text-align: center;
+}
+
+.sigLine {
+  border-top: 1px dotted #222222;
+  padding-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.specimenBox {
+  border: 1px solid #444444;
+  padding: 8px;
+  min-height: 60px;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #888888;
+  font-style: italic;
+}
+
+/* Page Number Stamp */
+.pageStamp {
+  position: absolute;
+  bottom: 12mm;
+  right: 20mm;
+  font-size: 11px;
+  color: #666666;
+}
+
+/* Print Styles */
+@media print {
+  /* Hide all app chrome */
+  body * {
+    visibility: hidden;
+  }
+
+  .formPage,
+  .formPage * {
+    visibility: visible;
+  }
+
+  .overlay {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .modalWindow {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+
+  .toolbar {
+    display: none !important;
+  }
+
+  .documentScroll {
+    padding: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+    gap: 0 !important;
+    display: block !important;
+  }
+
+  .formPage {
+    width: 100% !important;
+    min-height: 100vh !important;
+    padding: 12mm 15mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .dottedInput {
+    border-bottom: 1px dotted #000000 !important;
+    color: #000000 !important;
+  }
+
+  .pencilBox {
+    border: 1px dashed #000000 !important;
+    background: transparent !important;
+  }
+
+  .specimenBox {
+    border: 1px solid #000000 !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 10mm 12mm 10mm 12mm;
+  }
+}

@@ -4,20 +4,21 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { WorkspaceShell } from '@/components/workspace/shell';
-import { ActionForm } from '@/components/action-form';
 import { ObfPreviewModal } from '@/components/bookings/obf-preview-modal';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { BoWorkbenchSplit } from '@/components/back-office/bo-workbench-split';
 import { bookingData } from '@/modules/bookings/fields';
 import { uuid } from '@/lib/errors';
-import { recordBOPdi, recordBOVahanAndStatutory, dispatchBODepartment, fillDemoBOPrep } from '@/modules/bookings/actions';
 import styles from '../workbench.module.css';
 
 export const metadata: Metadata = { title: 'BO' };
 
 export default async function BackOfficeWorkbenchPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ tab?: string; toast?: string }>;
 }) {
   const session = await requireStaff('bo');
   const boMembership = session.memberships.find(m => ['BO', 'SM', 'Admin'].includes(m.role));
@@ -26,10 +27,15 @@ export default async function BackOfficeWorkbenchPage({
   const { id } = await params;
   if (!uuid.test(id)) notFound();
 
-  const [bookingRes, docsRes, paymentsRes] = await Promise.all([
+  const search = await searchParams;
+  const initialTab = (search?.tab === 'form20' || search?.tab === 'pdi' || search?.tab === 'vahan' || search?.tab === 'dispatches')
+    ? search.tab
+    : undefined;
+
+  const [bookingRes, docsRes, paymentsRes, insuranceRes, accountsRes, accessoriesRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at),bo_preparations(*)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name),bo_preparations(*)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -42,6 +48,21 @@ export default async function BackOfficeWorkbenchPage({
       .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at')
       .eq('booking_id', id)
       .order('created_at', { ascending: false }),
+    session.client
+      .from('insurance_policies')
+      .select('id,status,policy_number,issued_at,company_name')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('accounts_records')
+      .select('id,status,invoice_number,invoiced_at,fastag_tag_id,road_tax_receipt_no')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('accessories_records')
+      .select('id,status,total_amount,issued_at')
+      .eq('booking_id', id)
+      .maybeSingle(),
   ]);
 
   if (bookingRes.error || !bookingRes.data || bookingRes.data.deleted_at) {
@@ -86,25 +107,7 @@ export default async function BackOfficeWorkbenchPage({
           </div>
 
           <div className={styles.headerActions}>
-            <ObfPreviewModal booking={b} advancePayment={advancePayment} />
-            <Link
-              href={`/bookings/${id}`}
-              target="_blank"
-              className={styles.secondaryBtn}
-              title="Open the full master sales dossier in a new tab"
-            >
-              <span>View Master Dossier</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-            </Link>
-            <ActionForm action={fillDemoBOPrep} label="Quick Demo Fill" secondary>
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="revision" value={b.revision} />
-              <input type="hidden" name="return_to" value={`/back-office/${id}?toast=saved`} />
-            </ActionForm>
+            <ObfPreviewModal booking={b} advancePayment={advancePayment} submission={sub} />
           </div>
         </div>
 
@@ -125,6 +128,23 @@ export default async function BackOfficeWorkbenchPage({
             </span>
             <span className={styles.dossierSub}>Stockyard matching unit</span>
           </div>
+
+          {sub?.allocation_ref && (
+            <div className={styles.dossierItem} style={{ borderLeft: '2.5px solid #22c55e', paddingLeft: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <img src="/images/verified.png" alt="Verified" style={{ width: '30px', height: '30px', objectFit: 'contain' }} />
+                <div>
+                  <span className={styles.dossierLabel} style={{ color: '#15803d', fontWeight: 700 }}>SM Dealer Sign-Off</span>
+                  <span className={styles.dossierValue} style={{ fontSize: '12.5px', color: '#166534' }}>
+                    Signed & Verified
+                  </span>
+                </div>
+              </div>
+              <span className={styles.dossierSub}>
+                By {sub.allocator_name || sub.sm_approver_name || 'Sales Manager'}
+              </span>
+            </div>
+          )}
 
           <div className={styles.dossierItem}>
             <span className={styles.dossierLabel}>KYC Documents</span>
@@ -177,249 +197,21 @@ export default async function BackOfficeWorkbenchPage({
           </div>
         )}
 
-        {/* Task 1: Pre-Delivery Inspection (PDI) & Task 2: VAHAN Staging */}
-        <div className={styles.taskGrid} style={{ marginBottom: '24px' }}>
-          {/* Card 1: PDI Inspection */}
-          <div className={styles.taskCard}>
-            <div>
-              <div className={styles.taskCardTop}>
-                <span className={styles.taskTitle}>1. Pre-Delivery Inspection (PDI)</span>
-                <span className={prep?.pdi_status === 'passed' ? styles.badgePassed : prep?.pdi_status === 'rework' ? styles.badgeRework : prep?.pdi_status === 'failed' ? styles.badgeRework : styles.badgePending}>
-                  {prep?.pdi_status === 'passed' ? 'Passed' : prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Pending'}
-                </span>
-              </div>
-              <div className={styles.taskDetail}>
-                <strong>Inspector:</strong> {prep?.pdi_inspector_name || 'Not inspected yet'}
-              </div>
-              <div className={styles.taskDetail}>
-                <strong>Inspection Notes:</strong> {prep?.pdi_notes || 'No inspection notes entered.'}
-              </div>
-              {prep?.pdi_completed_at && (
-                <small style={{ color: 'var(--muted)', display: 'block', marginBottom: '12px' }}>
-                  Completed {new Date(prep.pdi_completed_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                </small>
-              )}
-            </div>
-
-            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
-              <ActionForm action={recordBOPdi} label="Save PDI Status">
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-                <input type="hidden" name="return_to" value={`/back-office/${id}?toast=pdi_saved`} />
-                <label style={{ display: 'block', margin: '6px 0', fontSize: '12px', fontWeight: 600 }}>
-                  Inspection Outcome
-                  <select
-                    name="pdi_status"
-                    defaultValue={prep?.pdi_status === 'pending' ? 'passed' : prep?.pdi_status || 'passed'}
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'white' }}
-                  >
-                    <option value="passed">Passed (Vehicle fit for delivery)</option>
-                    <option value="rework">Rework Required</option>
-                    <option value="failed">Failed Inspection</option>
-                  </select>
-                </label>
-                <label style={{ display: 'block', margin: '6px 0', fontSize: '12px', fontWeight: 600 }}>
-                  Inspector Name & Stockyard
-                  <input
-                    name="inspector"
-                    defaultValue={prep?.pdi_inspector_name || ''}
-                    placeholder="e.g. Saju K. (Kalamassery Stockyard)"
-                    required
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'white' }}
-                  />
-                </label>
-                <label style={{ display: 'block', margin: '6px 0 10px', fontSize: '12px', fontWeight: 600 }}>
-                  Inspection Notes & Checklist
-                  <input
-                    name="notes"
-                    defaultValue={prep?.pdi_notes || ''}
-                    placeholder="e.g. Toolkit verified, battery healthy, odometer 12 km"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'white' }}
-                  />
-                </label>
-              </ActionForm>
-            </div>
-          </div>
-
-          {/* Card 2: VAHAN & Statutory Signatures */}
-          <div className={styles.taskCard}>
-            <div>
-              <div className={styles.taskCardTop}>
-                <span className={styles.taskTitle}>2. VAHAN Staging & Signatures</span>
-                <span className={isVahanStaged ? styles.badgePassed : styles.badgePending}>
-                  {isVahanStaged ? 'Staged' : 'Action Required'}
-                </span>
-              </div>
-              <div className={styles.taskDetail}>
-                <strong>VAHAN App Reference:</strong> {prep?.vahan_app_no || 'Not entered yet'}
-              </div>
-              <div className={styles.taskDetail}>
-                <strong>Form 20 (RTO Form):</strong> {prep?.form20_signed ? 'Signed by customer' : 'Pending signature'}
-              </div>
-              <div className={styles.taskDetail}>
-                <strong>Customer Disclaimer:</strong> {prep?.disclaimer_signed ? 'Signed by customer' : 'Pending signature'}
-              </div>
-
-              {/* Uploaded Scans */}
-              <div style={{ margin: '10px 0', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {vahanAckDoc && (
-                  <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#166534', fontWeight: 600 }}>VAHAN Slip (v{vahanAckDoc.version})</span>
-                    <DocumentPreviewModal documentId={vahanAckDoc.id} label="Preview" title="VAHAN Acknowledgement Receipt" subtitle={`App: ${prep?.vahan_app_no || ''}`} />
-                  </div>
-                )}
-                {form20Doc && (
-                  <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#166534', fontWeight: 600 }}>Form 20 Scan (v{form20Doc.version})</span>
-                    <DocumentPreviewModal documentId={form20Doc.id} label="Preview" title="Form 20 Scanned Copy" subtitle={`Registered to: ${data.registration_name || ''}`} />
-                  </div>
-                )}
-                {disclaimerDoc && (
-                  <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#166534', fontWeight: 600 }}>Disclaimer Scan (v{disclaimerDoc.version})</span>
-                    <DocumentPreviewModal documentId={disclaimerDoc.id} label="Preview" title="Customer Disclaimer Copy" subtitle={`Customer: ${data.customer_name || ''}`} />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
-              <ActionForm action={recordBOVahanAndStatutory} label="Save VAHAN & Signatures">
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-                <input type="hidden" name="return_to" value={`/back-office/${id}?toast=vahan_saved`} />
-                <label style={{ display: 'block', margin: '6px 0', fontSize: '12px', fontWeight: 600 }}>
-                  VAHAN Application Reference No
-                  <input
-                    name="vahan_app_no"
-                    defaultValue={prep?.vahan_app_no || ''}
-                    placeholder="e.g. KL-07-2026-AP-00918"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'white' }}
-                  />
-                </label>
-                <div style={{ margin: '8px 0' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600 }}>
-                    <input type="checkbox" name="form20_signed" defaultChecked={prep?.form20_signed} />
-                    <span>Customer Form 20 physically signed</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', fontSize: '12px', fontWeight: 600 }}>
-                    <input type="checkbox" name="disclaimer_signed" defaultChecked={prep?.disclaimer_signed} />
-                    <span>Customer disclaimer declaration signed</span>
-                  </label>
-                </div>
-              </ActionForm>
-            </div>
-          </div>
-        </div>
-
-        {/* Task 3: Departmental Dispatch Block */}
-        <div className={styles.sectionBlock}>
-          <div className={styles.sectionHeader}>
-            <div>
-              <h2>3. Departmental Parallel Dispatches</h2>
-              <p>Once PDI is verified and VAHAN registration forms are ready, dispatch the file to downstream departments.</p>
-            </div>
-            {prep?.insurance_dispatched_at && prep?.accounts_dispatched_at && prep?.accessories_dispatched_at ? (
-              <span className={styles.badgePassed}>Fully Dispatched</span>
-            ) : (
-              <span className={styles.badgePending}>Pending Dispatches</span>
-            )}
-          </div>
-
-          <div className={styles.dispatchGrid}>
-            {/* Card 1: Insurance Dispatch */}
-            <div className={styles.dispatchCard}>
-              <div>
-                <div className={styles.dispatchHeader}>
-                  <span className={styles.dispatchTitle}>Insurance Desk</span>
-                  <span className={prep?.insurance_dispatched_at ? styles.badgePassed : styles.badgePending}>
-                    {prep?.insurance_dispatched_at ? 'Dispatched' : 'Pending'}
-                  </span>
-                </div>
-                <p className={styles.dispatchDesc}>
-                  Underwrites motor policy, binds cover note, and issues policy document.
-                </p>
-                {prep?.insurance_dispatched_at && (
-                  <small style={{ color: 'var(--muted)', display: 'block', marginBottom: '12px' }}>
-                    Dispatched {new Date(prep.insurance_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                  </small>
-                )}
-              </div>
-
-              {!prep?.insurance_dispatched_at && (
-                <ActionForm action={dispatchBODepartment} label="Dispatch to Insurance">
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="revision" value={b.revision} />
-                  <input type="hidden" name="target_dept" value="insurance" />
-                  <input type="hidden" name="return_to" value={`/back-office/${id}?toast=insurance_dispatched`} />
-                </ActionForm>
-              )}
-            </div>
-
-            {/* Card 2: Accounts Dispatch */}
-            <div className={styles.dispatchCard}>
-              <div>
-                <div className={styles.dispatchHeader}>
-                  <span className={styles.dispatchTitle}>Accounts Desk</span>
-                  <span className={prep?.accounts_dispatched_at ? styles.badgePassed : styles.badgePending}>
-                    {prep?.accounts_dispatched_at ? 'Dispatched' : 'Pending'}
-                  </span>
-                </div>
-                <p className={styles.dispatchDesc}>
-                  Issues commercial tax invoice, road tax receipt, FASTag, and delivery clearance.
-                </p>
-                {prep?.accounts_dispatched_at && (
-                  <small style={{ color: 'var(--muted)', display: 'block', marginBottom: '12px' }}>
-                    Dispatched {new Date(prep.accounts_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                  </small>
-                )}
-              </div>
-
-              {!prep?.accounts_dispatched_at && (
-                <ActionForm action={dispatchBODepartment} label="Dispatch to Accounts">
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="revision" value={b.revision} />
-                  <input type="hidden" name="target_dept" value="accounts" />
-                  <input type="hidden" name="return_to" value={`/back-office/${id}?toast=accounts_dispatched`} />
-                </ActionForm>
-              )}
-            </div>
-
-            {/* Card 3: Accessories Dispatch */}
-            <div className={styles.dispatchCard}>
-              <div>
-                <div className={styles.dispatchHeader}>
-                  <span className={styles.dispatchTitle}>Accessories Desk</span>
-                  <span className={prep?.accessories_dispatched_at ? styles.badgePassed : styles.badgePending}>
-                    {prep?.accessories_dispatched_at ? 'Dispatched' : 'Pending'}
-                  </span>
-                </div>
-                <p className={styles.dispatchDesc}>
-                  Fits optional parts & TGA items, bills accessories, and signs margin sheet.
-                </p>
-                {prep?.accessories_dispatched_at && (
-                  <small style={{ color: 'var(--muted)', display: 'block', marginBottom: '12px' }}>
-                    Dispatched {new Date(prep.accessories_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                  </small>
-                )}
-              </div>
-
-              {!prep?.accessories_dispatched_at && (
-                <ActionForm action={dispatchBODepartment} label="Dispatch to Accessories">
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="revision" value={b.revision} />
-                  <input type="hidden" name="target_dept" value="accessories" />
-                  <input type="hidden" name="return_to" value={`/back-office/${id}?toast=accessories_dispatched`} />
-                </ActionForm>
-              )}
-            </div>
-          </div>
-        </div>
+        {/* Split-Layout Workbench matching the UI diagram */}
+        <BoWorkbenchSplit
+          bookingId={id}
+          revision={b.revision}
+          bookingDataRaw={b.data}
+          allocationRef={sub?.allocation_ref}
+          branchName={b.branches?.name}
+          customerName={data.customer_name}
+          prep={prep}
+          docs={docs}
+          insurancePolicy={insuranceRes.data}
+          accountsRecord={accountsRes.data}
+          accessoriesRecord={accessoriesRes.data}
+          initialTab={initialTab}
+        />
       </div>
     </WorkspaceShell>
   );

@@ -3,8 +3,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { WorkspaceShell } from '@/components/workspace/shell';
+import { ActionForm } from '@/components/action-form';
 import { Icon } from '@/components/workspace/icon';
 import { bookingData } from '@/modules/bookings/fields';
+import { fillDemoAccounts } from '@/modules/accounts/actions';
 import styles from './accounts.module.css';
 
 export const metadata: Metadata = { title: 'Accounts' };
@@ -12,18 +14,22 @@ export const metadata: Metadata = { title: 'Accounts' };
 interface SearchParams {
   tab?: string;
   q?: string;
+  as?: string;
 }
 
 export default async function AccountsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const session = await requireStaff();
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'acc');
   const accountsMembership = session.memberships.find(m => ['Accounts', 'Cashier', 'BO', 'SM', 'Admin'].includes(m.role));
   if (!accountsMembership) redirect('/workspace');
 
   const branchId = accountsMembership.branch_id;
   const branchName = accountsMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
+  const asQuery = asParam ? `&as=${asParam}` : '';
+  const asQueryQuestion = asParam ? `?as=${asParam}` : '';
 
   // Query bookings in this branch dispatched to Accounts or having an accounts record
   const { data: bookingsData, error } = await session.client
@@ -165,35 +171,35 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
         <div className={styles.filterBar}>
           <div className={styles.tabs}>
             <Link
-              href="/accounts?tab=all"
+              href={`/accounts?tab=all${asQuery}`}
               className={`${styles.tabItem} ${activeTab === 'all' ? styles.tabItemActive : ''}`}
             >
               All Files
               <span className={styles.tabBadge}>{totalFiles}</span>
             </Link>
             <Link
-              href="/accounts?tab=pending_invoice"
+              href={`/accounts?tab=pending_invoice${asQuery}`}
               className={`${styles.tabItem} ${activeTab === 'pending_invoice' ? styles.tabItemActive : ''}`}
             >
               Pending Invoice
               <span className={styles.tabBadge}>{pendingInvoiceCount}</span>
             </Link>
             <Link
-              href="/accounts?tab=pending_fastag"
+              href={`/accounts?tab=pending_fastag${asQuery}`}
               className={`${styles.tabItem} ${activeTab === 'pending_fastag' ? styles.tabItemActive : ''}`}
             >
               Pending FASTag
               <span className={styles.tabBadge}>{pendingFastagCount}</span>
             </Link>
             <Link
-              href="/accounts?tab=pending_road_tax"
+              href={`/accounts?tab=pending_road_tax${asQuery}`}
               className={`${styles.tabItem} ${activeTab === 'pending_road_tax' ? styles.tabItemActive : ''}`}
             >
               Pending Road Tax
               <span className={styles.tabBadge}>{pendingRoadTaxCount}</span>
             </Link>
             <Link
-              href="/accounts?tab=cleared"
+              href={`/accounts?tab=cleared${asQuery}`}
               className={`${styles.tabItem} ${activeTab === 'cleared' ? styles.tabItemActive : ''}`}
             >
               Accounts Cleared
@@ -203,6 +209,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
 
           <form method="GET" action="/accounts" className={styles.searchForm}>
             <input type="hidden" name="tab" value={activeTab} />
+            {asParam && <input type="hidden" name="as" value={asParam} />}
             <input
               type="search"
               name="q"
@@ -245,7 +252,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                   return (
                     <tr key={b.id}>
                       <td>
-                        <Link href={`/bookings/${b.id}`} className={styles.fileLink}>
+                        <Link href={`/bookings/${b.id}${asQueryQuestion}`} className={styles.fileLink}>
                           {b.data?.booking_number || b.customer_id}
                         </Link>
                         <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
@@ -343,9 +350,18 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                       </td>
 
                       <td>
-                        <Link href={`/bookings/${b.id}`} className={styles.fileLink}>
-                          Review File →
-                        </Link>
+                        {isCleared ? (
+                          <Link href={`/bookings/${b.id}${asQueryQuestion}`} className={styles.fileLink}>
+                            Review File →
+                          </Link>
+                        ) : (
+                          <ActionForm action={fillDemoAccounts} label="Clear & Invoice (Simulate)">
+                            <input type="hidden" name="booking" value={b.id} />
+                            <input type="hidden" name="revision" value={b.revision} />
+                            <input type="hidden" name="as" value={asParam} />
+                            <input type="hidden" name="return_to" value={`/accounts?toast=accounts_cleared${asParam ? `&as=${asParam}` : ''}`} />
+                          </ActionForm>
+                        )}
                       </td>
                     </tr>
                   );

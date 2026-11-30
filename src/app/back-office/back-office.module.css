@@ -272,6 +272,13 @@
   font-weight: 600;
 }
 
+.dispatchPillWaiting {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
 .dispatchPillPending {
   color: var(--muted);
 }

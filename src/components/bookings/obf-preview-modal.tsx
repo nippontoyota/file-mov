@@ -23,15 +23,34 @@ interface BookingRecord {
   data: Json;
 }
 
+export interface SubmissionInfo {
+  allocation_ref?: string | null;
+  allocated_at?: string | null;
+  allocator_name?: string | null;
+  sm_approved_at?: string | null;
+  sm_approver_name?: string | null;
+}
+
 export function ObfPreviewModal({
   booking,
   advancePayment,
+  submission,
 }: {
   booking: BookingRecord;
   advancePayment?: PaymentInfo | null;
+  submission?: SubmissionInfo | null;
 }) {
   const [open, setOpen] = useState(false);
   const data: BookingData = bookingData(booking.data);
+
+  const rawData = (booking.data && typeof booking.data === 'object' && !Array.isArray(booking.data))
+    ? (booking.data as Record<string, any>)
+    : {};
+
+  const allocationRef = submission?.allocation_ref || rawData.allocation_ref;
+  const smSignedAt = submission?.allocated_at || submission?.sm_approved_at || rawData.sm_signed_at;
+  const smSignerName = submission?.allocator_name || submission?.sm_approver_name || rawData.sm_signer_name || 'Sales Manager';
+  const isVerified = Boolean(allocationRef || smSignedAt);
 
   // Close on Escape key
   useEffect(() => {
@@ -67,19 +86,20 @@ export function ObfPreviewModal({
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '6px',
-          padding: '6px 14px',
-          borderRadius: '6px',
+          gap: '8px',
+          padding: '8px 18px',
+          borderRadius: '7px',
           background: '#ffffff',
           border: '1px solid var(--line)',
           color: 'var(--ink)',
-          fontSize: '13px',
-          fontWeight: 600,
+          fontSize: '14px',
+          fontWeight: 650,
           cursor: 'pointer',
+          boxShadow: '0 1px 2px rgba(0, 0, 0, 0.05)',
         }}
         title="Preview printable Order Booking Form"
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
           <polyline points="14 2 14 8 20 8" />
           <line x1="16" y1="13" x2="8" y2="13" />
@@ -96,6 +116,12 @@ export function ObfPreviewModal({
             <div className={styles.modalTitle}>
               <span>Order Booking Form (OBF) Preview</span>
               <span className={styles.modalBadge}>Digital Replica</span>
+              {isVerified && (
+                <span className={styles.verifiedHeaderBadge}>
+                  <img src="/images/verified.png" alt="" />
+                  Verified & Signed by Sales Manager
+                </span>
+              )}
             </div>
             <div className={styles.modalControls}>
               <button type="button" className={styles.printBtn} onClick={() => window.print()}>
@@ -114,6 +140,12 @@ export function ObfPreviewModal({
 
           {/* Printable A4 Physical Sheet Replica */}
           <div className={styles.sheet} onClick={(e) => e.stopPropagation()}>
+            {isVerified && (
+              <div className={styles.sheetVerifiedPill}>
+                <img src="/images/verified.png" alt="" style={{ width: '15px', height: '15px', objectFit: 'contain' }} />
+                <span>Nippon Toyota Official Booking • Digitally Verified & Chassis Allocated ({allocationRef || 'Allocated'})</span>
+              </div>
+            )}
             {/* Header Banner */}
             <div className={styles.banner}>Order Booking Form</div>
 
@@ -387,7 +419,26 @@ export function ObfPreviewModal({
                     <small>OFFICIAL BOOKING STAMP</small>
                   </div>
 
-                  <div className={styles.sigLine} style={{ alignSelf: 'flex-end' }}>
+                  <div className={styles.sigLine} style={{ alignSelf: 'flex-end', position: 'relative' }}>
+                    {isVerified && (
+                      <div className={styles.obfVerifiedSealWrapper}>
+                        <img
+                          src="/images/verified.png"
+                          alt="Dealer Verified Stamp"
+                          className={styles.obfVerifiedSealImg}
+                        />
+                        <div className={styles.obfSignatureInfo}>
+                          <span className={styles.obfSignerTitle}>Digitally Signed by Sales Manager</span>
+                          <span className={styles.obfSignerName}>{smSignerName}</span>
+                          <span className={styles.obfSignerTimestamp}>
+                            {smSignedAt ? new Date(smSignedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : 'Verified'}
+                          </span>
+                          {allocationRef && (
+                            <span className={styles.obfSignerVin}>VIN: {allocationRef}</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     Authorised Signatory of the Dealer
                   </div>
                 </div>

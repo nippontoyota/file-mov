@@ -473,6 +473,105 @@
   font-size: 9.5px;
 }
 
+/* Verified Seal Badges and Stamping */
+.verifiedHeaderBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #166534;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-left: 8px;
+}
+
+.verifiedHeaderBadge img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.sheetVerifiedPill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #f0fdf4;
+  border: 1.5px solid #22c55e;
+  color: #14532d;
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.obfVerifiedSealWrapper {
+  position: absolute;
+  bottom: 8px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.obfVerifiedSealImg {
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  transform: rotate(-7deg);
+  opacity: 0.94;
+  filter: drop-shadow(0 2px 4px rgba(22, 101, 52, 0.15));
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.obfSignatureInfo {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+  font-size: 8px;
+  line-height: 1.25;
+  color: #14532d;
+}
+
+.obfSignerTitle {
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #166534;
+  font-size: 7.5px;
+}
+
+.obfSignerName {
+  font-weight: 700;
+  font-size: 9px;
+  color: #0f172a;
+}
+
+.obfSignerTimestamp {
+  color: #475569;
+  font-size: 7.5px;
+}
+
+.obfSignerVin {
+  font-family: monospace;
+  font-weight: 800;
+  color: #1d4ed8;
+  font-size: 8px;
+  margin-top: 1px;
+}
+
 /* Print Styles */
 @media print {
   body * {

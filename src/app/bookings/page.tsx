@@ -63,7 +63,7 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
         maxLength={200}
         placeholder="Search bookings by customer name, ID, or booking number..."
         type="search"
-        style={{ flex: 1, padding: '10px 14px', borderRadius: '7px', border: '1px solid var(--line)', fontSize: '14px', background: 'white' }}
+        className={styles.searchInput}
       />
       <button className={styles.secondaryAction} type="submit">Search</button>
       {q && <Link href={`/bookings${asQuery}`} className={styles.secondaryAction}>Clear</Link>}

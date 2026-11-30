@@ -264,6 +264,8 @@ export async function completeAccountsClearance(_: ActionState, form: FormData):
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
+  const returnTo = textField(form, 'return_to', 200);
+  const asParam = textField(form, 'as', 32);
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before completing clearance.' };
@@ -280,13 +282,22 @@ export async function completeAccountsClearance(_: ActionState, form: FormData):
   revalidatePath('/bookings');
   revalidatePath('/accounts');
   revalidatePath('/back-office');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  const target = returnTo || `/bookings/${id}?toast=clearance`;
+  if (asParam && !target.includes('as=')) {
+    const sep = target.includes('?') ? '&' : '?';
+    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
+  }
+  redirect(target);
 }
 
 export async function fillDemoAccounts(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
   const id = String(form.get('booking'));
   let revision = Number(form.get('revision'));
+  const returnTo = textField(form, 'return_to', 200);
+  const asParam = textField(form, 'as', 32);
 
   if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before running demo pre-fill.' };
@@ -402,5 +413,12 @@ export async function fillDemoAccounts(_: ActionState, form: FormData): Promise<
   revalidatePath('/bookings');
   revalidatePath('/accounts');
   revalidatePath('/back-office');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/back-office/${id}`);
+  const target = returnTo || `/bookings/${id}?toast=clearance`;
+  if (asParam && !target.includes('as=')) {
+    const sep = target.includes('?') ? '&' : '?';
+    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
+  }
+  redirect(target);
 }

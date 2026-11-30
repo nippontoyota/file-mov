@@ -1,10 +1,10 @@
-import { userClient } from '@/lib/supabase/server';
+import { requireStaff } from '@/modules/identity/session';
 import { uuid } from '@/lib/errors';
 export async function GET(_:Request,{params}:{params:Promise<{id:string}>}) {
  const {id}=await params;
  if(!uuid.test(id)) return new Response('Not found',{status:404});
- const client=await userClient();
- if(!(await client.auth.getUser()).data.user) return new Response('Sign in required',{status:401});
+ const { client, user } = await requireStaff();
+ if(!user) return new Response('Sign in required',{status:401});
  const {data:d,error}=await client.from('booking_documents').select('filename,mime_type,status').eq('id',id).single();
  if(error || !d || d.status!=='ready') return new Response('Not found',{status:404});
  const file=await client.storage.from('booking-documents').download(id);

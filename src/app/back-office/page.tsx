@@ -12,16 +12,18 @@ export const metadata: Metadata = { title: 'BO' };
 interface SearchParams {
   tab?: string;
   q?: string;
+  as?: string;
 }
 
 export default async function BackOfficePage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const session = await requireStaff();
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'bo');
   const boMembership = session.memberships.find(m => ['BO', 'SM', 'Admin'].includes(m.role));
   if (!boMembership) redirect('/workspace');
 
   const branchId = boMembership.branch_id;
   const branchName = boMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
@@ -46,8 +48,11 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
         form20_signed,
         disclaimer_signed,
         insurance_dispatched_at,
+        insurance_completed_at,
         accounts_dispatched_at,
-        accessories_dispatched_at
+        accounts_completed_at,
+        accessories_dispatched_at,
+        accessories_completed_at
       ),
       sales_submissions (
         allocation_ref,
@@ -263,17 +268,17 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
 
                   {/* Departmental Dispatches Column */}
                   <div className={styles.dispatchPills}>
-                    <div className={`${styles.dispatchPill} ${b.prep?.insurance_dispatched_at ? styles.dispatchPillDone : styles.dispatchPillPending}`}>
+                    <div className={`${styles.dispatchPill} ${b.prep?.insurance_completed_at ? styles.dispatchPillDone : b.prep?.insurance_dispatched_at ? styles.dispatchPillWaiting : styles.dispatchPillPending}`}>
                       <span>Insurance</span>
-                      <span>{b.prep?.insurance_dispatched_at ? 'Yes' : '—'}</span>
+                      <span>{b.prep?.insurance_completed_at ? 'Issued' : b.prep?.insurance_dispatched_at ? 'Waiting' : '—'}</span>
                     </div>
-                    <div className={`${styles.dispatchPill} ${b.prep?.accounts_dispatched_at ? styles.dispatchPillDone : styles.dispatchPillPending}`}>
+                    <div className={`${styles.dispatchPill} ${b.prep?.accounts_completed_at ? styles.dispatchPillDone : b.prep?.accounts_dispatched_at ? styles.dispatchPillWaiting : styles.dispatchPillPending}`}>
                       <span>Accounts</span>
-                      <span>{b.prep?.accounts_dispatched_at ? 'Yes' : '—'}</span>
+                      <span>{b.prep?.accounts_completed_at ? 'Cleared' : b.prep?.accounts_dispatched_at ? 'Waiting' : '—'}</span>
                     </div>
-                    <div className={`${styles.dispatchPill} ${b.prep?.accessories_dispatched_at ? styles.dispatchPillDone : styles.dispatchPillPending}`}>
+                    <div className={`${styles.dispatchPill} ${b.prep?.accessories_completed_at ? styles.dispatchPillDone : b.prep?.accessories_dispatched_at ? styles.dispatchPillWaiting : styles.dispatchPillPending}`}>
                       <span>Accessories</span>
-                      <span>{b.prep?.accessories_dispatched_at ? 'Yes' : '—'}</span>
+                      <span>{b.prep?.accessories_completed_at ? 'Done' : b.prep?.accessories_dispatched_at ? 'Waiting' : '—'}</span>
                     </div>
                   </div>
 

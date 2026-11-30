@@ -3,13 +3,14 @@ import { NextResponse, type NextRequest } from "next/server";
 
 export async function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
-  const asParam = request.nextUrl.searchParams.get("as") || request.nextUrl.searchParams.get("role");
   const pathname = request.nextUrl.pathname;
+  let detectedRole = request.nextUrl.searchParams.get("as") || request.nextUrl.searchParams.get("role");
 
-  let detectedRole = asParam;
+  // 1. If not in query params of the current request, infer from desk pathname FIRST
   if (!detectedRole) {
     if (pathname.startsWith("/cashier")) detectedRole = "cashier";
     else if (pathname.startsWith("/back-office")) detectedRole = "bo";
+    else if (pathname.startsWith("/sales-manager")) detectedRole = "sm";
     else if (pathname.startsWith("/insurance")) detectedRole = "ins";
     else if (pathname.startsWith("/accounts")) detectedRole = "acc";
     else if (pathname.startsWith("/accessories")) detectedRole = "accessories";
@@ -17,9 +18,34 @@ export async function proxy(request: NextRequest) {
     else if (pathname.startsWith("/staff")) detectedRole = "admin";
   }
 
+  // 2. If still not specified, check referer header (crucial for Server Actions & API calls)
+  if (!detectedRole) {
+    const referer = request.headers.get("referer");
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        detectedRole = refUrl.searchParams.get("as") || refUrl.searchParams.get("role");
+        if (!detectedRole) {
+          const p = refUrl.pathname;
+          if (p.startsWith("/cashier")) detectedRole = "cashier";
+          else if (p.startsWith("/back-office")) detectedRole = "bo";
+          else if (p.startsWith("/sales-manager")) detectedRole = "sm";
+          else if (p.startsWith("/insurance")) detectedRole = "ins";
+          else if (p.startsWith("/accounts")) detectedRole = "acc";
+          else if (p.startsWith("/accessories")) detectedRole = "accessories";
+          else if (p.startsWith("/security")) detectedRole = "security";
+          else if (p.startsWith("/staff")) detectedRole = "admin";
+        }
+      } catch {
+        // ignore malformed referer
+      }
+    }
+  }
+
   if (detectedRole) {
     requestHeaders.set("x-as-role", detectedRole.toLowerCase().trim());
   }
+  requestHeaders.set("x-current-path", pathname);
 
   let response = NextResponse.next({ request: { headers: requestHeaders } });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -39,4 +65,5 @@ export async function proxy(request: NextRequest) {
   response.headers.set("Cache-Control", "private, no-store, max-age=0");
   return response;
 }
+
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };

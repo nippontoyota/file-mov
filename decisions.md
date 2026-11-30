@@ -254,3 +254,40 @@ A request to adjust a label or fix an implementation bug within an agreed rule d
   - Stored procedure `handover_to_bo_sm`: SM hands over to Back Office (`bo_review`), strictly gated on Cashier-verified balance payment. Initializes `bo_preparations` desk.
 - **Trace / dependencies:** R-01, R-05, R-08, R-11; D-14, D-17, Q-05. Total 367 automated database checks and full Next.js application build verified.
 
+
+## 17. Sales Manager Combined Sign & Allocate Vehicle with Official Verified Stamp: CHG-14
+
+- **Date / status:** 2026-11-27; confirmed by the user (Option 1) and implemented locally.
+- **Evidence / authority:** user confirmed Option 1: Combined "Sign & Allocate Vehicle". On the SM review screen, when the SM enters the vehicle Chassis / VIN number, the action button is labeled "Sign & Allocate Vehicle". Clicking this single button simultaneously: (1) Assigns the vehicle VIN/Chassis number; (2) Records the SM digital signature timestamp and actor in the database; (3) Immediately applies the green verified seal (`public/images/verified.png`) across the file (Order Booking Form modal over Dealer Authorised Signatory, master booking dossier header banner, Back Office workbench summary, and SM desk queue).
+- **Before / after:**
+  - `allocate_vehicle_sm` stored procedure atomically records:
+    - In `sales_submissions`: `allocation_ref`, `allocated_at = now()`, `allocator_name`, `sm_approved_at = now()`, `sm_approver_name`.
+    - In `bookings.data`: `sm_signed_at = now()`, `sm_signer_name`, `sm_signature_type = 'digital_verified_stamp'`.
+    - Creates immutable `booking_versions` snapshot and logs audit event `booking.vehicle_allocated`.
+  - Button on SM review desk is labeled "Sign & Allocate Vehicle" with explicit dual-action dealership explanation.
+  - Order Booking Form (`ObfPreviewModal`) renders the authentic green circular rubber stamp (`/images/verified.png`) rotated (-7deg) overlapping the Authorised Signatory of the Dealer line, accompanied by the digital signing metadata and VIN, plus the top modal replica badge.
+  - Master Booking File (`/bookings/[id]`) displays the prominent Dealer Authorized Signatory Verified banner with verified stamp thumbnail and VIN summary.
+  - Back Office workbench (`/back-office/[id]`) displays the verified SM dealer sign-off thumbnail in the master file reference strip.
+  - Sales Manager Desk (`/sales-manager`) shows the verified stamp badge next to allocated files in the table queue and "Sign & Allocate →" for files awaiting allocation.
+- **Trace / dependencies:** R-01, R-05, R-08; D-14, D-19.
+
+
+## 18. Back Office Sequential Departmental Handover Gates and Clean Desk UI: CHG-15
+
+- **Date / status:** 2026-11-30; confirmed by the user and implemented locally.
+- **Evidence / authority:** user requested: (1) In Back Office workbench (`/back-office/[id]`), 3 clean handover buttons: "Dispatch to Insurance", "Dispatch to Accounts", and "Dispatch to Accessories"; (2) Strict sequential unlocking logic: BO preparations (Form 20, Disclaimer, VAHAN reference, PDI) must be satisfied before Insurance is unlocked; Insurance must be dispatched first, and Accounts is unlocked only after Insurance issues the official policy (Rule D-16: Insurance precedes invoicing); Accessories is unlocked only after Accounts is dispatched; (3) Clean UI matching dealership design standards with step badges, locked explanations, and completion summaries.
+- **Before / after:**
+  - Stored procedure `dispatch_bo_department` enforces sequential gates at the database boundary:
+    - Target `insurance`: checks `pdi_status = 'passed'` and `vahan_app_no IS NOT NULL`.
+    - Target `accounts`: strictly requires `insurance_dispatched_at IS NOT NULL` and `insurance_completed_at IS NOT NULL` (issued policy, invariant D-16).
+    - Target `accessories`: strictly requires `accounts_dispatched_at IS NOT NULL`.
+    - Allows execution for bookings in both `allocated` and `bo_review`, advancing state to `bo_review`.
+  - Server action `dispatchBODepartment` in `src/modules/bookings/actions.ts` handles atomic dispatching and maps PostgreSQL domain error exceptions to clear user notifications.
+  - Back Office workbench (`src/components/back-office/bo-workbench-split.tsx`) renders 3 sequential cards:
+    - Step 1 of 3: Insurance Desk (unlocked once BO preparations pass; shows issued policy details).
+    - Step 2 of 3: Accounts Desk (strictly locked until Insurance policy is issued; shows invoice clearance details).
+    - Step 3 of 3: Accessories Desk (strictly locked until Accounts is dispatched; shows fitment/bill forward details).
+    - Clean responsive styling in `bo-workbench-split.module.css` with step indicators, ready/locked/completed states, and contextual notices.
+- **Trace / dependencies:** R-08, R-09, R-10, R-11; D-16, D-17. Automated tests verify all sequential gate constraints at the database boundary.
+
+

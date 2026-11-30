@@ -1,7 +1,8 @@
-:global(body):has(.shell) { background: #f2f3f4; }
-:global(body):has(.shell) > :global(.brand), :global(body):has(.shell) > footer { display: none; }
-:global(body):has(.shell) > main { width: 100%; max-width: none; min-height: 100svh; }
-.shell { --red: #da152b; --ink: #202831; --muted: #64707b; --line: #dee1e5; --paper: #f2f3f4; display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 100svh; color: var(--ink); font-size: 16px; }
+:global(body):has(.shell), :global(body):has(.topbarShell) { background: #ffffff; }
+:global(body):has(.shell) > :global(.brand), :global(body):has(.shell) > footer,
+:global(body):has(.topbarShell) > :global(.brand), :global(body):has(.topbarShell) > footer { display: none; }
+:global(body):has(.shell) > main, :global(body):has(.topbarShell) > main { width: 100%; max-width: none; min-height: 100svh; }
+.shell { --red: #da152b; --ink: #202831; --muted: #64707b; --line: #dee1e5; --paper: #ffffff; display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 100svh; color: var(--ink); font-size: 16px; }
 .shell svg, .drawer svg { width: 21px; height: 21px; flex-shrink: 0; }
 .shell a, .drawer a { text-decoration: none; }
 .sidebar { position: sticky; top: 0; height: 100svh; overflow-y: auto; padding: 29px 18px 16px; background: #f0f1f2; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
@@ -27,7 +28,7 @@
 .identity small { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
 .signOut { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; background: transparent; color: #58616c; font-weight: 500; font-size: 14px; text-align: left; }
 .signOut:hover { background: #e5e7ea; filter: none; }
-.main { min-width: 0; background: #fafafa; display: flex; flex-direction: column; }
+.main { min-width: 0; background: #ffffff; display: flex; flex-direction: column; }
 .mobileBar { display: none; }
 .mobileBrand { font-weight: 700; font-size: 14px; color: var(--ink); }
 .pageContent { padding: 32px clamp(24px, 3vw, 56px) 48px; flex: 1; min-width: 0; }
@@ -182,3 +183,126 @@
 }
 .branchCaption { display: block; margin-top: 4px; color: #74808a; font-size: 11px; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
 .surface :global(.pill)[data-active="false"] { color: #737d85; background: #f3f4f5; border-color: #e1e4e7; }
+
+.topbarShell {
+  --red: #da152b;
+  --ink: #202831;
+  --muted: #64707b;
+  --line: #dee1e5;
+  --paper: #ffffff;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 16px;
+}
+.topbarShell a { text-decoration: none; }
+.topbarShell svg { width: 21px; height: 21px; flex-shrink: 0; }
+
+.topbarHeader {
+  background: transparent;
+  padding: 16px clamp(20px, 3vw, 48px) 0;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.topbarInner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 52px;
+}
+
+.topbarRight {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.topbarIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.topbarIdentityText {
+  display: flex;
+  flex-direction: column;
+}
+
+.topbarIdentityText strong {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.topbarIdentityText small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.2;
+  margin-top: 2px;
+}
+
+.topbarSignOut {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #58616c;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 150ms, color 150ms;
+}
+
+.topbarSignOut:hover {
+  background: #f4f5f7;
+  color: #da152b;
+  border-color: #d1d5db;
+}
+
+.topbarSignOut svg {
+  width: 16px;
+  height: 16px;
+}
+
+.topbarMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbarPageContent {
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px clamp(20px, 3vw, 48px) 56px;
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .topbarInner {
+    height: auto;
+    padding: 8px 0;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .topbarRight {
+    width: 100%;
+    justify-content: space-between;
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+  }
+  .topbarIdentityText {
+    display: none;
+  }
+}

@@ -3,8 +3,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { WorkspaceShell } from '@/components/workspace/shell';
+import { ActionForm } from '@/components/action-form';
 import { Icon } from '@/components/workspace/icon';
 import { bookingData } from '@/modules/bookings/fields';
+import { fillDemoAccessories } from '@/modules/accessories/actions';
 import styles from './accessories.module.css';
 
 export const metadata: Metadata = { title: 'Accessories' };
@@ -12,10 +14,13 @@ export const metadata: Metadata = { title: 'Accessories' };
 interface SearchParams {
   tab?: string;
   q?: string;
+  as?: string;
 }
 
 export default async function AccessoriesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const session = await requireStaff();
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'accessories');
   const accessoriesMembership = session.memberships.find(m =>
     ['Accessories', 'BO', 'SO', 'TL', 'SM', 'Accounts', 'Cashier', 'Admin'].includes(m.role)
   );
@@ -23,7 +28,6 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
 
   const branchId = accessoriesMembership.branch_id;
   const branchName = accessoriesMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
@@ -296,9 +300,20 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
                     <span className={styles.timestamp}>
                       Dispatched by BO: {b.prep?.accessories_dispatched_at ? new Date(b.prep.accessories_dispatched_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Pending'}
                     </span>
-                    <Link href={`/bookings/${b.id}`} className={styles.actionButton}>
-                      Open File <Icon name="arrow" />
-                    </Link>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {forwarded ? (
+                        <Link href={`/bookings/${b.id}`} className={styles.actionButton}>
+                          Open File <Icon name="arrow" />
+                        </Link>
+                      ) : (
+                        <ActionForm action={fillDemoAccessories} label="Bill & Forward (Simulate)">
+                          <input type="hidden" name="booking" value={b.id} />
+                          <input type="hidden" name="revision" value={b.revision} />
+                          <input type="hidden" name="as" value={asParam} />
+                          <input type="hidden" name="return_to" value={`/accessories?toast=accessories_completed${asParam ? `&as=${asParam}` : ''}`} />
+                        </ActionForm>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

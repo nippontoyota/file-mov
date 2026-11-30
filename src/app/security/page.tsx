@@ -12,10 +12,13 @@ export const metadata: Metadata = { title: 'Security' };
 interface SearchParams {
   tab?: string;
   q?: string;
+  as?: string;
 }
 
 export default async function SecurityPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
-  const session = await requireStaff();
+  const params = await searchParams;
+  const asParam = params.as || '';
+  const session = await requireStaff(asParam || 'security');
   const securityMembership = session.memberships.find(m =>
     ['Security', 'BO', 'Accounts', 'Cashier', 'SM', 'Admin'].includes(m.role)
   );
@@ -23,7 +26,6 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
 
   const branchId = securityMembership.branch_id;
   const branchName = securityMembership.branches?.name || 'Showroom';
-  const params = await searchParams;
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
