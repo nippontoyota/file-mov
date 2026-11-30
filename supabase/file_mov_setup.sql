@@ -21,7 +21,7 @@ alter default privileges in schema file_mov grant all on sequences to postgres, 
 
 -- ===== Migration: supabase/migrations/20261110000100_foundation.sql =====
 -- M1 / R-02, R-19, R-22, R-23. Synthetic scope defaults, not Q-03 sign-off.
-create schema if not exists private;
+create schema if not exists file_mov_private;
 revoke all on schema file_mov_private from public, anon, authenticated;
 do $$ begin
   if not exists(select 1 from pg_roles where rolname = 'filesdigi_commands') then
@@ -32,8 +32,8 @@ end $$;
 -- This is one-way: API roles never inherit the command owner.
 grant authenticated to filesdigi_commands with inherit true;
 grant filesdigi_commands to postgres;
-grant create on schema file_mov, private to filesdigi_commands;
-grant usage on schema file_mov, private, auth to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+grant usage on schema file_mov, file_mov_private, auth to filesdigi_commands;
 revoke all on auth.users from filesdigi_commands;
 grant execute on function auth.uid(), auth.jwt() to filesdigi_commands;
 
@@ -226,10 +226,10 @@ alter function file_mov_private.can_view_team(uuid,uuid) owner to filesdigi_comm
 alter function file_mov.create_staff_invitation(uuid,uuid,file_mov.staff_role,text,text,uuid) owner to filesdigi_commands;
 alter function file_mov.accept_staff_invitation(uuid) owner to filesdigi_commands;
 alter function file_mov.set_membership_active(uuid,uuid,integer,boolean,text) owner to filesdigi_commands;
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 -- No upload/read policies until Q-02/Q-03 define document permissions. Private, fail closed.
-insert into storage.buckets(id, name, public) values('booking-documents', 'booking-documents', false);
+insert into storage.buckets(id, name, public) values('booking-documents', 'booking-documents', false) on conflict (id) do nothing;
 
 
 -- ===== Migration: supabase/migrations/20261110000200_admin_accounts.sql =====
@@ -306,7 +306,7 @@ revoke create on schema file_mov from filesdigi_commands;
 -- ===== Migration: supabase/migrations/20261110000300_booking_drafts.sql =====
 -- CHG-05: SO enters the customer-file header and Booking Details as a saved draft.
 -- This slice creates no approval, signature, document or handover facts.
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 create function file_mov_private.valid_booking_draft(p_data jsonb) returns boolean
 language plpgsql immutable set search_path = '' as $$
@@ -416,12 +416,12 @@ alter function file_mov_private.valid_booking_draft(jsonb) owner to filesdigi_co
 alter function file_mov_private.can_read_booking(uuid,uuid,uuid) owner to filesdigi_commands;
 alter function file_mov_private.can_read_booking_id(uuid) owner to filesdigi_commands;
 alter function file_mov.save_booking_draft(uuid,uuid,jsonb,boolean,uuid,integer) owner to filesdigi_commands;
-revoke create on schema file_mov,private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261110000400_customer_identity.sql =====
 -- CHG-06: Customer ID identifies a customer globally, not a single booking.
-grant create on schema file_mov,private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 create table file_mov.customers (
   customer_id text primary key check(length(customer_id) between 1 and 200 and customer_id=btrim(customer_id))
 );
@@ -455,7 +455,7 @@ grant select on file_mov.customers to authenticated;
 revoke all on function file_mov_private.link_booking_customer() from public,anon,authenticated,service_role;
 alter table file_mov.customers owner to filesdigi_commands;
 alter function file_mov_private.link_booking_customer() owner to filesdigi_commands;
-revoke create on schema file_mov,private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261110000500_registration_details.sql =====
@@ -524,7 +524,7 @@ end $$;
 
 -- ===== Migration: supabase/migrations/20261110000600_booking_documents.sql =====
 -- CHG-08: private registered-owner Aadhaar/PAN versions in the booking file.
-grant create on schema file_mov,private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 create table file_mov_private.document_verifier (
   singleton boolean primary key default true check(singleton), secret text not null
 );
@@ -647,7 +647,9 @@ create policy document_read on file_mov.booking_documents for select to authenti
 revoke all on file_mov.booking_documents from public,anon,authenticated,service_role;
 grant select on file_mov.booking_documents to authenticated;
 update storage.buckets set file_size_limit=10485760,allowed_mime_types=array['application/pdf','image/jpeg'] where id='booking-documents';
+drop policy if exists booking_object_insert on storage.objects;
 create policy booking_object_insert on storage.objects for insert to authenticated with check(bucket_id='booking-documents' and file_mov_private.document_object_insert(name));
+drop policy if exists booking_object_read on storage.objects;
 create policy booking_object_read on storage.objects for select to authenticated using(bucket_id='booking-documents' and storage.allow_any_operation(array['object.get_authenticated','object.get_authenticated_info']) and file_mov_private.document_object_read(name));
 
 revoke all on function file_mov_private.registration_subject(jsonb),file_mov_private.can_edit_booking(uuid),file_mov_private.lock_owned_draft(uuid),file_mov_private.can_read_document(uuid),file_mov_private.document_object_read(text),file_mov_private.document_object_insert(text),file_mov_private.snapshot_document_ids() from public,anon,authenticated,service_role;
@@ -665,12 +667,12 @@ alter function file_mov_private.snapshot_document_ids() owner to filesdigi_comma
 alter function file_mov.reserve_booking_document(uuid,uuid,integer,text,text,text,integer,text) owner to filesdigi_commands;
 alter function file_mov.finalize_booking_document(uuid,integer,text) owner to filesdigi_commands;
 alter function file_mov.record_document_download(uuid) owner to filesdigi_commands;
-revoke create on schema file_mov,private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261110000700_sales_submission.sql =====
 -- CHG-08: first digital file handoff, not an approval or physical transfer.
-grant create on schema file_mov,private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 alter table file_mov.bookings drop constraint bookings_state_check;
 alter table file_mov.bookings add constraint bookings_state_check check(state in ('draft','tl_review'));
 create table file_mov.sales_submissions (
@@ -734,7 +736,7 @@ alter function file_mov.send_booking_to_tl(uuid,uuid,integer) owner to filesdigi
 alter function file_mov.receive_sales_file(uuid,integer) owner to filesdigi_commands;
 revoke all on function file_mov.send_booking_to_tl(uuid,uuid,integer),file_mov.receive_sales_file(uuid,integer) from public,anon,authenticated,service_role;
 grant execute on function file_mov.send_booking_to_tl(uuid,uuid,integer),file_mov.receive_sales_file(uuid,integer) to authenticated;
-revoke create on schema file_mov,private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261110000800_submission_evidence.sql =====
@@ -760,7 +762,7 @@ revoke create on schema file_mov_private from filesdigi_commands;
 -- ===== Migration: supabase/migrations/20261120000100_sales_approvals.sql =====
 -- CHG-09 / M2 Phase 1: Team Leader approval, Sales Manager approval, and allocation.
 -- D-14: TL approves first, then SM; both are required before BO receives approved work.
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 alter table file_mov.bookings drop constraint bookings_state_check;
 alter table file_mov.bookings add constraint bookings_state_check check(state in ('draft','tl_review','sm_review','bo_review'));
@@ -894,13 +896,13 @@ alter function file_mov.approve_booking_tl(uuid,uuid,integer) owner to filesdigi
 alter function file_mov.approve_booking_sm(uuid,uuid,integer,text) owner to filesdigi_commands;
 revoke all on function file_mov.approve_booking_tl(uuid,uuid,integer),file_mov.approve_booking_sm(uuid,uuid,integer,text) from public,anon,authenticated,service_role;
 grant execute on function file_mov.approve_booking_tl(uuid,uuid,integer),file_mov.approve_booking_sm(uuid,uuid,integer,text) to authenticated;
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261120000200_back_office_prep.sql =====
 -- CHG-10 / M3 Phase 2: Back Office preparation, PDI, VAHAN staging, Form 20/disclaimer ink signatures, and departmental dispatches.
 -- R-08 / SRC-B01 to SRC-B05: BO coordinates preparation, statutory tracking, and dispatches to Insurance, Accounts, and Accessories.
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 -- 1. Table: bo_preparations
 create table if not exists file_mov.bo_preparations (
@@ -1360,13 +1362,13 @@ grant execute on function file_mov.record_bo_pdi(uuid,uuid,integer,text,text,tex
   file_mov.dispatch_bo_department(uuid,uuid,integer,text)
 to authenticated;
 
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261120000300_cashier_payments.sql =====
 -- CHG-11: Cashier payments counter, booking advance verification, and 4 payment modes.
 -- D-17: Cashier handles collection evidence, verification, and receipt issuance.
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 -- 1. Expand booking_documents kind check to include 'payment_receipt'
 alter table file_mov.booking_documents drop constraint if exists booking_documents_kind_check;
@@ -1601,7 +1603,7 @@ grant execute on function file_mov.record_booking_payment(uuid, uuid, numeric, t
   file_mov.verify_booking_payment(uuid, uuid, text, uuid)
 to authenticated;
 
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261120000400_payment_proof_and_tl_gate.sql =====
@@ -1611,7 +1613,7 @@ revoke create on schema file_mov, private from filesdigi_commands;
 -- 2. Sales Officer cannot send file to Team Leader (send_booking_to_tl) while any advance payment is unverified.
 -- 3. Payment receipt documents can be uploaded by SO (draft) and Cashier (for the branch).
 
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 -- 1. Document locking: allow SO and Cashier to upload payment_receipt
 create or replace function file_mov_private.lock_booking_for_document(p_booking uuid, p_kind text) returns file_mov.bookings
@@ -1796,7 +1798,7 @@ grant execute on function file_mov.verify_booking_payment(uuid, uuid, text, uuid
   file_mov.send_booking_to_tl(uuid, uuid, integer)
 to authenticated;
 
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261120000500_tl_return_and_checklist.sql =====
@@ -1805,7 +1807,7 @@ revoke create on schema file_mov, private from filesdigi_commands;
 -- 1. return_booking_tl stored procedure for Team Leaders to return files for rework with mandatory reason.
 -- 2. Audit event logging for 'booking.returned_by_tl'.
 
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 create or replace function file_mov.return_booking_tl(
   p_operation uuid,
@@ -1882,7 +1884,7 @@ from public, anon, authenticated, service_role;
 grant execute on function file_mov.return_booking_tl(uuid, uuid, integer, text)
 to authenticated;
 
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261120000600_vehicle_allocation_and_balance_flow.sql =====
@@ -1897,7 +1899,7 @@ revoke create on schema file_mov, private from filesdigi_commands;
 -- 7. handover_to_bo_sm stored procedure for SM to hand over to Back Office once balance payment is verified.
 -- 8. Updated approve_booking_sm for backward compatibility.
 
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 -- 1. State check constraint
 alter table file_mov.bookings drop constraint if exists bookings_state_check;
@@ -2323,7 +2325,7 @@ grant execute on function file_mov.allocate_vehicle_sm(uuid, uuid, integer, text
   file_mov.handover_to_bo_sm(uuid, uuid, integer)
 to authenticated;
 
-revoke create on schema file_mov, private from filesdigi_commands;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 
 -- ===== Migration: supabase/migrations/20261124000100_insurance_workflow.sql =====
@@ -2335,7 +2337,7 @@ revoke create on schema file_mov, private from filesdigi_commands;
 -- 4. Stored procedure record_insurance_policy
 -- 5. bo_preparations tracking for insurance completion
 
-grant create on schema file_mov, private to filesdigi_commands;
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
 
 -- 1. Table: insurance_policies
 create table if not exists file_mov.insurance_policies (
@@ -4905,14 +4907,17 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('booking-documents', 'booking-documents', false, 52428800, null)
 on conflict (id) do nothing;
 
+drop policy if exists "Allow authenticated read booking-documents" on storage.objects;
 create policy "Allow authenticated read booking-documents"
 on storage.objects for select to authenticated
 using (bucket_id = 'booking-documents');
 
+drop policy if exists "Allow authenticated insert booking-documents" on storage.objects;
 create policy "Allow authenticated insert booking-documents"
 on storage.objects for insert to authenticated
 with check (bucket_id = 'booking-documents');
 
+drop policy if exists "Allow authenticated update booking-documents" on storage.objects;
 create policy "Allow authenticated update booking-documents"
 on storage.objects for update to authenticated
 using (bucket_id = 'booking-documents');
@@ -4947,7 +4952,7 @@ on conflict (id) do update set name=excluded.name;
 
 
 -- ===== Demo Staff Logins (Password: test) =====
-do 65173
+do $$
 declare
   v_role text;
   v_id uuid;
@@ -5009,4 +5014,4 @@ begin
     )
     on conflict do nothing;
   end loop;
-end 65173;
+end $$;
