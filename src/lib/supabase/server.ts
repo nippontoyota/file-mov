@@ -4,16 +4,18 @@ import { cookies } from "next/headers";
 import type { Database } from "@/lib/database.types";
 
 export function isConfigured() {
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && key && !key.startsWith("replace-"));
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  return Boolean(url && key && !key.startsWith("replace-"));
 }
 
 export async function userClient() {
   const store = await cookies();
-  const key = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!;
-  const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || "public") as "public";
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL)!;
+  const key = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)!;
+  const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || process.env.SUPABASE_SCHEMA || "public") as "public";
   return createServerClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!, key,
+    url, key,
     {
       db: { schema },
       cookies: {
