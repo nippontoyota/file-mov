@@ -47,7 +47,9 @@ export function AdvancePaymentSection({
   editable: boolean;
 }) {
   const [isEditing, setIsEditing] = useState(!payment);
+  const [selectedMethod, setSelectedMethod] = useState(payment?.payment_method || 'upi');
   const [recordState, submitRecord, isRecording] = useActionState(recordPayment, {});
+  const isCash = selectedMethod === 'cash';
 
   useEffect(() => {
     if (recordState.error) {
@@ -146,7 +148,8 @@ export function AdvancePaymentSection({
                 <InHouseSelect
                   name="method"
                   label="Payment Mode"
-                  defaultValue={payment?.payment_method || 'upi'}
+                  value={selectedMethod}
+                  onChange={setSelectedMethod}
                   options={PAYMENT_OPTIONS}
                   required
                 />
@@ -180,7 +183,14 @@ export function AdvancePaymentSection({
               </label>
 
               <label style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
-                <span>Proof/Screenshot</span>
+                <span>
+                  Proof/Screenshot{' '}
+                  {isCash && (
+                    <span style={{ fontWeight: 500, color: '#64748b', fontSize: '12px' }}>
+                      (Not required for Cash)
+                    </span>
+                  )}
+                </span>
                 <input
                   name="proof_file"
                   type="file"

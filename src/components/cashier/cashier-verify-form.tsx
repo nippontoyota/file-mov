@@ -32,7 +32,8 @@ export function CashierVerifyForm({
   const [fileSelected, setFileSelected] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const hasValidProof = Boolean(hasProof || fileSelected);
+  const isCash = paymentMethod.toLowerCase() === 'cash';
+  const hasValidProof = Boolean(isCash || hasProof || fileSelected);
   const hasValidReceipt = Boolean(receiptNo.trim().length >= 3);
   const isUnlocked = hasValidProof && hasValidReceipt && !isPending;
 
@@ -72,17 +73,19 @@ export function CashierVerifyForm({
           />
         </div>
       ) : (
-        <div style={{ background: '#fffbeb', border: '1px solid #fef3c7', borderRadius: '6px', padding: '8px 10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: '#b45309', background: '#fef3c7', padding: '2px 6px', borderRadius: '4px' }}>
-              Proof Mandatory
+        <div style={{ background: isCash ? '#f8fafc' : '#fffbeb', border: isCash ? '1px solid #e2e8f0' : '1px solid #fef3c7', borderRadius: '6px', padding: '8px 10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: isCash ? '#475569' : '#b45309', background: isCash ? '#e2e8f0' : '#fef3c7', padding: '2px 6px', borderRadius: '4px' }}>
+              {isCash ? 'Proof Optional (Cash)' : 'Proof Mandatory'}
             </span>
-            <span style={{ fontSize: '12px', color: '#92400e' }}>Attach counter slip or screenshot</span>
+            <span style={{ fontSize: '12px', color: isCash ? '#475569' : '#92400e' }}>
+              {isCash ? 'No proof required for cash payment' : 'Attach counter slip or screenshot'}
+            </span>
           </div>
           <input
             type="file"
             name="proof_file"
-            required={!hasProof}
+            required={!hasProof && !isCash}
             accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
             onChange={handleFileChange}
             style={{ fontSize: '12px', width: '100%' }}

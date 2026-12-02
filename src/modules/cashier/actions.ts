@@ -225,7 +225,7 @@ export async function verifyPayment(_: ActionState, form: FormData): Promise<Act
   });
 
   if (result.error) {
-    if (result.error.message?.includes('proof_document_required') || result.error.code === '22023') {
+    if (result.error.message?.includes('proof_document_required')) {
       return { error: 'A proof document (PDF or JPEG) must be attached before issuing the receipt.' };
     }
     return { error: safeError(result.error) };

@@ -124,7 +124,7 @@ export default async function CashierPage({ searchParams }: { searchParams: Prom
                     Pending Verification Queue ({totalPending})
                   </h2>
                   <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                    Proof is mandatory before confirming receipts
+                    Proof is mandatory for Card, UPI &amp; Cheque (optional for Cash)
                   </span>
                 </div>
 

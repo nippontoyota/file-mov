@@ -116,44 +116,73 @@ try {
     });
     check(soVerify.error?.code === '42501', `SO cannot verify payment for ${item.method}`);
 
-    // D. Cashier CANNOT verify without proof attached (strictly blocked)
-    const noProofVerify = await cashier.rpc('verify_booking_payment', {
-      p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
-    });
-    check(noProofVerify.error?.code === '22023', `Verification without proof rejected for ${item.method}`);
+    // D. Cashier CANNOT verify non-cash without proof attached; cash CAN be verified without proof
+    if (item.method === 'cash') {
+      // E. SO CANNOT send booking to TL while payment is pending verification
+      const sendWhilePending = await so.rpc('send_booking_to_tl', {
+        p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+      });
+      check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
 
-    // E. SO CANNOT send booking to TL while payment is pending verification
-    const sendWhilePending = await so.rpc('send_booking_to_tl', {
-      p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
-    });
-    check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
+      // G. Cashier verifies cash payment without proof document
+      const verifyOp = randomUUID();
+      const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
+        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+      }));
+      check(verifiedId === payId, `Cashier verified cash payment ${payId} without proof document`);
 
-    // F. Attach proof document (Cashier uploads proof slip)
-    const proofDocId = await attachDoc(cashier, 'payment_receipt', revision);
-    revision++;
+      // H. Verify verified record state
+      const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
+      check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
+      check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
+      check(verifiedRecord.proof_document_id === null, `${item.method} proof document remains null when omitted`);
+      check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
+      check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
 
-    // G. Cashier verifies payment with proof document provided
-    const verifyOp = randomUUID();
-    const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
-      p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-      p_proof_document: proofDocId,
-    }));
-    check(verifiedId === payId, `Cashier verified payment ${payId} after proof attached`);
+      // I. Verification idempotency
+      const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
+        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+      }));
+      check(retryVerify === payId, `Verification idempotent for ${item.method}`);
+    } else {
+      const noProofVerify = await cashier.rpc('verify_booking_payment', {
+        p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
+      });
+      check(noProofVerify.error?.code === '22023', `Verification without proof rejected for ${item.method}`);
 
-    // H. Verify verified record state
-    const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
-    check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
-    check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
-    check(verifiedRecord.proof_document_id === proofDocId, `${item.method} proof document linked`);
-    check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
-    check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
+      // E. SO CANNOT send booking to TL while payment is pending verification
+      const sendWhilePending = await so.rpc('send_booking_to_tl', {
+        p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+      });
+      check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
 
-    // I. Verification idempotency
-    const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
-      p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-      p_proof_document: proofDocId,
-    }));
-    check(retryVerify === payId, `Verification idempotent for ${item.method}`);
+      // F. Attach proof document (Cashier uploads proof slip)
+      const proofDocId = await attachDoc(cashier, 'payment_receipt', revision);
+      revision++;
+
+      // G. Cashier verifies payment with proof document provided
+      const verifyOp = randomUUID();
+      const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
+        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+        p_proof_document: proofDocId,
+      }));
+      check(verifiedId === payId, `Cashier verified payment ${payId} after proof attached`);
+
+      // H. Verify verified record state
+      const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
+      check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
+      check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
+      check(verifiedRecord.proof_document_id === proofDocId, `${item.method} proof document linked`);
+      check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
+      check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
+
+      // I. Verification idempotency
+      const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
+        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+        p_proof_document: proofDocId,
+      }));
+      check(retryVerify === payId, `Verification idempotent for ${item.method}`);
+    }
   }
 
   // 5. Now that all payments are verified, attach mandatory Aadhaar & PAN and send to TL

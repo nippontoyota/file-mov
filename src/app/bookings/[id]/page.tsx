@@ -486,7 +486,7 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
                     <label style={{ fontSize: '13px', fontWeight: 550 }}>Reference / UTR / Cheque No
                       <input name="reference" required placeholder="e.g. UTR-98218928 / CHQ-0099" maxLength={100} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
                     </label>
-                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Payment Proof Slip (PDF or JPEG)
+                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Payment Proof Slip (PDF or JPEG · optional for Cash)
                       <input name="proof_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
                     </label>
                   </div>

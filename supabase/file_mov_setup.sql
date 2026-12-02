@@ -1716,14 +1716,14 @@ begin
 
   if pay.status = 'verified' then return pay.id; end if;
 
-  -- Proof is strictly required before Cashier can verify and issue receipt
+  -- Proof is required for non-cash modes; optional for cash counter collections
   v_proof := coalesce(p_proof_document, pay.proof_document_id);
-  if v_proof is null then
+  if pay.payment_method <> 'cash' and v_proof is null then
     raise exception 'proof_document_required' using errcode='22023';
   end if;
 
-  -- Validate proof document exists, is finalized, and belongs to this booking
-  if not exists (
+  -- Validate proof document when provided
+  if v_proof is not null and not exists (
     select 1 from file_mov.booking_documents d
     where d.id = v_proof and d.booking_id = pay.booking_id and d.status = 'ready'
   ) then
