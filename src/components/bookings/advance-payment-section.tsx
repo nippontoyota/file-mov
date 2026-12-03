@@ -141,7 +141,7 @@ export function AdvancePaymentSection({
             <input type="hidden" name="booking" value={bookingId} />
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '16px', marginBottom: '16px' }}>
-              <label style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
+              <div style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
                 <span>
                   Payment Mode <strong style={{ color: '#dc2626', fontWeight: 700 }} aria-hidden="true">*</strong>
                 </span>
@@ -153,9 +153,9 @@ export function AdvancePaymentSection({
                   options={PAYMENT_OPTIONS}
                   required
                 />
-              </label>
+              </div>
 
-              <label style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
+              <div style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
                 <span>
                   Advance Amount <strong style={{ color: '#dc2626', fontWeight: 700 }} aria-hidden="true">*</strong>
                 </span>
@@ -166,7 +166,7 @@ export function AdvancePaymentSection({
                   options={AMOUNT_OPTIONS}
                   required
                 />
-              </label>
+              </div>
 
               <label style={{ fontSize: '13px', fontWeight: 550, margin: 0 }}>
                 <span>

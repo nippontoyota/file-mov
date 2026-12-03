@@ -93,7 +93,20 @@ export function InHouseSelect({
       </button>
 
       {isOpen && (
-        <ul id={menuId} role="listbox" className={styles.menu} aria-label={label}>
+        <ul
+          id={menuId}
+          role="listbox"
+          className={styles.menu}
+          aria-label={label}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
           {options.map((opt) => {
             const isSelected = opt.value === selectedValue;
             return (
@@ -103,10 +116,19 @@ export function InHouseSelect({
                 aria-selected={isSelected}
                 tabIndex={0}
                 className={`${styles.item} ${isSelected ? styles.itemSelected : ''}`}
-                onClick={() => handleSelect(opt.value)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSelect(opt.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
+                    e.stopPropagation();
                     handleSelect(opt.value);
                   }
                 }}

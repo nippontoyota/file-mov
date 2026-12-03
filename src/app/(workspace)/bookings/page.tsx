@@ -1,11 +1,8 @@
 import type { Metadata } from 'next';
-import { randomUUID } from 'node:crypto';
 import Link from 'next/link';
 import { requireSales } from '@/modules/bookings/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { Icon } from '@/components/workspace/icon';
-import { ActionForm } from '@/components/action-form';
-import { createTestBooking } from '@/modules/bookings/actions';
 import { DeleteBookingButton } from '@/components/bookings/delete-booking-button';
 import { BookingsAutoSearch } from '@/components/bookings/bookings-auto-search';
 import styles from '@/components/bookings/booking.module.css';
@@ -50,9 +47,6 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
       <div><h1>{title}</h1></div>
       {canCreate && <div className={styles.actionsGroup}>
         <Link className={styles.action} href={`/bookings/new${asQuery}`}><Icon name="folder" />New booking</Link>
-        <ActionForm action={createTestBooking} label="Create test booking" secondary>
-          <input type="hidden" name="operation" value={randomUUID()} />
-        </ActionForm>
       </div>}
     </div>
     <BookingsAutoSearch initialQuery={q} asParam={asParam} />
