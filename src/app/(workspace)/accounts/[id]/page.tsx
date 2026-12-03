@@ -1,0 +1,120 @@
+import type { Metadata } from 'next';
+import { notFound, redirect } from 'next/navigation';
+import { requireStaff } from '@/modules/identity/session';
+import { AccountsSplitWorkspace } from '@/components/accounts/accounts-split-workspace';
+import { bookingData } from '@/modules/bookings/fields';
+import { uuid } from '@/lib/errors';
+import type { Form20Data } from '@/modules/back-office/form20-types';
+
+export const metadata: Metadata = { title: 'Accounts File' };
+
+export default async function AccountsFilePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ as?: string }>;
+}) {
+  const search = await searchParams;
+  const asParam = search?.as || '';
+  const session = await requireStaff(asParam || 'acc');
+  const membership = session.memberships.find(m => ['Accounts', 'BO', 'SM', 'Admin'].includes(m.role));
+  if (!membership) redirect('/workspace');
+
+  const { id } = await params;
+  if (!uuid.test(id)) notFound();
+
+  const [bookingRes, docsRes, paymentsRes, policyRes, accountsRes, accessoriesRes, deliveryRes] = await Promise.all([
+    session.client
+      .from('bookings')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name),bo_preparations(accounts_dispatched_at,accounts_completed_at,form20_data)')
+      .eq('id', id)
+      .maybeSingle(),
+    session.client
+      .from('booking_documents')
+      .select('id,kind,filename,status,version')
+      .eq('booking_id', id)
+      .order('version', { ascending: false }),
+    session.client
+      .from('booking_payments')
+      .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at')
+      .eq('booking_id', id)
+      .order('created_at', { ascending: false }),
+    session.client
+      .from('insurance_policies')
+      .select('status,company_name,policy_number,policy_start_date,policy_end_date')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('accounts_records')
+      .select('id,status,invoice_number,invoice_date,ex_showroom_amount,tcs_amount,total_invoice_amount,invoice_document_id,fastag_tag_id,fastag_bank,fastag_security_deposit,fastag_wallet_balance,road_tax_receipt_no,road_tax_amount,road_tax_payment_mode,road_tax_paid_date,road_tax_document_id')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('accessories_records')
+      .select('id,status,bill_number,total_bill_amount,profit_loss_amount,margin_signed')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('delivery_records')
+      .select('id,status,financial_closure_at,financial_closure_notes,gate_pass_no,delivered_at,security_file_returned_at,archived_at,archive_location')
+      .eq('booking_id', id)
+      .maybeSingle(),
+  ]);
+
+  if (bookingRes.error || !bookingRes.data || bookingRes.data.deleted_at) {
+    notFound();
+  }
+
+  const b = bookingRes.data;
+  const docs = docsRes.data || [];
+  const payments = paymentsRes.data || [];
+
+  const rawPrep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
+  const prep = rawPrep
+    ? {
+        accounts_dispatched_at: rawPrep.accounts_dispatched_at,
+        accounts_completed_at: rawPrep.accounts_completed_at,
+        form20_data: (rawPrep.form20_data ?? null) as Partial<Form20Data> | null,
+      }
+    : null;
+  const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
+  const data = bookingData(b.data);
+
+  const advancePayment = payments.find(p => p.payment_type === 'booking_advance') ?? null;
+  const aadhaarDoc = docs.find(d => d.kind === 'aadhaar' && d.status === 'ready') ?? null;
+  const panDoc = docs.find(d => d.kind === 'pan' && d.status === 'ready') ?? null;
+  const form20DocRaw = docs.find(d => d.kind === 'form20' && d.status === 'ready');
+  const form20Doc = form20DocRaw ? { id: form20DocRaw.id, version: form20DocRaw.version } : null;
+  const policyDocRaw = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
+  const policyDoc = policyDocRaw ? { id: policyDocRaw.id, version: policyDocRaw.version } : null;
+  const invoiceDocRaw = docs.find(d => d.kind === 'vehicle_invoice' && d.status === 'ready');
+  const invoiceDoc = invoiceDocRaw ? { id: invoiceDocRaw.id, version: invoiceDocRaw.version } : null;
+  const roadTaxDocRaw = docs.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
+  const roadTaxDoc = roadTaxDocRaw ? { id: roadTaxDocRaw.id, version: roadTaxDocRaw.version } : null;
+
+  return (
+    <AccountsSplitWorkspace
+      booking={b}
+      customerName={data.customer_name}
+      bookingNumber={data.booking_number}
+      modelName={data.model}
+      suffixName={data.suffix_1}
+      colourName={data.colour_1}
+      submission={sub}
+      advancePayment={advancePayment}
+      aadhaarDoc={aadhaarDoc}
+      panDoc={panDoc}
+      form20Doc={form20Doc}
+      policyDoc={policyDoc}
+      invoiceDoc={invoiceDoc}
+      roadTaxDoc={roadTaxDoc}
+      prep={prep}
+      policy={policyRes.data}
+      accounts={accountsRes.data}
+      accessories={accessoriesRes.data}
+      delivery={deliveryRes.data}
+      asParam={asParam}
+    />
+  );
+}

@@ -70,6 +70,9 @@ export interface Form20Data {
   rto_office_endorsement: string;
   assigned_registration_no: string;
   endorsement_date: string;
+
+  // Custom per-field position nudges (in PDF points)
+  field_offsets?: Record<string, { dx: number; dy: number }>;
 }
 
 export const TOYOTA_SPECS: Record<string, {

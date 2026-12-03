@@ -1,6 +1,5 @@
 'use server';
 import { randomUUID, createHmac } from 'node:crypto';
-import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
@@ -361,10 +360,7 @@ export async function fillDemoAccessories(_: ActionState, form: FormData): Promi
   revalidatePath('/accounts');
   revalidatePath(`/bookings/${id}`);
   revalidatePath(`/back-office/${id}`);
-  const target = returnTo || `/bookings/${id}?toast=accessories`;
-  if (asParam && !target.includes('as=')) {
-    const sep = target.includes('?') ? '&' : '?';
-    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
-  }
-  redirect(target);
+  void returnTo;
+  void asParam;
+  return { success: 'Accessories billing completed and forwarded.' };
 }

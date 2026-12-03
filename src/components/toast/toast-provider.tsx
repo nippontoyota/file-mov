@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import type { ToastItem, ToastType } from './toast.types';
 import { toastManager, toast } from './toast-manager';
 import { SuccessIcon, ErrorIcon, InfoIcon, WarningIcon, CloseIcon } from './toast-icons';
@@ -40,9 +41,9 @@ export function useToast() {
 
 function ToastItemCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: string) => void }) {
   const [isPaused, setIsPaused] = useState(false);
-  const remainingTimeRef = useRef(item.duration || 4000);
+  const remainingTimeRef = useRef(item.duration || 3600);
   const startTimeRef = useRef(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (isPaused) {
@@ -54,22 +55,13 @@ function ToastItemCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: s
       startTimeRef.current = Date.now();
       timerRef.current = setTimeout(() => {
         onDismiss(item.id);
-      }, Math.max(500, remainingTimeRef.current));
+      }, Math.max(400, remainingTimeRef.current));
     }
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [isPaused, item.id, onDismiss]);
-
-  const typeClass =
-    item.type === 'success'
-      ? styles.toastSuccess
-      : item.type === 'error'
-      ? styles.toastError
-      : item.type === 'warning'
-      ? styles.toastWarning
-      : styles.toastInfo;
 
   const iconClass =
     item.type === 'success'
@@ -80,18 +72,14 @@ function ToastItemCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: s
       ? styles.iconWarning
       : styles.iconInfo;
 
-  const progressClass =
-    item.type === 'success'
-      ? styles.progressSuccess
-      : item.type === 'error'
-      ? styles.progressError
-      : item.type === 'warning'
-      ? styles.progressWarning
-      : styles.progressInfo;
-
   return (
-    <div
-      className={`${styles.toast} ${typeClass}`}
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 14, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 8, scale: 0.96 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+      className={`${styles.toast} ${item.type === 'error' ? styles.toastError : ''}`}
       role={item.type === 'error' ? 'alert' : 'status'}
       aria-live="polite"
       onMouseEnter={() => setIsPaused(true)}
@@ -105,8 +93,14 @@ function ToastItemCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: s
       </div>
 
       <div className={styles.body}>
-        {item.title && <div className={styles.title}>{item.title}</div>}
-        <div className={styles.message}>{item.message}</div>
+        {item.title ? (
+          <>
+            <div className={styles.title}>{item.title}</div>
+            {item.message && <div className={styles.message}>{item.message}</div>}
+          </>
+        ) : (
+          <div className={styles.messageOnly}>{item.message}</div>
+        )}
       </div>
 
       <button
@@ -117,15 +111,7 @@ function ToastItemCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: s
       >
         <CloseIcon />
       </button>
-
-      <div
-        className={`${styles.progressBar} ${progressClass}`}
-        style={{
-          animationDuration: `${item.duration || 4000}ms`,
-          animationPlayState: isPaused ? 'paused' : 'running',
-        }}
-      />
-    </div>
+    </motion.div>
   );
 }
 
@@ -146,15 +132,17 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastContext.Provider value={{ toasts, dismiss, show }}>
-      {children}
-      <UrlToastListener />
-      {toasts.length > 0 && (
+      <MotionConfig reducedMotion="user">
+        {children}
+        <UrlToastListener />
         <div className={styles.container} aria-label="Notifications" role="region">
-          {toasts.map(item => (
-            <ToastItemCard key={item.id} item={item} onDismiss={dismiss} />
-          ))}
+          <AnimatePresence initial={false} mode="popLayout">
+            {toasts.map(item => (
+              <ToastItemCard key={item.id} item={item} onDismiss={dismiss} />
+            ))}
+          </AnimatePresence>
         </div>
-      )}
+      </MotionConfig>
     </ToastContext.Provider>
   );
 }

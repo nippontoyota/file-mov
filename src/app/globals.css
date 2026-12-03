@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap");
+
 :root { --red: #da152b; --ink: #202831; --muted: #58616c; --line: #dce0e4; --paper: #ffffff; --green: #24634b; }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); background: #ffffff; font-family: "Segoe UI", Arial, sans-serif; font-size: 15px; }
@@ -50,3 +52,33 @@ details { padding: 1rem 0; border-bottom: 1px solid var(--line); }
 summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
 details form { margin-top: 1rem; max-width: 520px; }
 @media (max-width: 650px) { .environment { max-width: 100px; text-align: right; line-height: 1.5; } .toolbar { gap: 1rem; } .toolbar button { padding: .7rem; } footer span { display: none; } .pageTitle h1 { font-size: 1.9rem; } }
+
+@media print {
+  body[data-printing-form20='true'] {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body[data-printing-form20='true'] aside,
+  body[data-printing-form20='true'] header,
+  body[data-printing-form20='true'] nav,
+  body[data-printing-form20='true'] footer,
+  body[data-printing-form20='true'] [data-no-print='true'] {
+    display: none !important;
+  }
+
+  body[data-printing-form20='true'] main,
+  body[data-printing-form20='true'] main > div,
+  body[data-printing-form20='true'] [data-print-passthrough='true'] {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+}

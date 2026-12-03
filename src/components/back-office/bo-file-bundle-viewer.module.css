@@ -1,0 +1,158 @@
+.bundle {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 12px;
+}
+
+.pageBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pageCaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.dummySheet {
+  width: 100%;
+  aspect-ratio: 595.22 / 842;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px;
+  color: #64748b;
+}
+
+.dummyBadge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  margin-bottom: 10px;
+}
+
+.dummyTitle {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.dummySub {
+  margin: 0;
+  font-size: 12.5px;
+  color: #64748b;
+  max-width: 300px;
+  line-height: 1.45;
+}
+
+.vaultSheet {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.vaultStatus {
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.vaultImg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 680px;
+  object-fit: contain;
+  background: #ffffff;
+}
+
+.vaultPdf {
+  display: block;
+  width: 100%;
+  height: 540px;
+  border: none;
+  background: #ffffff;
+}
+
+.form20Sheet {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 595.22 / 842;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.form20TemplateImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  user-select: none;
+  pointer-events: none;
+}
+
+.form20Field {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.form20Value {
+  width: 100%;
+  color: #0f3a96;
+  font-family: "Kalam", "Bradley Hand", "Segoe Print", cursive;
+  font-size: 1.75cqi;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.form20ValueCompact {
+  font-size: 1.5cqi;
+}
+
+.form20ValueArea {
+  white-space: pre-wrap;
+  line-height: 1.12;
+  font-size: 1.38cqi;
+  align-self: flex-start;
+}

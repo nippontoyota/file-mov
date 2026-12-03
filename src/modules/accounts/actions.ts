@@ -1,11 +1,20 @@
 'use server';
 import { randomUUID, createHmac } from 'node:crypto';
-import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
+
+function revalidateAccountsPaths(id: string, extraPaths: string[] = []) {
+  revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
+  for (const path of extraPaths) revalidatePath(path);
+}
 
 export async function recordVehicleInvoice(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
@@ -98,9 +107,8 @@ export async function recordVehicleInvoice(_: ActionState, form: FormData): Prom
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidateAccountsPaths(id);
+  return { success: 'Commercial vehicle tax invoice recorded.' };
 }
 
 export async function recordFastagIssuance(_: ActionState, form: FormData): Promise<ActionState> {
@@ -133,10 +141,8 @@ export async function recordFastagIssuance(_: ActionState, form: FormData): Prom
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  revalidatePath('/cashier');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidateAccountsPaths(id, ['/cashier']);
+  return { success: 'FASTag issuance recorded and synced.' };
 }
 
 export async function acknowledgeFastagHandover(_: ActionState, form: FormData): Promise<ActionState> {
@@ -160,10 +166,8 @@ export async function acknowledgeFastagHandover(_: ActionState, form: FormData):
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  revalidatePath('/cashier');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidateAccountsPaths(id, ['/cashier']);
+  return { success: 'FASTag handover acknowledged.' };
 }
 
 export async function recordRoadTaxPayment(_: ActionState, form: FormData): Promise<ActionState> {
@@ -254,9 +258,8 @@ export async function recordRoadTaxPayment(_: ActionState, form: FormData): Prom
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  redirect(`/bookings/${id}?toast=clearance`);
+  revalidateAccountsPaths(id);
+  return { success: 'Road tax challan recorded.' };
 }
 
 export async function completeAccountsClearance(_: ActionState, form: FormData): Promise<ActionState> {
@@ -264,8 +267,6 @@ export async function completeAccountsClearance(_: ActionState, form: FormData):
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
-  const returnTo = textField(form, 'return_to', 200);
-  const asParam = textField(form, 'as', 32);
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before completing clearance.' };
@@ -279,17 +280,8 @@ export async function completeAccountsClearance(_: ActionState, form: FormData):
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  revalidatePath('/back-office');
-  revalidatePath(`/bookings/${id}`);
-  revalidatePath(`/back-office/${id}`);
-  const target = returnTo || `/bookings/${id}?toast=clearance`;
-  if (asParam && !target.includes('as=')) {
-    const sep = target.includes('?') ? '&' : '?';
-    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
-  }
-  redirect(target);
+  revalidateAccountsPaths(id);
+  return { success: 'Accounts clearance completed and returned to Back Office.' };
 }
 
 export async function fillDemoAccounts(_: ActionState, form: FormData): Promise<ActionState> {
@@ -298,6 +290,8 @@ export async function fillDemoAccounts(_: ActionState, form: FormData): Promise<
   let revision = Number(form.get('revision'));
   const returnTo = textField(form, 'return_to', 200);
   const asParam = textField(form, 'as', 32);
+  void returnTo;
+  void asParam;
 
   if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before running demo pre-fill.' };
@@ -410,15 +404,6 @@ export async function fillDemoAccounts(_: ActionState, form: FormData): Promise<
   });
   if (clearRes.error) return { error: safeError(clearRes.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath('/accounts');
-  revalidatePath('/back-office');
-  revalidatePath(`/bookings/${id}`);
-  revalidatePath(`/back-office/${id}`);
-  const target = returnTo || `/bookings/${id}?toast=clearance`;
-  if (asParam && !target.includes('as=')) {
-    const sep = target.includes('?') ? '&' : '?';
-    redirect(`${target}${sep}as=${encodeURIComponent(asParam)}`);
-  }
-  redirect(target);
+  revalidateAccountsPaths(id);
+  return { success: 'Accounts clearance completed and returned to Back Office.' };
 }

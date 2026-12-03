@@ -26,6 +26,10 @@ export async function POST(request:Request) {
       const booking=String(form.get('booking'));const operation=String(form.get('operation'));const kind=String(form.get('kind'));
       const file=form.get('file');
       if(!uuid.test(booking) || !uuid.test(operation) || !['aadhaar','pan','form20','disclaimer','vahan_ack','payment_receipt'].includes(kind) || !(file instanceof File)) throw new Error('Choose a supported document (PDF or JPEG).');
+      if(kind==='form20'){
+        const {data:prep}=await client.from('bo_preparations').select('pdi_status').eq('booking_id',booking).maybeSingle();
+        if(prep?.pdi_status!=='passed') return Response.json({error:'Complete and pass PDI Inspection before uploading Form 20.'},{status:409});
+      }
       const bytes=new Uint8Array(await file.arrayBuffer());
       const hash=inspectDocument(bytes,file.type);
       const filename=file.name.replace(/[\x00-\x1f\x7f/\\]/g,'_').slice(0,200) || 'document';

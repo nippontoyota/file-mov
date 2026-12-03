@@ -1,0 +1,214 @@
+.shell {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding-bottom: 60px;
+  transition: max-width 0.25s ease;
+}
+
+.shellSplit {
+  max-width: 100%;
+}
+
+.workspaceRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.mainColumn {
+  flex: 1;
+  min-width: 0;
+}
+
+.mainColumnBodySplit {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 10px;
+  padding-bottom: 24px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mainColumnBodySplit::-webkit-scrollbar,
+.splitPanelBody::-webkit-scrollbar {
+  width: 6px;
+}
+
+.mainColumnBodySplit::-webkit-scrollbar-thumb,
+.splitPanelBody::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+}
+
+.mainColumnBodySplit::-webkit-scrollbar-track,
+.splitPanelBody::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (min-width: 1081px) {
+  :global(body):has(.shellSplit) {
+    height: 100svh;
+    overflow: hidden;
+  }
+
+  .shellSplit {
+    height: calc(100svh - 56px);
+    margin-top: -12px;
+    margin-bottom: -24px;
+    padding-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .shellSplit .workspaceRow {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .shellSplit .mainColumn {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .shellSplit .splitPanel {
+    position: static;
+    height: 100%;
+    max-height: 100%;
+  }
+}
+
+.compactHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e7ebf0;
+  flex-shrink: 0;
+}
+
+.compactTitleRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.compactTitleRow h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+}
+
+.compactMeta {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.splitBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  min-height: 38px;
+  border-radius: 7px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.splitBtn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  filter: none;
+}
+
+.splitBtnActive {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+}
+
+.splitBtnActive:hover {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
+.splitPanel {
+  flex-shrink: 0;
+  position: sticky;
+  top: 16px;
+  max-height: calc(100svh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12);
+}
+
+.splitPanelBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 12px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 1080px) {
+  .workspaceRow {
+    flex-direction: column;
+  }
+  .splitPanel {
+    width: 100% !important;
+    position: static;
+    max-height: none;
+  }
+}
+
+@media print {
+  :global(body):has(.shellSplit) {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .shellSplit,
+  .shellSplit .workspaceRow,
+  .shellSplit .mainColumn,
+  .mainColumnBodySplit {
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+}

@@ -5,8 +5,9 @@ export async function GET(_:Request,{params}:{params:Promise<{id:string}>}) {
  if(!uuid.test(id)) return new Response('Not found',{status:404});
  const { client, user } = await requireStaff();
  if(!user) return new Response('Sign in required',{status:401});
- const {data:d,error}=await client.from('booking_documents').select('filename,mime_type,status').eq('id',id).single();
- if(error || !d || d.status!=='ready') return new Response('Not found',{status:404});
+ const {data:d,error}=await client.from('booking_documents').select('filename,mime_type,status,bookings(deleted_at)').eq('id',id).single();
+ const parentBooking = d ? (Array.isArray(d.bookings) ? d.bookings[0] : d.bookings) as { deleted_at?: string | null } | null : null;
+ if(error || !d || d.status!=='ready' || parentBooking?.deleted_at) return new Response('Not found',{status:404});
  const file=await client.storage.from('booking-documents').download(id);
  if(file.error) return new Response('Document unavailable',{status:404});
  const audit=await client.rpc('record_document_download',{p_document:id});

@@ -5,34 +5,34 @@ import { useSearchParams } from 'next/navigation';
 import { toast } from './toast-manager';
 
 const KNOWN_MESSAGES: Record<string, { type: 'success' | 'info'; title?: string; message: string }> = {
-  saved: { type: 'success', title: 'Draft Saved', message: 'Booking details updated. No approval or handoff recorded.' },
-  submitted: { type: 'success', title: 'File Submitted', message: 'Booking submitted to Team Leader for review.' },
-  approved: { type: 'success', title: 'Approval Recorded', message: 'File reviewed and approved.' },
-  allocated: { type: 'success', title: 'Vehicle Allocated', message: 'Chassis VIN allocated and customer intimation recorded.' },
-  dispatched: { type: 'success', title: 'Department Dispatch', message: 'File forwarded to parallel processing desks.' },
-  insurance_dispatched: { type: 'success', title: 'Dispatched to Insurance', message: 'File sent to Insurance Desk. Awaiting motor policy underwriting.' },
-  accounts_dispatched: { type: 'success', title: 'Dispatched to Accounts', message: 'File sent to Accounts Desk. Awaiting tax invoice and clearance.' },
-  accessories_dispatched: { type: 'success', title: 'Dispatched to Accessories', message: 'File sent to Accessories Desk. Awaiting fitment and billing.' },
-  dispatches_reset: { type: 'info', title: 'Dispatches Reset', message: 'Departmental dispatch sequence reset.' },
-  form20_saved: { type: 'success', title: 'Form 20 Updated', message: 'Registration application and disclaimer status updated.' },
-  pdi_saved: { type: 'success', title: 'PDI Recorded', message: 'Pre-delivery inspection result and stockyard notes saved.' },
-  vahan_saved: { type: 'success', title: 'VAHAN Saved', message: 'VAHAN application reference number recorded.' },
-  prep_completed: { type: 'success', title: 'Back Office Prep Complete', message: 'All statutory preparations completed.' },
-  accounts_cleared: { type: 'success', title: 'Accounts Cleared', message: 'Tax invoice, road tax, and FASTag recorded.' },
-  accessories_forwarded: { type: 'success', title: 'Accessories Billed', message: 'Accessories fitment and billing recorded with margin sign-off.' },
-  accessories_completed: { type: 'success', title: 'Accessories Completed', message: 'Accessories fitment and billing recorded.' },
-  policy_issued: { type: 'success', title: 'Insurance Policy Issued', message: 'Motor insurance policy verified and attached.' },
-  invoiced: { type: 'success', title: 'Invoice Generated', message: 'Vehicle commercial tax invoice recorded.' },
-  fastag: { type: 'success', title: 'FASTag Assigned', message: 'RFID tag assigned and cleared for handover.' },
-  road_tax: { type: 'success', title: 'Road Tax Paid', message: 'Kerala e-Treasury tax challan payment recorded.' },
-  clearance: { type: 'success', title: 'Accounts Clearance', message: 'Commercial vehicle accounts clearance completed.' },
-  accessories: { type: 'success', title: 'Accessories Recorded', message: 'Fitment and billing recorded with margin sign-off.' },
-  rto: { type: 'success', title: 'RTO Registration Completed', message: 'Official vehicle registration and HSRP plates recorded.' },
-  financial_closure: { type: 'success', title: 'Financial Closure Complete', message: 'Commercial accounts audited. Cleared for vehicle release.' },
-  gate_pass: { type: 'success', title: 'Gate Pass Issued', message: 'Showroom exit gate pass generated.' },
-  delivered: { type: 'success', title: 'Vehicle Delivered', message: 'Keys and delivery kit presented to customer.' },
-  file_returned: { type: 'success', title: 'File Returned', message: 'Physical folder returned by Security to Accounts.' },
-  archived: { type: 'success', title: 'File Archived', message: 'Customer folder audited and filed in showroom records.' },
+  saved: { type: 'success', title: 'Draft Saved', message: 'Booking details saved.' },
+  submitted: { type: 'success', title: 'Sent to Team Leader', message: 'Submitted for verification.' },
+  approved: { type: 'success', title: 'Approval Recorded', message: 'File approved.' },
+  allocated: { type: 'success', title: 'Vehicle Allocated', message: 'Chassis VIN assigned to booking.' },
+  dispatched: { type: 'success', title: 'Dispatched', message: 'File forwarded to department.' },
+  insurance_dispatched: { type: 'success', title: 'Sent to Insurance', message: 'File added to Insurance Desk.' },
+  accounts_dispatched: { type: 'success', title: 'Sent to Accounts', message: 'File added to Accounts Desk.' },
+  accessories_dispatched: { type: 'success', title: 'Sent to Accessories', message: 'File added to Accessories Desk.' },
+  dispatches_reset: { type: 'info', title: 'Dispatches Reset', message: 'Department dispatches cleared.' },
+  form20_saved: { type: 'success', title: 'Form 20 Saved', message: 'Registration form details updated.' },
+  pdi_saved: { type: 'success', title: 'PDI Saved', message: 'Inspection outcome recorded.' },
+  vahan_saved: { type: 'success', title: 'VAHAN Saved', message: 'Application reference saved.' },
+  prep_completed: { type: 'success', title: 'Prep Complete', message: 'Back Office preparations saved.' },
+  accounts_cleared: { type: 'success', title: 'Accounts Cleared', message: 'Returned to Back Office.' },
+  accessories_forwarded: { type: 'success', title: 'Accessories Billed', message: 'Forwarded with margin sign-off.' },
+  accessories_completed: { type: 'success', title: 'Accessories Complete', message: 'Fitment and billing saved.' },
+  policy_issued: { type: 'success', title: 'Policy Issued', message: 'Saved and returned to Back Office.' },
+  invoiced: { type: 'success', title: 'Invoice Saved', message: 'Commercial tax invoice recorded.' },
+  fastag: { type: 'success', title: 'FASTag Assigned', message: 'RFID tag details recorded.' },
+  road_tax: { type: 'success', title: 'Road Tax Saved', message: 'e-Treasury challan recorded.' },
+  clearance: { type: 'success', title: 'Accounts Updated', message: 'Changes saved.' },
+  accessories: { type: 'success', title: 'Accessories Saved', message: 'Fitment and billing updated.' },
+  rto: { type: 'success', title: 'RTO Registered', message: 'Registration details saved.' },
+  financial_closure: { type: 'success', title: 'Closure Recorded', message: 'Cleared for Security gate pass.' },
+  gate_pass: { type: 'success', title: 'Gate Pass Issued', message: 'Showroom exit pass created.' },
+  delivered: { type: 'success', title: 'Vehicle Delivered', message: 'Delivery confirmation saved.' },
+  file_returned: { type: 'success', title: 'File Returned', message: 'Returned to Accounts for archiving.' },
+  archived: { type: 'success', title: 'File Archived', message: 'Stored in showroom archive.' },
 };
 
 function UrlToastInner() {
@@ -52,7 +52,7 @@ function UrlToastInner() {
       else toast.info(message, title);
       triggered = true;
     } else if (isSaved) {
-      toast.success('Booking draft saved. No approval or handoff recorded.', 'Draft Saved');
+      toast.success('Booking details saved.', 'Draft Saved');
       triggered = true;
     } else if (toastSuccess) {
       toast.success(toastSuccess);

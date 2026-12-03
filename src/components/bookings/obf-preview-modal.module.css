@@ -105,6 +105,126 @@
   box-sizing: border-box;
 }
 
+.sheetCompact {
+  max-width: none;
+  width: 100%;
+  border-radius: 8px;
+  padding: 12px 12px 16px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  margin-bottom: 0;
+  font-size: 9.5px;
+  overflow-x: hidden;
+}
+
+.sheetCompact .banner {
+  font-size: 13px;
+  padding: 5px 8px;
+  margin-bottom: 5px;
+  letter-spacing: 0.08em;
+}
+
+.sheetCompact .refGrid {
+  grid-template-columns: minmax(0, 1.45fr) minmax(130px, 0.85fr);
+}
+
+.sheetCompact .refLeft,
+.sheetCompact .refRight {
+  min-width: 0;
+  padding: 4px 6px;
+}
+
+.sheetCompact .refRow {
+  gap: 4px;
+  font-size: 9.5px;
+  flex-wrap: wrap;
+}
+
+.sheetCompact .refRow strong {
+  min-width: 0;
+  font-size: 9.5px;
+}
+
+.sheetCompact .refVal,
+.sheetCompact .refRightVal {
+  font-size: 10.5px;
+  padding: 1px 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sheetCompact .refRightRow {
+  font-size: 9.5px;
+  gap: 4px;
+}
+
+.sheetCompact .formRow {
+  flex-wrap: wrap;
+}
+
+.sheetCompact .cell {
+  min-width: 0;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  gap: 4px;
+}
+
+.sheetCompact .cellLabel {
+  white-space: normal;
+  font-size: 9.5px;
+}
+
+.sheetCompact .cellValue {
+  font-size: 10.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sheetCompact .pinBox {
+  width: 15px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.sheetCompact .twoColGrid {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.sheetCompact .particularsCol,
+.sheetCompact .purchaseTypeCol {
+  min-width: 0;
+}
+
+.sheetCompact .tableHeader,
+.sheetCompact .partRow {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  font-size: 9px;
+  padding: 3px 6px;
+}
+
+.sheetCompact .fieldLine {
+  font-size: 9.5px;
+  flex-wrap: wrap;
+}
+
+.sheetCompact .sigLine {
+  min-width: 110px;
+}
+
+.sheetCompact .officeGrid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.sheetCompact .obfVerifiedSealWrapper {
+  right: 0;
+}
+
+.sheetCompact .obfVerifiedSealImg {
+  width: 62px;
+  height: 62px;
+}
+
 /* Header Banner */
 .banner {
   background: #1e293b;

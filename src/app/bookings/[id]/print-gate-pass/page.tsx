@@ -15,14 +15,14 @@ export default async function PrintGatePassPage({ params }: PageProps) {
   const { client } = await requireStaff();
 
   const [bookingRes, prepRes, delvRes, accRes, subRes] = await Promise.all([
-    client.from('bookings').select('*, branches(name)').eq('id', id).single(),
+    client.from('bookings').select('*, branches(name)').eq('id', id).is('deleted_at', null).maybeSingle(),
     client.from('bo_preparations').select('*').eq('booking_id', id).maybeSingle(),
     client.from('delivery_records').select('*').eq('booking_id', id).maybeSingle(),
     client.from('accounts_records').select('*').eq('booking_id', id).maybeSingle(),
     client.from('sales_submissions').select('allocation_ref').eq('booking_id', id).maybeSingle(),
   ]);
 
-  if (!bookingRes.data || !delvRes.data?.gate_pass_no) {
+  if (!bookingRes.data || bookingRes.data.deleted_at || !delvRes.data?.gate_pass_no) {
     notFound();
   }
 

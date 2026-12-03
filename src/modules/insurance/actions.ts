@@ -1,6 +1,5 @@
 'use server';
 import { randomUUID, createHmac } from 'node:crypto';
-import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
@@ -28,6 +27,9 @@ export async function recordInsurancePolicy(_: ActionState, form: FormData): Pro
   const nomineeRelation = textField(form, 'nominee_relation', 50);
   const nomineeAge = Number(form.get('nominee_age')) || null;
   const hypothecation = textField(form, 'hypothecation_bank', 150);
+  const tallyRef = textField(form, 'tally_ref', 100);
+  const returnToRaw = textField(form, 'return_to', 240);
+  void returnToRaw;
 
   const addOns = form.getAll('add_ons').map(a => String(a).trim()).filter(Boolean);
 
@@ -110,13 +112,19 @@ export async function recordInsurancePolicy(_: ActionState, form: FormData): Pro
     p_hypothecation_bank: hypothecation || undefined,
     p_add_ons: addOns,
     p_document_id: documentId || undefined,
+    p_tally_ref: tallyRef || undefined,
   });
 
   if (result.error) return { error: safeError(result.error) };
 
   revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
   revalidatePath('/insurance');
-  redirect(`/bookings/${id}?toast=policy_issued`);
+  revalidatePath(`/insurance/${id}`);
+
+  return { success: 'Insurance policy issued and returned to Back Office.' };
 }
 
 export async function fillDemoInsurancePolicy(_: ActionState, form: FormData): Promise<ActionState> {
@@ -197,7 +205,14 @@ export async function fillDemoInsurancePolicy(_: ActionState, form: FormData): P
 
   if (result.error) return { error: safeError(result.error) };
 
+  const returnToRaw = textField(form, 'return_to', 240);
+  void returnToRaw;
   revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
   revalidatePath('/insurance');
-  redirect(`/bookings/${id}?toast=policy_issued`);
+  revalidatePath(`/insurance/${id}`);
+
+  return { success: 'Insurance policy issued and returned to Back Office.' };
 }

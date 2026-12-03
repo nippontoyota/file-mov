@@ -147,6 +147,11 @@ export function BookingDocuments({
                     }}
                     style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
                   >
+                    {!owner.name && (
+                      <small style={{ color: '#b45309', fontSize: '12px' }}>
+                        Save customer name in Booking Details above before uploading.
+                      </small>
+                    )}
                     <fieldset disabled={busy || !owner.name} style={{ border: 0, padding: 0, margin: 0 }}>
                       <input type="hidden" name="kind" value={kind} />
                       <input

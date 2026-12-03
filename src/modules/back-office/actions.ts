@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireStaff } from '@/modules/identity/session';
-import { invitationClient } from '@/lib/supabase/admin';
+import type { Json } from '@/lib/database.types';
 import { uuid } from '@/lib/errors';
 import type { Form20Data } from './form20-types';
 
@@ -26,52 +26,30 @@ export async function saveForm20Data(
   }
 
   try {
-    const admin = invitationClient();
+    const { error } = await session.client.rpc('save_bo_form20_data', {
+      p_booking: bookingId,
+      p_form20: formData as unknown as Json,
+    });
 
-    // 1. Fetch current booking data
-    const { data: booking, error: fetchErr } = await admin
-      .from('bookings')
-      .select('id, data, revision')
-      .eq('id', bookingId)
-      .maybeSingle();
-
-    if (fetchErr || !booking) {
-      return { error: 'Booking file not found.' };
+    if (error) {
+      const msg = error.message || '';
+      if (msg.includes('pdi_passed_required')) {
+        return { error: 'Complete and pass PDI Inspection before filling Form 20.' };
+      }
+      if (msg.includes('booking_not_found')) {
+        return { error: 'Booking file not found.' };
+      }
+      if (msg.includes('forbidden')) {
+        return { error: 'Permission denied for this branch booking.' };
+      }
+      if (msg.includes('save_bo_form20_data')) {
+        return { error: 'Database RPC save_bo_form20_data is missing; run the latest SQL migration.' };
+      }
+      return { error: msg || 'Failed to save Form 20 data.' };
     }
-
-    const currentData = (booking.data && typeof booking.data === 'object' && !Array.isArray(booking.data))
-      ? booking.data as Record<string, unknown>
-      : {};
-
-    const updatedData = {
-      ...currentData,
-      form20: formData,
-    };
-
-    // 2. Persist updated JSON inside bookings table
-    const { error: updateErr } = await admin
-      .from('bookings')
-      .update({
-        data: updatedData,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', bookingId);
-
-    if (updateErr) {
-      return { error: updateErr.message || 'Failed to save Form 20 data.' };
-    }
-
-    // 3. Mark form20 prepared in bo_preparations if record exists
-    await admin
-      .from('bo_preparations')
-      .update({
-        updated_at: new Date().toISOString(),
-      })
-      .eq('booking_id', bookingId);
 
     revalidatePath(`/back-office/${bookingId}`);
     revalidatePath(`/bookings/${bookingId}`);
-    revalidatePath('/back-office');
 
     return { success: true };
   } catch (err) {

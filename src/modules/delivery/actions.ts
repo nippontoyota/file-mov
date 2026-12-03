@@ -1,6 +1,5 @@
 'use server';
 import { randomUUID, createHmac } from 'node:crypto';
-import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
@@ -30,6 +29,7 @@ export async function recordFinancialClosure(_: ActionState, form: FormData): Pr
 
   revalidatePath('/bookings');
   revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
   revalidatePath('/security');
   revalidatePath(`/bookings/${id}`);
   return { success: 'Accounts financial closure completed; file routed to Security for gate release.' };
@@ -277,6 +277,7 @@ export async function recordFinalArchive(_: ActionState, form: FormData): Promis
 
   revalidatePath('/bookings');
   revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
   revalidatePath(`/bookings/${id}`);
   return { success: 'Customer file physically audited and archived in showroom records storage.' };
 }
@@ -389,7 +390,8 @@ export async function fillDemoDeliveryAndArchive(_: ActionState, form: FormData)
   if (archRes.error) return { error: safeError(archRes.error) };
 
   revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
   revalidatePath('/accounts');
   revalidatePath('/security');
-  redirect(`/bookings/${id}?toast=archived`);
+  return { success: 'Customer file physically audited and archived.' };
 }
