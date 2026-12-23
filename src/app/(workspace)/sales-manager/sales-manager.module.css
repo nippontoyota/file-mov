@@ -1,5 +1,5 @@
 .container {
-  max-width: 1140px;
+  max-width: 1380px;
   margin: 0 auto;
 }
 
@@ -36,9 +36,15 @@
 /* Metric summary cards */
 .metricsGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 24px;
+}
+
+@media (max-width: 960px) {
+  .metricsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .metricCard {
@@ -84,42 +90,68 @@
 }
 
 .tabs {
-  display: flex;
-  gap: 4px;
-  background: #f1f3f4;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
   padding: 4px;
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .tabItem {
-  padding: 6px 14px;
+  position: relative;
+  padding: 7px 14px;
+  min-height: 0 !important;
+  margin: 0 !important;
   font-size: 13px;
   font-weight: 600;
-  color: var(--muted);
+  color: #64748b;
+  background: transparent !important;
+  border: 0 !important;
   text-decoration: none;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: all 0.15s ease;
+  border-radius: 7px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.16s ease;
 }
 
 .tabItem:hover {
   color: var(--ink);
+  filter: none;
 }
 
 .tabItemActive {
-  background: white;
   color: var(--ink);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.tabActivePill {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  z-index: 0;
+}
+
+.tabInner {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
 
 .tabBadge {
   font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: #e2e8f0;
-  color: var(--muted);
+  color: #475569;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .tabItemActive .tabBadge {
@@ -128,30 +160,47 @@
 }
 
 .searchForm {
+  position: relative;
   flex: 1;
   max-width: 340px;
 }
 
 .searchInput {
   width: 100%;
-  padding: 8px 12px;
+  padding: 8px 30px 8px 12px;
   font-size: 13px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: white;
   outline: none;
+  margin-top: 0;
+}
+
+.searchClear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 5px;
+  min-height: auto;
 }
 
 .searchInput:focus {
   border-color: var(--brand);
 }
 
-/* Files table */
+/* Files table (clean 90-degree full grid + green hover) */
 .tableCard {
   background: white;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
+  border: 1px solid #cbd5e1;
+  border-radius: 0;
+  overflow-x: auto;
 }
 
 .queueTable {
@@ -162,28 +211,258 @@
 }
 
 .queueTable th {
-  padding: 12px 16px;
+  padding: 12px 14px;
   background: #f8fafc;
   color: var(--muted);
-  font-weight: 650;
-  font-size: 12px;
+  font-weight: 700;
+  font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid #cbd5e1;
+  border-right: 1px solid #e2e8f0;
+}
+
+.queueTable th:last-child {
+  border-right: none;
 }
 
 .queueTable td {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  padding: 13px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  border-right: 1px solid #e2e8f0;
   vertical-align: middle;
 }
 
-.queueTable tr:last-child td {
+.queueTable td:last-child {
+  border-right: none;
+}
+
+.slCol {
+  text-align: center;
+  font-weight: 700;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.clickableRow {
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.clickableRow:hover td {
+  background: #f0fdf4;
+}
+
+.expandedHeaderRow td {
+  background: #f0fdf4;
+}
+
+.expandedDetailRow td {
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.expandedDrawer {
+  padding: 14px 16px 16px;
+  background: #f8fafc;
+  border-top: 1px solid #bbf7d0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drawerGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+}
+
+@media (max-width: 960px) {
+  .drawerGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.drawerBox {
+  background: #ffffff;
+  padding: 11px 14px;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.drawerBox:nth-child(2n) {
+  border-right: none;
+}
+
+.drawerBox:nth-last-child(-n+2) {
   border-bottom: none;
 }
 
-.queueTable tr:hover td {
-  background: #fafbfc;
+.drawerBoxHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.5px;
+  color: #0f172a;
+  padding-bottom: 7px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.drawerBoxHead span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0f766e;
+}
+
+.drawerRows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.drawerRows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.drawerRows > div > span:first-child {
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.drawerRows > div > strong,
+.drawerRows > div > span:last-child {
+  text-align: right;
+  color: #0f172a;
+}
+
+.drawerDocLinks {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tlCommentBox {
+  margin-top: 4px;
+  padding: 6px 9px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 5px;
+  color: #166534;
+  font-size: 11.5px;
+  justify-content: flex-start !important;
+}
+
+.approvalStrip {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  align-items: end;
+  gap: 14px;
+  padding: 12px 16px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+@media (max-width: 960px) {
+  .approvalStrip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.approvalMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.approvalMeta span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  line-height: 1.2;
+}
+
+.approvalMetaValue {
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.approvalInputs {
+  display: grid;
+  grid-template-columns: 156px minmax(200px, 1fr) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+
+@media (max-width: 1100px) {
+  .approvalInputs {
+    grid-template-columns: 156px 1fr;
+  }
+}
+
+.inlineField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  margin-bottom: 0 !important;
+}
+
+.inlineField span {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.inlineNumInput,
+.inlineTextInput {
+  box-sizing: border-box;
+  width: 100%;
+  height: 38px !important;
+  min-height: 38px !important;
+  margin-top: 0 !important;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.inlineNumInput {
+  font-size: 14px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.inlineTextInput {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.inlineNumInput:focus,
+.inlineTextInput:focus {
+  outline: none;
+  border-color: #0f766e;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.12);
 }
 
 .fileLink {
@@ -260,6 +539,30 @@
 
 .secondaryActionBtn:hover {
   background: #f8fafc;
+}
+
+.fullWorkbenchRedBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
+  border-radius: 7px;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(220, 38, 38, 0.22);
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.fullWorkbenchRedBtn:hover {
+  background: #b91c1c;
+  border-color: #991b1b;
+  color: #ffffff;
 }
 
 .emptyState {

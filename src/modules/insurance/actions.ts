@@ -5,8 +5,27 @@ import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
+import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
+import { FIXED_INSURANCE_COMPANY } from './constants';
 
-export async function recordInsurancePolicy(_: ActionState, form: FormData): Promise<ActionState> {
+function revalidateInsuranceScopes(bookingId: string) {
+  revalidatePath('/bookings');
+  revalidatePath(`/bookings/${bookingId}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${bookingId}`);
+  revalidatePath('/insurance');
+  revalidatePath(`/insurance/${bookingId}`);
+  revalidatePath('/finance');
+  revalidatePath(`/finance/${bookingId}`);
+  invalidateTags(
+    CACHE_TAGS.queues.insurance,
+    CACHE_TAGS.queues.backOffice,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.bookings,
+  );
+}
+
+async function submitInsurancePolicy(form: FormData, complete: boolean): Promise<ActionState> {
   const { client } = await requireStaff();
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
@@ -16,27 +35,56 @@ export async function recordInsurancePolicy(_: ActionState, form: FormData): Pro
     return { error: 'Refresh the file before saving insurance details.' };
   }
 
-  const company = textField(form, 'company_name', 100);
+  const company = textField(form, 'company_name', 100) || FIXED_INSURANCE_COMPANY;
   const policyNumber = textField(form, 'policy_number', 100);
-  const policyType = textField(form, 'policy_type', 50) || 'comprehensive_1_3';
-  const rawIdv = Number(form.get('idv_amount'));
-  const rawPremium = Number(form.get('premium_amount'));
-  const startDate = textField(form, 'policy_start_date', 10) || new Date().toISOString().split('T')[0];
-  const endDate = textField(form, 'policy_end_date', 10);
-  const nomineeName = textField(form, 'nominee_name', 100);
-  const nomineeRelation = textField(form, 'nominee_relation', 50);
-  const nomineeAge = Number(form.get('nominee_age')) || null;
-  const hypothecation = textField(form, 'hypothecation_bank', 150);
+  const policyTenureType = textField(form, 'policy_tenure_type', 40) || '1_3';
+  const coverageType = textField(form, 'coverage_type', 40) || 'bumper_to_bumper';
+  const rawIdv = form.get('idv_amount') ? Number(form.get('idv_amount')) : null;
+  const rawPremium = form.get('premium_amount') ? Number(form.get('premium_amount')) : null;
+  const rawMargin =
+    form.get('margin_amount') !== null && String(form.get('margin_amount')).trim() !== ''
+      ? Number(form.get('margin_amount'))
+      : null;
+  const paCover = textField(form, 'pa_cover', 160);
   const tallyRef = textField(form, 'tally_ref', 100);
   const returnToRaw = textField(form, 'return_to', 240);
+  const uiStrict = form.get('ui_strict') === '1';
+  const hasExistingDoc = form.get('has_existing_doc') === '1';
+  const policyFileEntry = form.get('policy_file');
+  const hasNewFile = policyFileEntry instanceof File && policyFileEntry.size > 0;
+
+  if (uiStrict) {
+    if (!hasExistingDoc && !hasNewFile) {
+      return { error: 'Upload the official Policy document (PDF or JPEG).' };
+    }
+    if (!company) {
+      return { error: 'Select the Insurance Company Name.' };
+    }
+    if (!policyTenureType) {
+      return { error: 'Select the Policy Tenure Type (e.g. 1 + 3, 3 + 3).' };
+    }
+    if (!coverageType) {
+      return { error: 'Select the Coverage / Plan Type (e.g. Bumper to Bumper).' };
+    }
+    if (!policyNumber) {
+      return { error: 'Enter the Policy / Cover Note No.' };
+    }
+    if (rawPremium === null || !Number.isFinite(rawPremium) || rawPremium <= 0) {
+      return { error: 'Enter a valid Premium Amount greater than 0.' };
+    }
+    if (rawMargin === null || !Number.isFinite(rawMargin) || rawMargin < 0) {
+      return { error: 'Enter a valid Margin / Profit amount (0 or higher).' };
+    }
+  }
   void returnToRaw;
 
-  const addOns = form.getAll('add_ons').map(a => String(a).trim()).filter(Boolean);
-
-  if (!company) return { error: 'Select or enter the insurance company name.' };
   if (!policyNumber) return { error: 'Enter the issued insurance policy or cover note number.' };
-  if (!Number.isFinite(rawIdv) || rawIdv <= 0) return { error: 'Enter a valid positive Insured Declared Value (IDV).' };
-  if (!Number.isFinite(rawPremium) || rawPremium <= 0) return { error: 'Enter a valid positive gross premium amount.' };
+  if (rawIdv !== null && (!Number.isFinite(rawIdv) || rawIdv <= 0)) {
+    return { error: 'Enter a valid positive Insured Declared Value (IDV).' };
+  }
+  if (rawPremium !== null && (!Number.isFinite(rawPremium) || rawPremium <= 0)) {
+    return { error: 'Enter a valid positive gross premium amount.' };
+  }
 
   // Optional policy file upload
   let documentId: string | null = null;
@@ -99,120 +147,59 @@ export async function recordInsurancePolicy(_: ActionState, form: FormData): Pro
     p_operation: operation,
     p_booking: id,
     p_revision: revision,
-    p_company_name: company,
     p_policy_number: policyNumber,
-    p_policy_type: policyType,
-    p_idv: rawIdv,
-    p_premium: rawPremium,
-    p_start_date: startDate,
-    p_end_date: endDate || undefined,
-    p_nominee_name: nomineeName || undefined,
-    p_nominee_relation: nomineeRelation || undefined,
-    p_nominee_age: nomineeAge || undefined,
-    p_hypothecation_bank: hypothecation || undefined,
-    p_add_ons: addOns,
+    p_company_name: company,
+    p_idv: rawIdv ?? undefined,
+    p_premium: rawPremium ?? undefined,
     p_document_id: documentId || undefined,
     p_tally_ref: tallyRef || undefined,
+    p_complete: complete,
+    p_policy_tenure_type: policyTenureType,
+    p_coverage_type: coverageType,
+    p_margin: rawMargin ?? 0,
+    p_pa_cover: paCover || undefined,
   });
 
   if (result.error) return { error: safeError(result.error) };
 
-  revalidatePath('/bookings');
-  revalidatePath(`/bookings/${id}`);
-  revalidatePath('/back-office');
-  revalidatePath(`/back-office/${id}`);
-  revalidatePath('/insurance');
-  revalidatePath(`/insurance/${id}`);
-
-  return { success: 'Insurance policy issued and returned to Back Office.' };
+  revalidateInsuranceScopes(id);
+  return {
+    success: complete
+      ? 'Insurance policy issued and returned to Back Office.'
+      : 'Policy details saved.',
+  };
 }
 
-export async function fillDemoInsurancePolicy(_: ActionState, form: FormData): Promise<ActionState> {
+export async function recordInsurancePolicy(_: ActionState, form: FormData): Promise<ActionState> {
+  return submitInsurancePolicy(form, true);
+}
+
+export async function saveInsurancePolicy(_: ActionState, form: FormData): Promise<ActionState> {
+  return submitInsurancePolicy(form, false);
+}
+
+export async function returnInsuranceToBo(input: {
+  bookingId: string;
+  operationId: string;
+  revision: number;
+}): Promise<{ ok: boolean; error?: string; message?: string }> {
   const { client } = await requireStaff();
-  const id = String(form.get('booking'));
-  let revision = Number(form.get('revision'));
+  const { bookingId, operationId, revision } = input;
 
-  if (!uuid.test(id) || !Number.isSafeInteger(revision)) {
-    return { error: 'Refresh the file before running demo pre-fill.' };
+  if (!uuid.test(bookingId) || !uuid.test(operationId) || !Number.isSafeInteger(revision)) {
+    return { ok: false, error: 'Refresh the file before sending to Back Office.' };
   }
 
-  // Attach a synthetic sample policy PDF
-  let documentId: string | undefined = undefined;
-  const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
-  if (secret) {
-    try {
-      const dummyPdf = Buffer.from(
-        '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\nxref\n0 4\n0000000000 65535 f\n0000000009 00000 n\n0000000052 00000 n\n0000000101 00000 n\ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n178\n%%EOF\n'
-      );
-      const { createHash } = await import('node:crypto');
-      const hash = createHash('sha256').update(dummyPdf).digest('hex');
-
-      const reserveOp = randomUUID();
-      const reserved = await client.rpc('reserve_booking_document', {
-        p_operation: reserveOp,
-        p_booking: id,
-        p_revision: revision,
-        p_kind: 'insurance_policy',
-        p_filename: 'motor_insurance_policy_icici_lombard.pdf',
-        p_mime: 'application/pdf',
-        p_size: dummyPdf.length,
-        p_sha256: hash,
-      });
-
-      if (reserved.data) {
-        documentId = reserved.data;
-        await client.storage.from('booking-documents').upload(documentId, dummyPdf, {
-          contentType: 'application/pdf',
-          upsert: true,
-        });
-        const attestation = createHmac('sha256', secret).update(`${documentId}:${hash}`).digest('hex');
-        await client.rpc('finalize_booking_document', {
-          p_document: documentId,
-          p_revision: revision,
-          p_attestation: attestation,
-        });
-        revision++;
-      }
-    } catch {
-      // Continue even if attachment fails
-    }
-  }
-
-  const policyNumber = `POL-ICICI-2026-${Math.floor(100000 + Math.random() * 900000)}`;
-  const startDate = new Date().toISOString().split('T')[0];
-  const nextYear = new Date();
-  nextYear.setFullYear(nextYear.getFullYear() + 1);
-  const endDate = nextYear.toISOString().split('T')[0];
-
-  const result = await client.rpc('record_insurance_policy', {
-    p_operation: randomUUID(),
-    p_booking: id,
+  const result = await client.rpc('return_insurance_to_bo', {
+    p_operation: operationId,
+    p_booking: bookingId,
     p_revision: revision,
-    p_company_name: 'ICICI Lombard General Insurance',
-    p_policy_number: policyNumber,
-    p_policy_type: 'comprehensive_1_3',
-    p_idv: 1850000,
-    p_premium: 46250,
-    p_start_date: startDate,
-    p_end_date: endDate,
-    p_nominee_name: 'Anitha S.',
-    p_nominee_relation: 'Spouse',
-    p_nominee_age: 38,
-    p_hypothecation_bank: 'HDFC Bank Ltd (Auto Loan Division)',
-    p_add_ons: ['zero_dep', 'engine_protect', 'return_to_invoice', 'rsa', 'consumables'],
-    p_document_id: documentId,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    return { ok: false, error: safeError(result.error) };
+  }
 
-  const returnToRaw = textField(form, 'return_to', 240);
-  void returnToRaw;
-  revalidatePath('/bookings');
-  revalidatePath(`/bookings/${id}`);
-  revalidatePath('/back-office');
-  revalidatePath(`/back-office/${id}`);
-  revalidatePath('/insurance');
-  revalidatePath(`/insurance/${id}`);
-
-  return { success: 'Insurance policy issued and returned to Back Office.' };
+  revalidateInsuranceScopes(bookingId);
+  return { ok: true, message: 'Policy issued and file returned to Back Office.' };
 }

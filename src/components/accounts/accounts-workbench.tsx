@@ -14,7 +14,13 @@ import {
 import { recordFinancialClosure, recordFinalArchive } from '@/modules/delivery/actions';
 import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { Json } from '@/lib/database.types';
-import styles from '@/components/insurance/insurance-workbench.module.css';
+import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
+import {
+  computeInvoiceAmounts,
+  INVOICE_TREATMENT_META,
+  normalizeInvoiceTreatment,
+} from '@/modules/bookings/discounts';
+import styles from './accounts-workbench.module.css';
 
 const FASTAG_BANK_PRESETS = [
   'ICICI Bank (NETC FASTag)',
@@ -80,6 +86,7 @@ interface AccountsWorkbenchProps {
   revision: number;
   bookingDataRaw: Json;
   allocationRef?: string | null;
+  submission?: SubmissionInfo | null;
   prep: {
     accounts_dispatched_at?: string | null;
     accounts_completed_at?: string | null;
@@ -137,6 +144,7 @@ export function AccountsWorkbench({
   revision,
   bookingDataRaw,
   allocationRef,
+  submission,
   prep,
   policy,
   accounts,
@@ -287,7 +295,7 @@ export function AccountsWorkbench({
                 <div className={styles.issuedSummaryBanner}>
                   <div className={styles.issuedSummaryText}>
                     <strong>Insurance Verified · Policy #{policy?.policy_number}</strong>
-                    <small>{policy?.company_name} (Invoicing unlocked per Rule D-16)</small>
+                    <small>{policy?.company_name} (Invoicing unlocked)</small>
                   </div>
                   {policyDoc && (
                     <DocumentPreviewModal
@@ -309,7 +317,7 @@ export function AccountsWorkbench({
                     fontSize: '13px',
                   }}
                 >
-                  <strong>Insurance Pending:</strong> Motor insurance policy must be issued before vehicle invoicing (Rule D-16).
+                  <strong>Insurance Pending:</strong> Motor insurance policy must be issued before vehicle invoicing.
                 </div>
               )}
 
@@ -463,8 +471,52 @@ export function AccountsWorkbench({
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <h3>Commercial Vehicle Invoice</h3>
-                  {!splitMode && <span className={styles.cardHint}>Requires active Insurance policy (Rule D-16)</span>}
+                  {!splitMode && <span className={styles.cardHint}>Requires active Insurance policy</span>}
                 </div>
+
+                {submission?.discount_verified_at && (() => {
+                  const smTot = Number(submission.approved_discount || 0);
+                  const treat = normalizeInvoiceTreatment(submission.discount_invoice_treatment);
+                  const inv = computeInvoiceAmounts(
+                    smTot,
+                    treat,
+                    submission.discount_invoice_deduction ?? undefined,
+                  );
+                  return (
+                    <div
+                      style={{
+                        marginBottom: '12px',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        background: '#f8fafc',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '12.5px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                        color: '#0f172a',
+                      }}
+                    >
+                      <span>
+                        <strong>SM Discount Directive:</strong>{' '}
+                        {INVOICE_TREATMENT_META[treat].label} — Deduct{' '}
+                        <strong style={{ color: '#047857' }}>
+                          Rs. {Math.round(inv.invoiceDeduction).toLocaleString('en-IN')}
+                        </strong>{' '}
+                        on Tax Invoice
+                        {inv.offInvoice > 0
+                          ? ` (Off-Invoice: Rs. ${Math.round(inv.offInvoice).toLocaleString('en-IN')})`
+                          : ''}
+                      </span>
+                      <span style={{ color: '#475569' }}>
+                        Approved Total: Rs. {Math.round(smTot).toLocaleString('en-IN')} (TKM Rs.{' '}
+                        {Math.round(Number(submission.sm_tkm_share || 0)).toLocaleString('en-IN')} · Nippon Rs.{' '}
+                        {Math.round(Number(submission.sm_nippon_share ?? smTot)).toLocaleString('en-IN')})
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 <div className={styles.formSubmitWrap}>
                   <ActionForm
@@ -480,11 +532,11 @@ export function AccountsWorkbench({
 
                     <div className={styles.formGrid}>
                       <label className={styles.fieldLabel}>
-                        Commercial Invoice Number
+                        Commercial Invoice Number {submission?.ctdms_invoice_no ? `(CTDMS: ${submission.ctdms_invoice_no})` : ''}
                         <input
                           name="invoice_number"
                           required
-                          defaultValue={accounts?.invoice_number || ''}
+                          defaultValue={accounts?.invoice_number || submission?.ctdms_invoice_no || ''}
                           placeholder="e.g. INV-NT-2026-00412"
                           className={styles.inputControl}
                         />

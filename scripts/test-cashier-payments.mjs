@@ -110,82 +110,183 @@ try {
     check(initialRecord.reference_no === item.ref, `${item.method} reference matches`);
     check(initialRecord.proof_document_id === null, `${item.method} has no proof attached initially`);
 
-    // C. Non-cashier cannot verify payment
+    // C. Non-cashier cannot verify payment, reserve cashier_receipt, or issue direct receipt
     const soVerify = await so.rpc('verify_booking_payment', {
       p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
     });
     check(soVerify.error?.code === '42501', `SO cannot verify payment for ${item.method}`);
 
-    // D. Cashier CANNOT verify non-cash without proof attached; cash CAN be verified without proof
-    if (item.method === 'cash') {
-      // E. SO CANNOT send booking to TL while payment is pending verification
-      const sendWhilePending = await so.rpc('send_booking_to_tl', {
-        p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
-      });
-      check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
+    const soReserveCashierDoc = await so.rpc('reserve_booking_document', {
+      p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+      p_kind: 'cashier_receipt', p_filename: 'spoof.pdf', p_mime: 'application/pdf',
+      p_size: pdf.length, p_sha256: hash,
+    });
+    check(soReserveCashierDoc.error?.code === '42501', `SO cannot upload cashier_receipt (${item.method})`);
 
-      // G. Cashier verifies cash payment without proof document
-      const verifyOp = randomUUID();
-      const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
-        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-      }));
-      check(verifiedId === payId, `Cashier verified cash payment ${payId} without proof document`);
+    // D. ALL payment modes (including Cash) strictly require Cashier-uploaded cashier_receipt scan
+    const noReceiptVerify = await cashier.rpc('verify_booking_payment', {
+      p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
+    });
+    check(noReceiptVerify.error?.code === '22023', `Verification without Cashier receipt rejected for ${item.method}`);
 
-      // H. Verify verified record state
-      const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
-      check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
-      check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
-      check(verifiedRecord.proof_document_id === null, `${item.method} proof document remains null when omitted`);
-      check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
-      check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
+    // SO's customer slip (payment_receipt) CANNOT satisfy Cashier's official receipt requirement
+    const soSlipDocId = await attachDoc(so, 'payment_receipt', revision);
+    revision++;
+    const spoofWithSoSlip = await cashier.rpc('verify_booking_payment', {
+      p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
+      p_proof_document: soSlipDocId,
+    });
+    check(spoofWithSoSlip.error?.code === '22023', `SO slip cannot substitute for Cashier official receipt (${item.method})`);
 
-      // I. Verification idempotency
-      const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
-        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-      }));
-      check(retryVerify === payId, `Verification idempotent for ${item.method}`);
-    } else {
-      const noProofVerify = await cashier.rpc('verify_booking_payment', {
-        p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: item.receipt,
-      });
-      check(noProofVerify.error?.code === '22023', `Verification without proof rejected for ${item.method}`);
+    // E. SO CANNOT send booking to TL while payment is pending verification
+    const sendWhilePending = await so.rpc('send_booking_to_tl', {
+      p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+    });
+    check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
 
-      // E. SO CANNOT send booking to TL while payment is pending verification
-      const sendWhilePending = await so.rpc('send_booking_to_tl', {
-        p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
-      });
-      check(sendWhilePending.error?.code === '22023', `SO cannot send to TL while ${item.method} payment is pending verification`);
+    // F. Cashier uploads official Cashier Receipt scan (kind = 'cashier_receipt')
+    const receiptDocId = await attachDoc(cashier, 'cashier_receipt', revision);
+    revision++;
 
-      // F. Attach proof document (Cashier uploads proof slip)
-      const proofDocId = await attachDoc(cashier, 'payment_receipt', revision);
-      revision++;
+    // G. Cashier verifies payment with official Receipt No. + Receipt scan
+    const verifyOp = randomUUID();
+    const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
+      p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+      p_proof_document: receiptDocId,
+    }));
+    check(verifiedId === payId, `Cashier verified ${item.method} payment ${payId} with official receipt`);
 
-      // G. Cashier verifies payment with proof document provided
-      const verifyOp = randomUUID();
-      const verifiedId = ok(await cashier.rpc('verify_booking_payment', {
-        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-        p_proof_document: proofDocId,
-      }));
-      check(verifiedId === payId, `Cashier verified payment ${payId} after proof attached`);
+    // H. Verify verified record state
+    const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
+    check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
+    check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
+    check(verifiedRecord.receipt_document_id === receiptDocId, `${item.method} official receipt_document_id linked`);
+    check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
+    check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
 
-      // H. Verify verified record state
-      const verifiedRecord = ok(await cashier.from('booking_payments').select('*').eq('id', payId).single());
-      check(verifiedRecord.status === 'verified', `${item.method} status updated to verified`);
-      check(verifiedRecord.receipt_no === item.receipt, `${item.method} receipt number matches`);
-      check(verifiedRecord.proof_document_id === proofDocId, `${item.method} proof document linked`);
-      check(verifiedRecord.verified_by !== null, `${item.method} verified_by attributed`);
-      check(verifiedRecord.verified_at !== null, `${item.method} verified_at timestamp set`);
-
-      // I. Verification idempotency
-      const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
-        p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
-        p_proof_document: proofDocId,
-      }));
-      check(retryVerify === payId, `Verification idempotent for ${item.method}`);
-    }
+    // I. Verification idempotency
+    const retryVerify = ok(await cashier.rpc('verify_booking_payment', {
+      p_operation: verifyOp, p_payment_id: payId, p_receipt_no: item.receipt,
+      p_proof_document: receiptDocId,
+    }));
+    check(retryVerify === payId, `Verification idempotent for ${item.method}`);
   }
 
-  // 5. Now that all payments are verified, attach mandatory Aadhaar & PAN and send to TL
+  // 4B. Test Cashier-direct receipt issuance against booking (issue_cashier_receipt)
+  const directDocId = await attachDoc(cashier, 'cashier_receipt', revision);
+  revision++;
+  const soDirectAttempt = await so.rpc('issue_cashier_receipt', {
+    p_operation: randomUUID(), p_booking: bookingId, p_payment_type: 'booking_advance',
+    p_amount: 10000, p_method: 'cash', p_reference: '', p_receipt_no: 'VRA-SO-FAIL',
+    p_receipt_document: directDocId,
+  });
+  check(soDirectAttempt.error?.code === '42501', 'SO cannot call issue_cashier_receipt');
+
+  const directOp = randomUUID();
+  const directPayId = ok(await cashier.rpc('issue_cashier_receipt', {
+    p_operation: directOp, p_booking: bookingId, p_payment_type: 'booking_advance',
+    p_amount: 15000, p_method: 'cash', p_reference: '', p_receipt_no: 'VRA-DIRECT-001',
+    p_receipt_document: directDocId,
+  }));
+  check(Boolean(directPayId), 'Cashier issued direct receipt without prior SO payment entry');
+  check(ok(await cashier.rpc('issue_cashier_receipt', {
+    p_operation: directOp, p_booking: bookingId, p_payment_type: 'booking_advance',
+    p_amount: 15000, p_method: 'cash', p_reference: '', p_receipt_no: 'VRA-DIRECT-001',
+    p_receipt_document: directDocId,
+  })) === directPayId, 'Direct receipt issuance idempotent on retry');
+
+  // 4C. Explicit SO -> Cashier (cashier_review) -> Return / Issue Receipt -> Back to SO -> Send to TL round-trip
+  const cashierUnauthorizedSend = await cashier.rpc('send_booking_to_cashier', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+  });
+  check(cashierUnauthorizedSend.error?.code === '42501', 'Cashier cannot call send_booking_to_cashier');
+
+  const sentToCashierId = ok(await so.rpc('send_booking_to_cashier', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+  }));
+  check(sentToCashierId === bookingId, 'SO moved draft into cashier_review');
+  revision++;
+
+  const afterSendState = ok(await so.from('bookings').select('state,cashier_sent_at').eq('id', bookingId).single());
+  check(afterSendState.state === 'cashier_review' && afterSendState.cashier_sent_at !== null, 'Booking state is cashier_review with cashier_sent_at');
+
+  const tlBlockedInCashier = await so.rpc('send_booking_to_tl', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+  });
+  check(tlBlockedInCashier.error?.code === '42501', 'SO cannot jump straight to TL while file is with Cashier');
+
+  // Cashier returns for correction -> back to draft
+  const soUnauthorizedReturn = await so.rpc('return_booking_cashier', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision, p_reason: 'Unauthorized return attempt',
+  });
+  check(soUnauthorizedReturn.error?.code === '42501', 'SO cannot call return_booking_cashier');
+
+  ok(await cashier.rpc('return_booking_cashier', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision, p_reason: 'Check booking amount',
+  }));
+  revision++;
+  const afterCashierReturn = ok(await so.from('bookings').select('state,cashier_return_reason').eq('id', bookingId).single());
+  check(afterCashierReturn.state === 'draft' && afterCashierReturn.cashier_return_reason === 'Check booking amount', 'Cashier return sets state=draft and stores reason');
+
+  // SO re-sends to Cashier -> Cashier verifies receipt & automatically sends back to SO
+  ok(await so.rpc('send_booking_to_cashier', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+  }));
+  revision++;
+
+  const roundTripRcptDoc = await attachDoc(cashier, 'cashier_receipt', revision);
+  revision++;
+  const roundTripPayId = ok(await cashier.rpc('issue_cashier_receipt', {
+    p_operation: randomUUID(), p_booking: bookingId, p_payment_type: 'booking_advance',
+    p_amount: 5000, p_method: 'cash', p_reference: '', p_receipt_no: 'VRA-ROUNDTRIP-01',
+    p_receipt_document: roundTripRcptDoc,
+  }));
+  check(Boolean(roundTripPayId), 'Cashier issued receipt during cashier_review');
+  revision++; // issue_cashier_receipt in cashier_review transitions back to draft and increments revision
+
+  const afterVerifyReturn = ok(await so.from('bookings').select('state,cashier_returned_at,cashier_return_reason').eq('id', bookingId).single());
+  check(afterVerifyReturn.state === 'draft' && afterVerifyReturn.cashier_returned_at !== null && afterVerifyReturn.cashier_return_reason === null, 'Cashier receipt verification returns file to SO cleanly');
+
+  // 4D. Receipt-upload-only (JPEG allowed, no manual receipt_no needed)
+  const jpegBytes = Buffer.from([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 217]);
+  const jpegHash = createHash('sha256').update(jpegBytes).digest('hex');
+  const jpegProof = id => createHmac('sha256', process.env.DOCUMENT_VERIFICATION_SECRET).update(`${id}:${jpegHash}`).digest('hex');
+
+  const jpegPayId = ok(await so.rpc('record_booking_payment', {
+    p_operation: randomUUID(), p_booking: bookingId, p_amount: 10000, p_method: 'upi', p_reference: 'UTR-JPEG-ONLY',
+  }));
+  const jpegRcptDoc = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'receipt_scan.jpg', p_mime: 'image/jpeg',
+    p_size: jpegBytes.length, p_sha256: jpegHash,
+  }));
+  const jpegUp = await cashier.storage.from('booking-documents').upload(jpegRcptDoc, jpegBytes, { contentType: 'image/jpeg' });
+  assert.ifError(jpegUp.error);
+  ok(await cashier.rpc('finalize_booking_document', { p_document: jpegRcptDoc, p_revision: revision, p_attestation: jpegProof(jpegRcptDoc) }));
+  revision++;
+
+  const verifiedJpegPayId = ok(await cashier.rpc('verify_booking_payment', {
+    p_operation: randomUUID(), p_payment_id: jpegPayId, p_proof_document: jpegRcptDoc,
+  }));
+  check(verifiedJpegPayId === jpegPayId, 'Cashier verified payment via JPEG receipt without manual receipt_no');
+
+  const jpegDirectDoc = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: bookingId, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'direct_receipt.jpeg', p_mime: 'image/jpeg',
+    p_size: jpegBytes.length, p_sha256: jpegHash,
+  }));
+  const jpegDirectUp = await cashier.storage.from('booking-documents').upload(jpegDirectDoc, jpegBytes, { contentType: 'image/jpeg' });
+  assert.ifError(jpegDirectUp.error);
+  ok(await cashier.rpc('finalize_booking_document', { p_document: jpegDirectDoc, p_revision: revision, p_attestation: jpegProof(jpegDirectDoc) }));
+  revision++;
+
+  const issuedJpegPayId = ok(await cashier.rpc('issue_cashier_receipt', {
+    p_operation: randomUUID(), p_booking: bookingId, p_payment_type: 'booking_advance',
+    p_amount: 5000, p_method: 'cash', p_reference: '', p_receipt_document: jpegDirectDoc,
+  }));
+  check(Boolean(issuedJpegPayId), 'Cashier issued direct JPEG receipt without manual receipt_no');
+
+  // 5. Now that all payments are verified and back with SO, attach mandatory Aadhaar & PAN and send to TL
   await attachDoc(so, 'aadhaar', revision);
   revision++;
   await attachDoc(so, 'pan', revision);

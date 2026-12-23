@@ -4,7 +4,13 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
+import {
+  computeInvoiceAmounts,
+  INVOICE_TREATMENT_META,
+  normalizeInvoiceTreatment,
+} from '@/modules/bookings/discounts';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { BoFileBundleViewer } from '@/components/back-office/bo-file-bundle-viewer';
 import {
   AccountsWorkbench,
@@ -13,6 +19,7 @@ import {
   type DeliverySummary,
 } from './accounts-workbench';
 import type { Form20Data } from '@/modules/back-office/form20-types';
+import type { LedgerFinanceEntry } from '@/components/ledger/ledger-types';
 import type { Json } from '@/lib/database.types';
 import wbStyles from '@/app/(workspace)/back-office/workbench.module.css';
 import splitStyles from '@/components/back-office/bo-split-workspace.module.css';
@@ -44,6 +51,19 @@ interface AccountsSplitWorkspaceProps {
   colourName?: string | null;
   submission?: SubmissionInfo | null;
   advancePayment?: PaymentSummary | null;
+  payments?: Array<{
+    id?: string;
+    amount: number | string;
+    payment_method?: string;
+    payment_type?: string;
+    reference_no?: string;
+    receipt_no?: string | null;
+    status?: string;
+    created_at?: string;
+    forwarded_to_accounts_at?: string | null;
+    forwarded_by_name?: string | null;
+    finance_batch_ref?: string | null;
+  }>;
   aadhaarDoc?: { id: string } | null;
   panDoc?: { id: string } | null;
   form20Doc?: { id: string; version?: number } | null;
@@ -65,6 +85,8 @@ interface AccountsSplitWorkspaceProps {
   accounts?: AccountsRecordData | null;
   accessories?: AccessoriesSummary | null;
   delivery?: DeliverySummary | null;
+  financeLedger?: LedgerFinanceEntry | null;
+  docs?: Array<{ id: string; kind?: string; filename?: string; status?: string; version?: number }>;
   asParam?: string;
 }
 
@@ -77,6 +99,7 @@ export function AccountsSplitWorkspace({
   colourName,
   submission,
   advancePayment,
+  payments,
   aadhaarDoc,
   panDoc,
   form20Doc,
@@ -88,9 +111,15 @@ export function AccountsSplitWorkspace({
   accounts,
   accessories,
   delivery,
+  financeLedger,
+  docs,
   asParam = '',
 }: AccountsSplitWorkspaceProps) {
   const [splitOpen, setSplitOpen] = useState(false);
+
+  const verifiedPays = (payments || []).filter(p => p.status === 'verified');
+  const forwardedPays = verifiedPays.filter(p => Boolean(p.forwarded_to_accounts_at));
+  const forwardedTotal = forwardedPays.reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
   useEffect(() => {
     if (!splitOpen) return;
@@ -139,9 +168,15 @@ export function AccountsSplitWorkspace({
 
                 <div className={wbStyles.header}>
                   <div>
-                    <h1 className={wbStyles.title}>{customerName || 'Customer Booking'}</h1>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <h1 className={wbStyles.title}>{customerName || 'Customer Booking'}</h1>
+                      <SpecialRequestBadge
+                        active={Boolean(submission?.tl_special_request)}
+                        notes={submission?.tl_special_request_notes}
+                      />
+                    </div>
                     <p className={wbStyles.subtitle}>
-                      Customer ID: <strong>{booking.customer_id || 'Not entered'}</strong> · Booking: <strong>{bookingNumber || booking.id.slice(0, 8)}</strong> · {booking.branches?.name || 'Showroom'}
+                      Order ID: <strong>{bookingNumber || booking.id.slice(0, 8)}</strong> · {booking.branches?.name || 'Showroom'}
                     </p>
                   </div>
 
@@ -165,17 +200,24 @@ export function AccountsSplitWorkspace({
                 <div className={wbStyles.dossierSummary}>
                   <div className={wbStyles.dossierItem}>
                     <span className={wbStyles.dossierLabel}>Vehicle</span>
-                    <span className={wbStyles.dossierValue}>{modelName || 'Toyota Model'}</span>
-                    <span className={wbStyles.dossierSub}>
-                      {suffixName || 'Std'} · {colourName || 'Std'}
-                    </span>
+                    <span className={wbStyles.dossierValue}>{modelName || '—'}</span>
+                    {(suffixName || colourName) && (
+                      <span className={wbStyles.dossierSub}>
+                        {[suffixName, colourName].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                   </div>
 
                   <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Chassis / VIN</span>
+                    <span className={wbStyles.dossierLabel}>Chassis / VIN &amp; CTDMS Invoice</span>
                     <span className={wbStyles.dossierValue} style={{ fontFamily: 'monospace', color: '#1e40af' }}>
-                      {submission?.allocation_ref || 'Awaiting Allocation'}
+                      {submission?.allocation_ref || '—'}
                     </span>
+                    {submission?.ctdms_invoice_no && (
+                      <span className={wbStyles.dossierSub} style={{ fontFamily: 'monospace' }}>
+                        CTDMS Inv: {submission.ctdms_invoice_no}
+                      </span>
+                    )}
                   </div>
 
                   <div className={wbStyles.dossierItem}>
@@ -203,6 +245,64 @@ export function AccountsSplitWorkspace({
                       )}
                     </div>
                   </div>
+
+                  <div className={wbStyles.dossierItem}>
+                    <span className={wbStyles.dossierLabel}>Finance Receipt Clearance</span>
+                    {forwardedPays.length > 0 ? (
+                      <>
+                        <span className={wbStyles.dossierValue} style={{ color: '#047857' }}>
+                          {forwardedPays.length} Forwarded · ₹{Math.round(forwardedTotal).toLocaleString('en-IN')}
+                        </span>
+                        <span className={wbStyles.dossierSub}>
+                          {forwardedPays
+                            .map(p => p.receipt_no || p.reference_no)
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .join(', ')}
+                          {forwardedPays.length === verifiedPays.length
+                            ? ' (All verified cleared)'
+                            : ` (${verifiedPays.length - forwardedPays.length} pending forward)`}
+                        </span>
+                      </>
+                    ) : verifiedPays.length > 0 ? (
+                      <>
+                        <span className={wbStyles.dossierValue} style={{ color: '#b45309' }}>
+                          Pending Finance Forward
+                        </span>
+                        <span className={wbStyles.dossierSub}>
+                          {verifiedPays.length} Cashier-verified receipt(s) awaiting Finance Officer handoff
+                        </span>
+                      </>
+                    ) : (
+                      <span className={wbStyles.dossierSub}>No verified receipts yet</span>
+                    )}
+                  </div>
+                  <div className={wbStyles.dossierItem}>
+                    <span className={wbStyles.dossierLabel}>SM Discount &amp; Invoice Rule</span>
+                    {submission?.discount_verified_at ? (() => {
+                      const smTot = Number(submission.approved_discount || 0);
+                      const treat = normalizeInvoiceTreatment(submission.discount_invoice_treatment);
+                      const inv = computeInvoiceAmounts(
+                        smTot,
+                        treat,
+                        submission.discount_invoice_deduction ?? undefined,
+                      );
+                      return (
+                        <>
+                          <span className={wbStyles.dossierValue} style={{ color: '#0f172a' }}>
+                            On Invoice: -{`Rs. ${Math.round(inv.invoiceDeduction).toLocaleString('en-IN')}`}
+                          </span>
+                          <span className={wbStyles.dossierSub}>
+                            {INVOICE_TREATMENT_META[treat].shortLabel}
+                            {inv.offInvoice > 0 ? ` · Off-Inv Rs. ${Math.round(inv.offInvoice).toLocaleString('en-IN')}` : ''}
+                            {' · '}TKM Rs. {Math.round(Number(submission.sm_tkm_share || 0)).toLocaleString('en-IN')} / Nippon Rs. {Math.round(Number(submission.sm_nippon_share ?? smTot)).toLocaleString('en-IN')}
+                          </span>
+                        </>
+                      );
+                    })() : (
+                      <span className={wbStyles.dossierSub}>Pending SM verification</span>
+                    )}
+                  </div>
                 </div>
               </>
             )}
@@ -214,6 +314,7 @@ export function AccountsSplitWorkspace({
                 revision={booking.revision}
                 bookingDataRaw={booking.data}
                 allocationRef={submission?.allocation_ref}
+                submission={submission}
                 prep={prep}
                 policy={policy}
                 accounts={accounts}
@@ -242,9 +343,18 @@ export function AccountsSplitWorkspace({
               >
                 <div className={splitStyles.splitPanelBody}>
                   <BoFileBundleViewer
+                    viewerRole="Accounts"
                     booking={booking}
                     advancePayment={advancePayment}
+                    payments={payments}
                     submission={submission}
+                    prep={prep}
+                    insurancePolicy={policy}
+                    accountsRecord={accounts}
+                    accessoriesRecord={accessories}
+                    deliveryRecord={delivery}
+                    financeLedger={financeLedger}
+                    docs={docs}
                     aadhaarDoc={aadhaarDoc}
                     panDoc={panDoc}
                     form20Doc={form20Doc}

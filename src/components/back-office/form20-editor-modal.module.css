@@ -400,8 +400,8 @@
 
 /* Print Styles */
 @media print {
-  /* Hide all app chrome */
-  body * {
+  /* Hide all app chrome when modal is open */
+  :global(body:not([data-printing-form20='true'])):has(.overlay) * {
     visibility: hidden;
   }
 

@@ -1,0 +1,565 @@
+.wrapper {
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 10px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #d8dee4;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1f2328;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #656d76;
+}
+
+.finBadgeInHouse {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #dafbe1;
+  color: #1a7f37;
+  border: 1px solid #aceebb;
+}
+
+.finBadgeOuter {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ddf4ff;
+  color: #0969da;
+  border: 1px solid #80ccff;
+}
+
+.finBadgeCash {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #f6f8fa;
+  color: #57606a;
+  border: 1px solid #d0d7de;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rollupVerified {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dafbe1;
+  color: #116329;
+  border: 1px solid #82e596;
+  font-variant-numeric: tabular-nums;
+}
+
+.rollupPending {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff8c5;
+  color: #9a6700;
+  border: 1px solid #eac54f;
+  font-variant-numeric: tabular-nums;
+}
+
+.addChunkBtn {
+  appearance: none;
+  border: 1px solid #1f883d;
+  background: #1f883d;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 6px 12px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.addChunkBtn:hover {
+  background: #1a7f37;
+  border-color: #1a7f37;
+}
+
+.addChunkBtnCancel {
+  appearance: none;
+  border: 1px solid #d0d7de;
+  background: #f6f8fa;
+  color: #24292f;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.formCard {
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 900px) {
+  .formGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.fieldLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2328;
+}
+
+.input {
+  width: 100%;
+  height: 34px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 5px 9px !important;
+  border-radius: 6px !important;
+  border: 1px solid #d0d7de !important;
+  background: #ffffff !important;
+  font-size: 12.5px;
+  color: #1f2328;
+}
+
+.fileInput {
+  width: 100%;
+  height: 34px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 4px 6px !important;
+  border-radius: 6px !important;
+  border: 1px solid #d0d7de !important;
+  background: #ffffff !important;
+  font-size: 11.5px;
+  color: #1f2328;
+}
+
+.submitBtn {
+  appearance: none;
+  border: 1px solid #1f883d;
+  background: #1f883d;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 650;
+  padding: 7px 14px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.submitBtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* GitHub Commit & Branch Graph */
+.gitGraph {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 2px 0;
+}
+
+.trunkAnchor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 0 8px;
+}
+
+.trunkNodeIcon {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #1f2328;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.trunkTitle {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2328;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.trunkSub {
+  font-size: 12px;
+  color: #656d76;
+}
+
+.branchCluster {
+  position: relative;
+  padding-left: 34px;
+  padding-bottom: 14px;
+}
+
+/* Continuous vertical main trunk line on left */
+.branchCluster::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #d0d7de;
+}
+
+.branchElbow {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  width: 24px;
+  height: 22px;
+  pointer-events: none;
+}
+
+.branchHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+
+.branchBadgeGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.branchRefPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.branchRefGreen {
+  background: #dafbe1;
+  border-color: #82e596;
+  color: #116329;
+}
+
+.branchRefBlue {
+  background: #ddf4ff;
+  border-color: #80ccff;
+  color: #0969da;
+}
+
+.branchRefAmber {
+  background: #fff8c5;
+  border-color: #eac54f;
+  color: #9a6700;
+}
+
+.branchRefSlate {
+  background: #f6f8fa;
+  border-color: #d0d7de;
+  color: #57606a;
+}
+
+.branchTitleText {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #1f2328;
+}
+
+.branchSummaryText {
+  font-size: 12px;
+  font-weight: 600;
+  color: #656d76;
+  font-variant-numeric: tabular-nums;
+}
+
+.commitLane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 20px;
+}
+
+/* Sub-branch vertical line connecting commits inside this branch */
+.commitLane::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 4px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+}
+
+.laneGreen::before {
+  background: #82e596;
+}
+
+.laneBlue::before {
+  background: #80ccff;
+}
+
+.laneAmber::before {
+  background: #eac54f;
+}
+
+.laneSlate::before {
+  background: #d0d7de;
+}
+
+.commitRowWrap {
+  position: relative;
+}
+
+.commitDot {
+  position: absolute;
+  left: -18px;
+  top: 12px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  z-index: 1;
+}
+
+.dotVerified {
+  background: #1a7f37;
+  box-shadow: 0 0 0 1.5px #82e596;
+}
+
+.dotPending {
+  background: #bf8700;
+  box-shadow: 0 0 0 1.5px #eac54f;
+}
+
+.dotIdle {
+  background: #8c959f;
+  box-shadow: 0 0 0 1.5px #d0d7de;
+}
+
+.commitRow {
+  border: 1px solid #d0d7de;
+  border-radius: 7px;
+  background: #ffffff;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.commitRow:hover {
+  border-color: #afb8c1;
+  background: #f6f8fa;
+}
+
+.commitRowVerified {
+  border-color: #aceebb;
+  background: #f6fff8;
+}
+
+.commitRowVerified:hover {
+  border-color: #4ac26b;
+  background: #effef3;
+}
+
+.commitRowPending {
+  border-color: #f2cc60;
+  background: #fffdf5;
+}
+
+.commitLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.commitAmount {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #1f2328;
+  font-variant-numeric: tabular-nums;
+}
+
+.commitTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1f2328;
+}
+
+.commitHash {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  color: #57606a;
+}
+
+.commitMeta {
+  font-size: 12px;
+  color: #656d76;
+}
+
+.commitRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.badgeVerified {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dafbe1;
+  color: #116329;
+  border: 1px solid #82e596;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.badgePending {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff8c5;
+  color: #9a6700;
+  border: 1px solid #eac54f;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.emptyBranchRow {
+  border: 1px dashed #d0d7de;
+  border-radius: 7px;
+  background: #f6f8fa;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #656d76;
+}
+
+.mergeFooter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.mergeIconReady {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #1a7f37;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mergeIconBlocked {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #eaeef2;
+  color: #57606a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mergeTextReady {
+  font-size: 12px;
+  font-weight: 650;
+  color: #116329;
+}
+
+.mergeTextBlocked {
+  font-size: 12px;
+  font-weight: 500;
+  color: #656d76;
+}

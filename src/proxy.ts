@@ -4,15 +4,20 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function proxy(request: NextRequest) {
   const requestHeaders = new Headers(request.headers);
   const pathname = request.nextUrl.pathname;
-  let detectedRole = request.nextUrl.searchParams.get("as") || request.nextUrl.searchParams.get("role");
+  let detectedRole =
+    request.nextUrl.searchParams.get("as") ||
+    request.nextUrl.searchParams.get("role") ||
+    request.headers.get("x-as-role");
 
   // 1. If not in query params of the current request, infer from desk pathname FIRST
   if (!detectedRole) {
-    if (pathname.startsWith("/cashier")) detectedRole = "cashier";
+    if (pathname.startsWith("/team-leader")) detectedRole = "tl";
+    else if (pathname.startsWith("/cashier")) detectedRole = "cashier";
     else if (pathname.startsWith("/back-office")) detectedRole = "bo";
     else if (pathname.startsWith("/sales-manager")) detectedRole = "sm";
     else if (pathname.startsWith("/insurance")) detectedRole = "ins";
     else if (pathname.startsWith("/accounts")) detectedRole = "acc";
+    else if (pathname.startsWith("/finance")) detectedRole = "fin";
     else if (pathname.startsWith("/accessories")) detectedRole = "accessories";
     else if (pathname.startsWith("/security")) detectedRole = "security";
     else if (pathname.startsWith("/staff")) detectedRole = "admin";
@@ -27,11 +32,13 @@ export async function proxy(request: NextRequest) {
         detectedRole = refUrl.searchParams.get("as") || refUrl.searchParams.get("role");
         if (!detectedRole) {
           const p = refUrl.pathname;
-          if (p.startsWith("/cashier")) detectedRole = "cashier";
+          if (p.startsWith("/team-leader")) detectedRole = "tl";
+          else if (p.startsWith("/cashier")) detectedRole = "cashier";
           else if (p.startsWith("/back-office")) detectedRole = "bo";
           else if (p.startsWith("/sales-manager")) detectedRole = "sm";
           else if (p.startsWith("/insurance")) detectedRole = "ins";
           else if (p.startsWith("/accounts")) detectedRole = "acc";
+          else if (p.startsWith("/finance")) detectedRole = "fin";
           else if (p.startsWith("/accessories")) detectedRole = "accessories";
           else if (p.startsWith("/security")) detectedRole = "security";
           else if (p.startsWith("/staff")) detectedRole = "admin";
@@ -52,7 +59,8 @@ export async function proxy(request: NextRequest) {
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
   const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || process.env.SUPABASE_SCHEMA || "public") as "public";
   const hasAuthCookie = request.cookies.getAll().some(cookie => cookie.name.startsWith("sb-"));
-  if (url && key && !key.startsWith("replace-") && hasAuthCookie) {
+  const hasExplicitRoleSwitch = Boolean(request.nextUrl.searchParams.get("as") || request.nextUrl.searchParams.get("role"));
+  if (url && key && !key.startsWith("replace-") && hasAuthCookie && !hasExplicitRoleSwitch) {
     const client = createServerClient(url, key, {
       db: { schema },
       cookies: {

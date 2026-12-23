@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import type { Json } from '@/lib/database.types';
 import { bookingData, type BookingData } from '@/modules/bookings/fields';
-import { getDefaultForm20Data, type Form20Data } from '@/modules/back-office/form20-types';
+import { FORM20_OWNERSHIP_OPTIONS, getDefaultForm20Data, normalizeOwnershipType, type Form20Data } from '@/modules/back-office/form20-types';
 import { saveForm20Data } from '@/modules/back-office/actions';
 import { downloadForm20PDF } from '@/modules/back-office/form20-pdf';
 import styles from './form20-editor-modal.module.css';
@@ -299,25 +299,12 @@ export function Form20EditorModal({
                     <select
                       className={styles.dottedSelect}
                       style={{ marginLeft: '10px' }}
-                      value={formData.ownership_type}
+                      value={normalizeOwnershipType(formData.ownership_type)}
                       onChange={e => updateField('ownership_type', e.target.value)}
                     >
-                      <option value="9. INDIVIDUAL">9. INDIVIDUAL (Standard Customer)</option>
-                      <option value="7. FIRM">7. FIRM (Commercial / Partnership)</option>
-                      <option value="1. AUTONOMOUS BODY">1. AUTONOMOUS BODY</option>
-                      <option value="2. CENTRAL GOVERNMENT">2. CENTRAL GOVERNMENT</option>
-                      <option value="3. CHARITABLE TRUST">3. CHARITABLE TRUST</option>
-                      <option value="4. DRIVING TRAINING SCHOOL">4. DRIVING TRAINING SCHOOL</option>
-                      <option value="5. DIVYANGJAN (a) AVAILING GST CONCESSION">5(a). DIVYANGJAN (GST CONCESSION)</option>
-                      <option value="5. DIVYANGJAN (b) WITHOUT AVAILING GST CONCESSION">5(b). DIVYANGJAN (WITHOUT GST)</option>
-                      <option value="6. EDUCATIONAL INSTITUTE">6. EDUCATIONAL INSTITUTE</option>
-                      <option value="8. GOVERNMENT UNDERTAKING">8. GOVERNMENT UNDERTAKING</option>
-                      <option value="10. LOCAL AUTHORITY">10. LOCAL AUTHORITY</option>
-                      <option value="11. MULTIPLE OWNER">11. MULTIPLE OWNER</option>
-                      <option value="12. OTHERS">12. OTHERS</option>
-                      <option value="13. POLICE DEPARTMENT">13. POLICE DEPARTMENT</option>
-                      <option value="14. STATE GOVERNMENT">14. STATE GOVERNMENT</option>
-                      <option value="15. STATE TRANSPORT CORPORATION OR DEPARTMENT">15. STATE TRANSPORT CORPORATION</option>
+                      {FORM20_OWNERSHIP_OPTIONS.map(opt => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
                     </select>
 
                     <div className={styles.ownershipBox}>

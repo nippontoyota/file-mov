@@ -4965,16 +4965,17 @@ begin
 
   -- Create roles and staff
   for v_role, v_email, v_name in values
-    ('SO', 'so@test.com', 'Demo Sales Officer'),
-    ('TL', 'tl@test.com', 'Demo Team Leader'),
-    ('SM', 'sm@test.com', 'Demo Sales Manager'),
-    ('BO', 'bo@test.com', 'Demo Back Office'),
-    ('Insurance', 'ins@test.com', 'Demo Insurance'),
-    ('Accounts', 'acc@test.com', 'Demo Accounts'),
-    ('Cashier', 'cashier@test.com', 'Demo Cashier'),
-    ('Accessories', 'accessories@test.com', 'Demo Accessories'),
-    ('Security', 'security@test.com', 'Demo Security'),
-    ('Admin', 'admin@test.com', 'Demo Administrator')
+    ('SO', 'so@test.com', 'Sales Officer'),
+    ('TL', 'tl@test.com', 'Team Leader'),
+    ('SM', 'sm@test.com', 'Sales Manager'),
+    ('BO', 'bo@test.com', 'Back Office'),
+    ('Insurance', 'ins@test.com', 'Insurance'),
+    ('Accounts', 'acc@test.com', 'Accounts'),
+    ('Finance', 'fin@test.com', 'Finance Officer'),
+    ('Cashier', 'cashier@test.com', 'Cashier'),
+    ('Accessories', 'accessories@test.com', 'Accessories'),
+    ('Security', 'security@test.com', 'Security'),
+    ('Admin', 'admin@test.com', 'Administrator')
   loop
     -- Check if user already exists in auth.users
     select id into v_id from auth.users where email = v_email;

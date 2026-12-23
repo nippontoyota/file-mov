@@ -54,12 +54,18 @@ details form { margin-top: 1rem; max-width: 520px; }
 @media (max-width: 650px) { .environment { max-width: 100px; text-align: right; line-height: 1.5; } .toolbar { gap: 1rem; } .toolbar button { padding: .7rem; } footer span { display: none; } .pageTitle h1 { font-size: 1.9rem; } }
 
 @media print {
-  body[data-printing-form20='true'] {
+  body[data-printing-form20='true'],
+  html:has(body[data-printing-form20='true']) {
     background: #ffffff !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
   }
 
+  body[data-printing-form20='true'] .skip,
   body[data-printing-form20='true'] aside,
   body[data-printing-form20='true'] header,
   body[data-printing-form20='true'] nav,
@@ -69,12 +75,31 @@ details form { margin-top: 1rem; max-width: 520px; }
   }
 
   body[data-printing-form20='true'] main,
-  body[data-printing-form20='true'] main > div,
-  body[data-printing-form20='true'] [data-print-passthrough='true'] {
+  body[data-printing-form20='true'] main > div {
     display: block !important;
+    visibility: visible !important;
     width: 100% !important;
     max-width: none !important;
+    height: auto !important;
     min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body[data-printing-form20='true'] [data-print-passthrough='true'] {
+    display: block !important;
+    visibility: visible !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;

@@ -24,10 +24,10 @@ export default async function AccountsFilePage({
   const { id } = await params;
   if (!uuid.test(id)) notFound();
 
-  const [bookingRes, docsRes, paymentsRes, policyRes, accountsRes, accessoriesRes, deliveryRes] = await Promise.all([
+  const [bookingRes, docsRes, paymentsRes, policyRes, accountsRes, accessoriesRes, deliveryRes, ledgerRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name),bo_preparations(accounts_dispatched_at,accounts_completed_at,form20_data)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(accounts_dispatched_at,accounts_completed_at,form20_data)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -37,7 +37,7 @@ export default async function AccountsFilePage({
       .order('version', { ascending: false }),
     session.client
       .from('booking_payments')
-      .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at')
+      .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at,forwarded_to_accounts_at,forwarded_by_name,finance_batch_ref,proof_document_id,receipt_document_id')
       .eq('booking_id', id)
       .order('created_at', { ascending: false }),
     session.client
@@ -58,6 +58,11 @@ export default async function AccountsFilePage({
     session.client
       .from('delivery_records')
       .select('id,status,financial_closure_at,financial_closure_notes,gate_pass_no,delivered_at,security_file_returned_at,archived_at,archive_location')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('finance_ledger_entries')
+      .select('*')
       .eq('booking_id', id)
       .maybeSingle(),
   ]);
@@ -103,6 +108,7 @@ export default async function AccountsFilePage({
       colourName={data.colour_1}
       submission={sub}
       advancePayment={advancePayment}
+      payments={payments}
       aadhaarDoc={aadhaarDoc}
       panDoc={panDoc}
       form20Doc={form20Doc}
@@ -114,6 +120,8 @@ export default async function AccountsFilePage({
       accounts={accountsRes.data}
       accessories={accessoriesRes.data}
       delivery={deliveryRes.data}
+      financeLedger={ledgerRes.data}
+      docs={docs}
       asParam={asParam}
     />
   );

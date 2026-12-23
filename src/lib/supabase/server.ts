@@ -11,6 +11,7 @@ export function isConfigured() {
 
 export async function userClient() {
   const store = await cookies();
+  let snapshot = store.getAll().map(({ name, value }) => ({ name, value }));
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL)!;
   const key = (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)!;
   const schema = (process.env.NEXT_PUBLIC_SUPABASE_SCHEMA || process.env.SUPABASE_SCHEMA || "public") as "public";
@@ -19,8 +20,12 @@ export async function userClient() {
     {
       db: { schema },
       cookies: {
-        getAll: () => store.getAll(),
+        getAll: () => snapshot,
         setAll(values) {
+          snapshot = snapshot.filter(c => !values.some(v => v.name === c.name));
+          for (const { name, value } of values) {
+            if (value) snapshot.push({ name, value });
+          }
           try { values.forEach(({ name, value, options }) => store.set(name, value, options)); }
           catch { /* Read-only Server Components: proxy refreshes cookies. */ }
         },

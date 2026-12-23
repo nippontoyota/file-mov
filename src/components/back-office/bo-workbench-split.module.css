@@ -2,13 +2,13 @@
   display: flex;
   align-items: flex-start;
   gap: 24px;
-  margin-top: 24px;
-  padding-top: 24px;
+  margin-top: 2px;
+  padding-top: 14px;
   border-top: 1px solid #e7ebf0;
 }
 
 .splitLayoutCompact {
-  margin-top: 14px;
+  margin-top: 10px;
   padding-top: 0;
   border-top: none;
   gap: 16px;
@@ -171,6 +171,18 @@
   border: 1px solid #e2e8f0;
 }
 
+.navItemBadgeSaved {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.navItemBadgeAwaiting {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
 /* Right Content Area / Active Form Pane */
 .rightPane {
   flex: 1;
@@ -178,6 +190,85 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.5) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rightPane::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rightPane::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+}
+
+.rightPane::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (min-width: 981px) {
+  .splitLayout:not(.splitLayoutCompact) {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .splitLayout:not(.splitLayoutCompact) .leftNav {
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 16px;
+  }
+
+  .splitLayout:not(.splitLayoutCompact) .rightPane {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 12px;
+    padding-bottom: 36px;
+  }
+
+  .rightActionsRail {
+    position: static;
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 16px;
+  }
+}
+
+@media (min-width: 1081px) {
+  .splitLayoutCompact {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .splitLayoutCompact .leftNav {
+    max-height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 16px;
+  }
+
+  .splitLayoutCompact .rightPane {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    padding-right: 12px;
+    padding-bottom: 36px;
+  }
 }
 
 .paneHeader {
@@ -624,6 +715,28 @@
   color: #0f172a;
 }
 
+.formCardOpenBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 16px;
+  background: #0f172a;
+  border: 1px solid #0f172a;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.formCardOpenBtn:hover {
+  background: #1e293b;
+  border-color: #1e293b;
+}
+
 .emptyFormState {
   background: #f8fafc;
   border: 1px dashed #cbd5e1;
@@ -683,10 +796,10 @@
 }
 
 .rightActionsRail {
-  width: 248px;
+  width: 234px;
   flex-shrink: 0;
   border-left: 1px solid #e7ebf0;
-  padding-left: 22px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -734,6 +847,53 @@
   font-weight: 650;
   border-radius: 7px;
   justify-content: center;
+}
+
+.railBtnWrap p {
+  margin: 5px 0 0 !important;
+  font-size: 11px !important;
+  line-height: 1.35;
+  color: #64748b !important;
+}
+
+.railDispatchBtn,
+.railDispatchMutedBtn {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 650;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.railDispatchBtn {
+  background: var(--red, #da152b);
+  border: 1px solid var(--red, #da152b);
+  color: #ffffff;
+}
+
+.railDispatchBtn:hover {
+  background: #bf1327;
+  border-color: #bf1327;
+  filter: none;
+}
+
+.railDispatchMutedBtn {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+}
+
+.railDispatchMutedBtn:hover {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #475569;
+  filter: none;
 }
 
 .railSentLink {
@@ -788,6 +948,258 @@
   margin-top: 6px;
 }
 
+/* Department Dispatch Confirmation / Blocked Modal */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.modalCard {
+  width: 100%;
+  max-width: 400px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 22px 24px 20px;
+  box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.2);
+}
+
+.modalIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.modalIconReady {
+  background: #fef2f2;
+  color: #da152b;
+  border: 1px solid #fecaca;
+}
+
+.modalIconBlocked {
+  background: #fffbeb;
+  color: #d97706;
+  border: 1px solid #fde68a;
+}
+
+.modalTitle {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+}
+
+.modalMetaStrip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.modalMetaStrip code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 650;
+  color: #1e40af;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.modalDesc {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.modalError {
+  margin: -6px 0 14px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.modalActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modalCancelBtn,
+.modalConfirmBtn,
+.modalPrimaryBtn {
+  min-height: 38px;
+  padding: 8px 15px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.modalCancelBtn {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+}
+
+.modalCancelBtn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  filter: none;
+}
+
+.modalConfirmBtn {
+  background: var(--red, #da152b);
+  border: 1px solid var(--red, #da152b);
+  color: #ffffff;
+}
+
+.modalConfirmBtn:hover:not(:disabled) {
+  background: #bf1327;
+  border-color: #bf1327;
+  filter: none;
+}
+
+.modalConfirmBtn:disabled,
+.modalCancelBtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.modalPrimaryBtn {
+  background: #0f172a;
+  border: 1px solid #0f172a;
+  color: #ffffff;
+}
+
+.modalPrimaryBtn:hover {
+  background: #1e293b;
+  filter: none;
+}
+
+.addFormHeaderBtn {
+  min-height: 0 !important;
+  padding: 8px 14px !important;
+  border-radius: 7px !important;
+  border: 1px solid #0f172a !important;
+  background: #0f172a !important;
+  color: #ffffff !important;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.addFormHeaderBtn:hover {
+  background: #1e293b !important;
+  filter: none;
+}
+
+.addFormsModalCard {
+  max-width: 520px;
+}
+
+.addFormsList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.addFormRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #ffffff;
+  cursor: pointer;
+  margin: 0 !important;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.addFormRow:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.addFormRowChecked {
+  border-color: #0f172a;
+  background: #f8fafc;
+}
+
+.addFormRow input[type="checkbox"] {
+  width: 17px !important;
+  height: 17px !important;
+  min-height: 0 !important;
+  margin: 3px 0 0 !important;
+  padding: 0 !important;
+  flex-shrink: 0;
+  accent-color: #0f172a;
+}
+
+.addFormMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.addFormTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.addFormPages {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.addFormMeta strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.addFormMeta small {
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
+.addFormsFooter {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 @media (max-width: 980px) {
   .splitLayout {
     flex-direction: column;
@@ -819,5 +1231,16 @@
   .vahanInlineRow {
     grid-template-columns: 1fr;
     gap: 14px;
+  }
+}
+
+@media print {
+  .splitLayout,
+  .rightPane {
+    display: block !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
   }
 }

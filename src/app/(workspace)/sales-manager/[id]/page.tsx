@@ -6,7 +6,7 @@ import { bookingData } from '@/modules/bookings/fields';
 import { uuid } from '@/lib/errors';
 
 export const metadata: Metadata = {
-  title: 'SM File Review & Allocation | Nippon Toyota',
+  title: 'SM Discount Review & Stock Match | Nippon Toyota',
 };
 
 export default async function SalesManagerFilePage({
@@ -29,7 +29,7 @@ export default async function SalesManagerFilePage({
   const [bookingRes, docsRes, paymentsRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,tl_approved_at)')
+      .select('id,branch_id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,tl_approved_at,tl_confirmed_delivery_date,tl_special_request,tl_special_request_notes,tl_second_choice_model,tl_second_choice_suffix,tl_second_choice_colour,stock_block_unlocked_at,proposed_discount,approved_discount,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,stock_block_source,engine_no,finance_type,outer_finance_bank,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name,registration_sent_to_tl_at,registration_sent_to_tl_by_name,registration_tl_verified_at,registration_tl_verifier_name,registration_tl_comments,registration_sent_to_sm_at,registration_sent_to_sm_by_name)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -39,7 +39,7 @@ export default async function SalesManagerFilePage({
       .order('version', { ascending: false }),
     session.client
       .from('booking_payments')
-      .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at,proof_document_id')
+      .select('id,amount,payment_method,payment_type,reference_no,status,receipt_no,created_at,proof_document_id,receipt_document_id')
       .eq('booking_id', id)
       .order('created_at', { ascending: false }),
   ]);
@@ -54,6 +54,18 @@ export default async function SalesManagerFilePage({
   const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
   const data = bookingData(b.data);
 
+  const { data: stockEvents } = await session.client
+    .from('stock_block_events')
+    .select('id,order_id,vin_chassis,engine_no,block_ref,event_type,match_status,blocked_by_external,created_at')
+    .eq('branch_id', b.branch_id)
+    .or(
+      data.booking_number
+        ? `booking_id.eq.${b.id},order_id.ilike.${data.booking_number.trim()}`
+        : `booking_id.eq.${b.id}`,
+    )
+    .order('created_at', { ascending: false })
+    .limit(5);
+
   return (
     <>
       <SmFileWorkbench
@@ -62,6 +74,7 @@ export default async function SalesManagerFilePage({
         sub={sub}
         documents={docs}
         payments={payments}
+        stockEvents={stockEvents || []}
         asParam={asParam}
       />
     </>

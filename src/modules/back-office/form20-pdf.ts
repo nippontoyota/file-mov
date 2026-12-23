@@ -1,7 +1,7 @@
 'use client';
 
 import { PDFDocument, rgb, StandardFonts, degrees } from 'pdf-lib';
-import type { Form20Data } from './form20-types';
+import { normalizeOwnershipType, type Form20Data } from './form20-types';
 
 export async function generateForm20PDF(
   data: Form20Data,
@@ -87,7 +87,7 @@ export async function generateForm20PDF(
       color: darkBlack,
     });
 
-    const ownType = data.ownership_type || '9. INDIVIDUAL';
+    const ownType = normalizeOwnershipType(data.ownership_type);
     p1.drawText(ownType, {
       x: 455,
       y: 325.5,

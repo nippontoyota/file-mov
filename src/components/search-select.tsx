@@ -2,9 +2,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import styles from './search-select.module.css';
 export type SelectOption = { value: string; label: string };
-export function SearchSelect({ name, label, options, defaultValue = '', value, onChange, required = false, allowCustom = false, maxLength = 200 }: {
+export function SearchSelect({ name, label, options, defaultValue = '', value, onChange, required = false, allowCustom = false, maxLength = 200, missing = false, disabled = false, placeholder: placeholderText }: {
   name: string; label: string; options: readonly SelectOption[]; defaultValue?: string; value?: string;
-  onChange?: (value: string) => void; required?: boolean; allowCustom?: boolean; maxLength?: number;
+  onChange?: (value: string) => void; required?: boolean; allowCustom?: boolean; maxLength?: number; missing?: boolean; disabled?: boolean; placeholder?: string;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -13,20 +13,22 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
   const [query, setQuery] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const isOpen = open && !disabled;
+  const activeQuery = disabled ? null : query;
   const selected = value ?? local;
   const selectedOption = options.find(o => o.value === selected);
   const selectedLabel = selected === '' ? '' : selectedOption?.label;
-  const text = query ?? selectedLabel ?? (allowCustom ? selected : '');
-  const placeholder = selected === '' && selectedOption ? selectedOption.label : 'Search or select';
+  const text = activeQuery ?? selectedLabel ?? (allowCustom ? selected : '');
+  const placeholder = placeholderText ?? (selected === '' && selectedOption ? selectedOption.label : 'Search or select');
   const matches = options.filter(o =>
-    o.label.toLocaleLowerCase().includes((query ?? '').toLocaleLowerCase()) ||
-    o.value.toLocaleLowerCase().includes((query ?? '').toLocaleLowerCase())
+    o.label.toLocaleLowerCase().includes((activeQuery ?? '').toLocaleLowerCase()) ||
+    o.value.toLocaleLowerCase().includes((activeQuery ?? '').toLocaleLowerCase())
   );
 
   function change(next: string) { setLocal(next); onChange?.(next); }
 
   function choose(option: SelectOption) {
-    if (input.current?.matches(':disabled')) return;
+    if (disabled || input.current?.matches(':disabled')) return;
     change(option.value);
     setQuery(null);
     setOpen(false);
@@ -36,8 +38,8 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
   }
 
   useEffect(() => {
-    input.current?.setCustomValidity(!allowCustom && text && (!selectedLabel || query !== null) ? 'Choose an option from the list.' : '');
-  }, [allowCustom, text, selectedLabel, query]);
+    input.current?.setCustomValidity(!disabled && !allowCustom && text && (!selectedLabel || activeQuery !== null) ? 'Choose an option from the list.' : '');
+  }, [disabled, allowCustom, text, selectedLabel, activeQuery]);
 
   useEffect(() => {
     const form = input.current?.form;
@@ -72,21 +74,23 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
       }}
     >
       <input type="hidden" name={name} value={selected} />
-      <div className={styles.control}>
+      <div className={`${styles.control} ${missing ? styles.controlMissing : ''} ${disabled ? styles.controlDisabled : ''}`}>
         <input
           ref={input}
           role="combobox"
           aria-label={label}
-          aria-expanded={open}
+          aria-expanded={open && !disabled}
           aria-controls={`${id}-list`}
           aria-autocomplete="list"
-          aria-activedescendant={open && active >= 0 && matches[active] ? `${id}-${active}` : undefined}
+          aria-activedescendant={open && !disabled && active >= 0 && matches[active] ? `${id}-${active}` : undefined}
           value={text}
           required={required}
+          disabled={disabled}
           maxLength={maxLength}
           autoComplete="off"
           placeholder={placeholder}
           onFocus={() => {
+            if (disabled) return;
             if (suppressOpenOnFocus.current) {
               suppressOpenOnFocus.current = false;
               return;
@@ -95,12 +99,14 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
             setActive(-1);
           }}
           onClick={() => {
+            if (disabled) return;
             if (!open) {
               setOpen(true);
               setActive(-1);
             }
           }}
           onChange={event => {
+            if (disabled) return;
             const next = event.target.value;
             setQuery(next);
             change(allowCustom ? next : '');
@@ -108,6 +114,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
             setActive(-1);
           }}
           onKeyDown={event => {
+            if (disabled) return;
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault();
               setOpen(true);
@@ -129,6 +136,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
           type="button"
           className={styles.toggle}
           aria-label={`Show options for ${label}`}
+          disabled={disabled}
           tabIndex={-1}
           onMouseDown={event => {
             event.preventDefault();
@@ -137,6 +145,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
           onClick={event => {
             event.preventDefault();
             event.stopPropagation();
+            if (disabled) return;
             if (open) {
               setOpen(false);
               setActive(-1);
@@ -154,7 +163,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
           </svg>
         </button>
       </div>
-      {open && (
+      {isOpen && (
         <div
           id={`${id}-list`}
           role="listbox"

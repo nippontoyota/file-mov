@@ -63,19 +63,31 @@ export function BookingsAutoSearch({
   return (
     <form
       onSubmit={handleSubmit}
-      className={styles.search}
-      style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}
+      className={styles.searchWrap}
     >
       <input
         name="q"
         value={value}
         onChange={handleChange}
         maxLength={200}
-        placeholder="Search bookings by customer name, ID, or booking number..."
+        placeholder="Search Order ID, customer..."
         aria-label="Search bookings"
         type="search"
         className={styles.searchInput}
       />
+      {value && (
+        <button
+          type="button"
+          className={styles.clearSearchBtn}
+          aria-label="Clear search"
+          onClick={() => {
+            setValue('');
+            navigateSearch('');
+          }}
+        >
+          ×
+        </button>
+      )}
     </form>
   );
 }

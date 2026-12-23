@@ -2,10 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
-import { ActionForm } from '@/components/action-form';
 import { Icon } from '@/components/workspace/icon';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { bookingData } from '@/modules/bookings/fields';
-import { fillDemoAccessories } from '@/modules/accessories/actions';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache-tags';
 import styles from './accessories.module.css';
 
 export const metadata: Metadata = { title: 'Accessories' };
@@ -29,50 +29,61 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
   const branchName = accessoriesMembership.branches?.name || 'Showroom';
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
+  const asQuery = asParam ? `?as=${asParam}` : '';
 
-  const { data: bookingsData, error } = await session.client
-    .from('bookings')
-    .select(`
-      id,
-      customer_id,
-      state,
-      revision,
-      updated_at,
-      so_name,
-      data,
-      bo_preparations (
-        accessories_dispatched_at,
-        accessories_completed_at
-      ),
-      sales_submissions (
-        allocation_ref,
-        allocated_at
-      ),
-      accessories_records (
-        id,
-        items,
-        stock_status,
-        bill_number,
-        bill_date,
-        parts_amount,
-        labour_amount,
-        total_bill_amount,
-        cost_amount,
-        profit_loss_amount,
-        margin_percentage,
-        margin_signed,
-        payment_status,
-        status,
-        so_collected_at,
-        bo_forwarded_at,
-        updated_at
-      )
-    `)
-    .eq('branch_id', branchId)
-    .is('deleted_at', null)
-    .order('updated_at', { ascending: false });
-
-  if (error) throw new Error('Accessories queue unavailable');
+  const bookingsData = await cachedQuery(
+    ['accessories-queue', branchId, session.user.id, accessoriesMembership.role],
+    [CACHE_TAGS.queues.accessories],
+    30,
+    async () => {
+      const { data, error } = await session.client
+        .from('bookings')
+        .select(`
+          id,
+          customer_id,
+          state,
+          revision,
+          updated_at,
+          so_name,
+          data,
+          bo_preparations (
+            accessories_dispatched_at,
+            accessories_completed_at
+          ),
+          sales_submissions (
+            allocation_ref,
+            allocated_at,
+            tl_special_request,
+            tl_special_request_notes
+          ),
+          accessories_records (
+            id,
+            items,
+            stock_status,
+            bill_number,
+            bill_date,
+            parts_amount,
+            labour_amount,
+            total_bill_amount,
+            cost_amount,
+            profit_loss_amount,
+            margin_percentage,
+            margin_signed,
+            payment_status,
+            status,
+            so_collected_at,
+            bo_forwarded_at,
+            updated_at
+          )
+        `)
+        .eq('branch_id', branchId)
+        .is('deleted_at', null)
+        .in('state', ['bo_review', 'allocated', 'delivered', 'archived'])
+        .order('updated_at', { ascending: false });
+      if (error) throw new Error('Accessories queue unavailable');
+      return data || [];
+    },
+  );
 
   const allDispatched = (bookingsData || []).map(b => {
     const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
@@ -224,11 +235,11 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
                 <div key={b.id} className={styles.card}>
                   <div className={styles.cardTop}>
                     <div className={styles.bookingInfo}>
-                      <Link href={`/bookings/${b.id}`} className={styles.orderNumber}>
-                        {b.data.booking_number || 'Booking File'}
+                      <Link href={`/accessories/${b.id}${asQuery}`} className={styles.orderNumber}>
+                        Order {b.data.booking_number || 'File'}
                       </Link>
                       <span className={styles.customerMeta}>
-                        Customer: {b.data.customer_name || 'Customer'} (ID: {b.customer_id}) | SO: {b.so_name || 'Sales Officer'}
+                        {b.data.customer_name || 'Customer'}
                       </span>
                       <span className={styles.vehicleSpec}>
                         {b.data.model || 'Model'} {b.data.suffix_1 || ''} - {b.data.colour_1 || 'Colour'}
@@ -237,6 +248,9 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
                     </div>
 
                     <div className={styles.statusBadges}>
+                      {b.sub?.tl_special_request && (
+                        <SpecialRequestBadge active notes={b.sub.tl_special_request_notes} compact />
+                      )}
                       {stockStatus === 'full_stock' ? (
                         <span className={`${styles.badge} ${styles.badgeSuccess}`}>Full Stock</span>
                       ) : stockStatus === 'partial_stock' ? (
@@ -300,18 +314,9 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
                       Dispatched by BO: {b.prep?.accessories_dispatched_at ? new Date(b.prep.accessories_dispatched_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Pending'}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      {forwarded ? (
-                        <Link href={`/bookings/${b.id}`} className={styles.actionButton}>
-                          Open File <Icon name="arrow" />
-                        </Link>
-                      ) : (
-                        <ActionForm action={fillDemoAccessories} label="Bill & Forward (Simulate)">
-                          <input type="hidden" name="booking" value={b.id} />
-                          <input type="hidden" name="revision" value={b.revision} />
-                          <input type="hidden" name="as" value={asParam} />
-                          <input type="hidden" name="return_to" value={`/accessories?toast=accessories_completed${asParam ? `&as=${asParam}` : ''}`} />
-                        </ActionForm>
-                      )}
+                      <Link href={`/accessories/${b.id}${asQuery}`} className={styles.actionButton}>
+                        Open Workbench <Icon name="arrow" />
+                      </Link>
                     </div>
                   </div>
                 </div>

@@ -8,7 +8,9 @@ export async function POST(request:Request) {
   const allowed=new Set([configured.origin]);
   if(['localhost','127.0.0.1'].includes(configured.hostname)) { for(const host of ['localhost','127.0.0.1']) { const local=new URL(configured);local.hostname=host;allowed.add(local.origin); } }
   if(!allowed.has(request.headers.get('origin') || '')) return Response.json({error:'Request origin not allowed.'},{status:403});
-  const { client, user } = await requireStaff();
+  const reqUrl = new URL(request.url);
+  const roleOverride = reqUrl.searchParams.get('as') || reqUrl.searchParams.get('role') || request.headers.get('x-as-role') || undefined;
+  const { client, user } = await requireStaff(roleOverride);
   if(!user) return Response.json({error:'Sign in to upload documents.'},{status:401});
   const secret=process.env.DOCUMENT_VERIFICATION_SECRET;
   if(!secret) return Response.json({error:'Document verification is not configured.'},{status:503});
@@ -25,10 +27,10 @@ export async function POST(request:Request) {
     if(!id){
       const booking=String(form.get('booking'));const operation=String(form.get('operation'));const kind=String(form.get('kind'));
       const file=form.get('file');
-      if(!uuid.test(booking) || !uuid.test(operation) || !['aadhaar','pan','form20','disclaimer','vahan_ack','payment_receipt'].includes(kind) || !(file instanceof File)) throw new Error('Choose a supported document (PDF or JPEG).');
-      if(kind==='form20'){
+      if(!uuid.test(booking) || !uuid.test(operation) || !['aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate','customer_photo','form20','form21','form22','form34','disclaimer','vahan_ack','payment_receipt','cashier_receipt','vehicle_change_letter'].includes(kind) || !(file instanceof File)) throw new Error('Choose a supported document (PDF, JPEG, or PNG).');
+      if(['form20','form21','form22','form34'].includes(kind)){
         const {data:prep}=await client.from('bo_preparations').select('pdi_status').eq('booking_id',booking).maybeSingle();
-        if(prep?.pdi_status!=='passed') return Response.json({error:'Complete and pass PDI Inspection before uploading Form 20.'},{status:409});
+        if(prep?.pdi_status!=='passed') return Response.json({error:'Complete and pass PDI Inspection before uploading statutory forms.'},{status:409});
       }
       const bytes=new Uint8Array(await file.arrayBuffer());
       const hash=inspectDocument(bytes,file.type);
@@ -49,7 +51,12 @@ export async function POST(request:Request) {
     if(bytes.length!==d.byte_size || inspectDocument(bytes,d.mime_type)!==d.sha256) throw new Error('Stored file verification failed. Upload a new copy.');
     const result=await client.rpc('finalize_booking_document',{p_document:id,p_revision:revision,p_attestation:createHmac('sha256',secret).update(`${id}:${d.sha256}`).digest('hex')});
     if(result.error) return Response.json({error:safeError(result.error)},{status:409});
-    return Response.json({ok:true});
+    return Response.json({
+      ok: true,
+      revision: revision + 1,
+      documentId: d.id,
+      document: { id: d.id, filename: d.filename, version: d.version, kind: d.kind },
+    });
   } catch(error) {
     const message=error instanceof Error && /^(Choose|Stored file|Refresh this|Invalid document)/.test(error.message) ? error.message : 'Upload could not be confirmed. Refresh the file and retry.';
     return Response.json({error:message},{status:400});

@@ -27,7 +27,7 @@ export default async function InsuranceFilePage({
   const [bookingRes, docsRes, paymentsRes, policyRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name),bo_preparations(insurance_dispatched_at,insurance_completed_at,form20_data)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,ctdms_invoice_no,approved_discount,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(insurance_dispatched_at,insurance_completed_at,bo_stage1_finalised_at,bo_stage1_finalised_by_name,form20_data)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -42,7 +42,7 @@ export default async function InsuranceFilePage({
       .order('created_at', { ascending: false }),
     session.client
       .from('insurance_policies')
-      .select('id,status,policy_type,company_name,policy_number,idv_amount,premium_amount,policy_start_date,policy_end_date,nominee_name,nominee_relation,nominee_age,hypothecation_bank,add_ons,document_id,tally_ref,issued_at')
+      .select('id,status,company_name,policy_number,idv_amount,premium_amount,document_id,tally_ref,issued_at,insurance_channel,external_reason,external_notes,policy_tenure_type,coverage_type,margin_amount,pa_cover')
       .eq('booking_id', id)
       .maybeSingle(),
   ]);
@@ -69,6 +69,7 @@ export default async function InsuranceFilePage({
   const advancePayment = payments.find(p => p.payment_type === 'booking_advance') ?? null;
   const aadhaarDoc = docs.find(d => d.kind === 'aadhaar' && d.status === 'ready') ?? null;
   const panDoc = docs.find(d => d.kind === 'pan' && d.status === 'ready') ?? null;
+  const customerPhotoDoc = docs.find(d => d.kind === 'customer_photo' && d.status === 'ready') ?? null;
   const form20DocRaw = docs.find(d => d.kind === 'form20' && d.status === 'ready');
   const form20Doc = form20DocRaw ? { id: form20DocRaw.id, version: form20DocRaw.version } : null;
   const policyDocRaw = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
@@ -84,12 +85,15 @@ export default async function InsuranceFilePage({
       colourName={data.colour_1}
       submission={sub}
       advancePayment={advancePayment}
+      payments={payments}
       aadhaarDoc={aadhaarDoc}
       panDoc={panDoc}
+      customerPhotoDoc={customerPhotoDoc}
       form20Doc={form20Doc}
       policyDoc={policyDoc}
       prep={prep}
       policy={policyRes.data}
+      docs={docs}
       asParam={asParam}
     />
   );

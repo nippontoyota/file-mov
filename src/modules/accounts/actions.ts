@@ -5,6 +5,7 @@ import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
+import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 
 function revalidateAccountsPaths(id: string, extraPaths: string[] = []) {
   revalidatePath('/bookings');
@@ -14,6 +15,13 @@ function revalidateAccountsPaths(id: string, extraPaths: string[] = []) {
   revalidatePath('/back-office');
   revalidatePath(`/back-office/${id}`);
   for (const path of extraPaths) revalidatePath(path);
+  invalidateTags(
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.backOffice,
+    CACHE_TAGS.queues.security,
+    CACHE_TAGS.queues.cashier,
+    CACHE_TAGS.queues.bookings,
+  );
 }
 
 export async function recordVehicleInvoice(_: ActionState, form: FormData): Promise<ActionState> {

@@ -28,12 +28,19 @@
 }
 
 .modalTitle {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   color: #0f172a;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.modalSubMeta {
+  font-size: 12px;
+  font-weight: 500;
+  color: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .modalBadge {
@@ -54,9 +61,9 @@
 }
 
 .printBtn {
-  background: #0284c7;
+  background: #0f172a;
   color: #ffffff;
-  border: none;
+  border: 1px solid #0f172a;
   padding: 6px 14px;
   border-radius: 6px;
   font-size: 13px;
@@ -69,7 +76,7 @@
 }
 
 .printBtn:hover {
-  background: #0369a1;
+  background: #1e293b;
 }
 
 .closeBtn {
@@ -88,512 +95,527 @@
   background: #e2e8f0;
 }
 
-/* Authentic physical Order Booking Form sheet */
+/* Authentic Physical Order Booking Form Paper Replica */
 .sheet {
+  position: relative;
   width: 100%;
   max-width: 860px;
-  background: #ffffff;
-  color: #000000;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 11px;
-  line-height: 1.35;
-  padding: 20px 24px 28px 24px;
-  border: 1px solid #cbd5e1;
+  background: #fff7f7;
+  color: #111827;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 10.5px;
+  line-height: 1.3;
+  padding: 18px 22px 22px;
+  border: 1px solid #fecaca;
   border-radius: 0 0 8px 8px;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.25);
   margin-bottom: 40px;
   box-sizing: border-box;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
 }
 
-.sheetCompact {
-  max-width: none;
-  width: 100%;
-  border-radius: 8px;
-  padding: 12px 12px 16px;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
-  margin-bottom: 0;
-  font-size: 9.5px;
-  overflow-x: hidden;
+/* Pen-ink handwriting for filled data */
+.ink {
+  font-family: 'Kalam', 'Segoe Print', cursive, sans-serif;
+  color: #1e3a8a;
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
 }
 
-.sheetCompact .banner {
-  font-size: 13px;
-  padding: 5px 8px;
-  margin-bottom: 5px;
-  letter-spacing: 0.08em;
-}
-
-.sheetCompact .refGrid {
-  grid-template-columns: minmax(0, 1.45fr) minmax(130px, 0.85fr);
-}
-
-.sheetCompact .refLeft,
-.sheetCompact .refRight {
-  min-width: 0;
-  padding: 4px 6px;
-}
-
-.sheetCompact .refRow {
-  gap: 4px;
-  font-size: 9.5px;
-  flex-wrap: wrap;
-}
-
-.sheetCompact .refRow strong {
-  min-width: 0;
-  font-size: 9.5px;
-}
-
-.sheetCompact .refVal,
-.sheetCompact .refRightVal {
-  font-size: 10.5px;
-  padding: 1px 5px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.sheetCompact .refRightRow {
-  font-size: 9.5px;
-  gap: 4px;
-}
-
-.sheetCompact .formRow {
-  flex-wrap: wrap;
-}
-
-.sheetCompact .cell {
-  min-width: 0;
-  flex-wrap: wrap;
-  padding: 4px 6px;
-  gap: 4px;
-}
-
-.sheetCompact .cellLabel {
-  white-space: normal;
-  font-size: 9.5px;
-}
-
-.sheetCompact .cellValue {
-  font-size: 10.5px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.sheetCompact .pinBox {
-  width: 15px;
-  height: 16px;
-  font-size: 10px;
-}
-
-.sheetCompact .twoColGrid {
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-}
-
-.sheetCompact .particularsCol,
-.sheetCompact .purchaseTypeCol {
-  min-width: 0;
-}
-
-.sheetCompact .tableHeader,
-.sheetCompact .partRow {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  font-size: 9px;
-  padding: 3px 6px;
-}
-
-.sheetCompact .fieldLine {
-  font-size: 9.5px;
-  flex-wrap: wrap;
-}
-
-.sheetCompact .sigLine {
-  min-width: 110px;
-}
-
-.sheetCompact .officeGrid {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-}
-
-.sheetCompact .obfVerifiedSealWrapper {
-  right: 0;
-}
-
-.sheetCompact .obfVerifiedSealImg {
-  width: 62px;
-  height: 62px;
-}
-
-/* Header Banner */
+/* Top Light-Red Banner matching Nippon Toyota OBF */
 .banner {
-  background: #1e293b;
-  color: #ffffff;
-  text-align: center;
-  padding: 6px 10px;
-  font-size: 16px;
+  background: linear-gradient(90deg, #fee2e2 0%, #fecaca 50%, #fca5a5 100%);
+  color: #7f1d1d;
+  border-bottom: 1.5px solid #ef4444;
+  padding: 7px 16px;
+  font-size: 17px;
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  border: 2px solid #000000;
-  margin-bottom: 6px;
-}
-
-/* Reference grid */
-.refGrid {
-  display: grid;
-  grid-template-columns: 1fr 220px;
-  border: 1.5px solid #000000;
+  text-align: center;
   margin-bottom: 8px;
 }
 
-.refLeft {
-  border-right: 1.5px solid #000000;
-  padding: 4px 8px;
+/* Enquiry / Order Booking table + Serial No */
+.topMetaGrid {
+  display: grid;
+  grid-template-columns: 1.45fr 0.85fr;
+  gap: 18px;
+  align-items: start;
+  margin-bottom: 8px;
 }
 
-.refRow {
-  display: flex;
-  align-items: center;
-  margin-bottom: 4px;
-  font-size: 11px;
-}
-
-.refRow strong {
-  min-width: 190px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-
-.refVal {
-  flex: 1;
-  font-family: "Courier New", Courier, monospace;
-  font-weight: 800;
-  font-size: 13px;
-  letter-spacing: 0.05em;
-  background: #f8fafc;
-  padding: 2px 8px;
-  border: 1px dashed #64748b;
-  color: #0f172a;
-}
-
-.disclaimerText {
-  font-size: 9px;
-  color: #475569;
-  line-height: 1.2;
-  margin-top: 3px;
-  font-style: italic;
-}
-
-.refRight {
-  padding: 4px 8px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  background: #fafafa;
-}
-
-.refRightRow {
-  font-size: 11px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.refRightRow strong {
-  font-weight: 700;
-}
-
-.refRightVal {
-  font-family: "Courier New", Courier, monospace;
-  font-weight: 800;
-  font-size: 13px;
-}
-
-/* Bordered row blocks */
-.formRow {
-  display: flex;
-  border: 1.5px solid #000000;
-  border-top: none;
-  font-size: 11px;
-}
-
-.cell {
-  padding: 5px 8px;
-  border-right: 1.5px solid #000000;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cell:last-child {
-  border-right: none;
-}
-
-.cellLabel {
-  font-weight: 700;
-  white-space: nowrap;
-  font-size: 11px;
-}
-
-.cellValue {
-  font-weight: 800;
-  font-size: 12px;
-  letter-spacing: 0.02em;
-}
-
-/* PIN digit boxes */
-.pinContainer {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: 6px;
-}
-
-.pinBox {
-  width: 19px;
-  height: 20px;
-  border: 1.5px solid #000000;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  font-size: 12px;
-  font-family: "Courier New", Courier, monospace;
+.refBoxTable {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid #374151;
   background: #ffffff;
 }
 
-/* Checkbox imitation */
-.checkItem {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-.checkbox {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid #000000;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 10px;
-  font-weight: 900;
-  line-height: 1;
-}
-
-/* Center Two-Column Particulars Grid */
-.twoColGrid {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
-  border: 1.5px solid #000000;
-  border-top: none;
-}
-
-.particularsCol {
-  border-right: 1.5px solid #000000;
-}
-
-.tableHeader {
-  display: grid;
-  grid-template-columns: 1fr 100px;
-  background: #e2e8f0;
-  border-bottom: 1.5px solid #000000;
-  font-weight: 800;
-  font-size: 10.5px;
+.refBoxTable th,
+.refBoxTable td {
+  border: 1px solid #374151;
   padding: 4px 8px;
-  text-transform: uppercase;
-}
-
-.partRow {
-  display: grid;
-  grid-template-columns: 1fr 100px;
-  border-bottom: 1px solid #cbd5e1;
-  padding: 3px 8px;
   font-size: 10px;
+  text-align: left;
+  height: 22px;
 }
 
-.partRow:last-child {
-  border-bottom: none;
-}
-
-.partLabel {
-  font-weight: 600;
-}
-
-.partAmount {
-  text-align: right;
-  font-family: "Courier New", Courier, monospace;
+.refBoxTable th {
+  width: 1%;
+  white-space: nowrap;
+  padding-right: 12px;
   font-weight: 700;
+  color: #7f1d1d;
+  background: #fef2f2;
 }
 
-/* Watermark banner in pricing */
-.watermarkBanner {
-  background: #fef3c7;
-  border: 1px dashed #d97706;
-  color: #92400e;
-  padding: 4px 6px;
-  margin: 3px 0;
-  font-size: 9.5px;
-  font-weight: 800;
-  text-align: center;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+.leadDisclaimer {
+  margin: 4px 0 0;
+  font-size: 9px;
+  color: #374151;
+  line-height: 1.28;
 }
 
-.purchaseTypeCol {
+.topMetaRight {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding-top: 2px;
 }
 
-.boxSection {
-  border-bottom: 1.5px solid #000000;
-  padding: 6px 10px;
-}
-
-.boxSection:last-child {
-  border-bottom: none;
-}
-
-.boxTitle {
-  font-weight: 800;
-  font-size: 11px;
-  text-align: center;
-  background: #f1f5f9;
-  padding: 3px 6px;
-  border: 1px solid #cbd5e1;
-  margin-bottom: 6px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.fieldLine {
+.slNoRow {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  font-size: 10.5px;
-  margin-bottom: 4px;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
-.fieldLine strong {
+.slLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.slValue {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 17px;
   font-weight: 700;
-  white-space: nowrap;
+  letter-spacing: 0.03em;
+  color: #111827;
 }
 
-.fieldUnderline {
-  flex: 1;
-  border-bottom: 1px dotted #475569;
-  font-weight: 800;
-  padding-left: 4px;
+.obfNoBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
-/* Payment strip */
-.paymentStrip {
-  border: 1.5px solid #000000;
-  border-top: none;
-  padding: 6px 10px;
-  background: #fafbfc;
+.obfNoLine {
+  width: 100%;
+  border-bottom: 1px solid #374151;
+  min-height: 18px;
+  text-align: right;
+  padding: 0 4px 2px;
 }
 
-.paymentNotice {
-  font-size: 9.5px;
-  color: #1e293b;
-  margin-bottom: 6px;
-  line-height: 1.3;
+.obfNoCaption {
+  font-size: 10px;
+  color: #374151;
+  margin-top: 2px;
 }
 
-.paymentLine {
+/* Form write-on lines */
+.linesBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.lineRow {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: 10px;
+  min-height: 20px;
 }
 
-.paymentHighlight {
-  background: #e0f2fe;
-  border: 1px solid #38bdf8;
-  color: #0369a1;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-weight: 800;
-  font-size: 12px;
+.lbl {
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
 }
 
-/* Declarations */
-.declarationBlock {
-  border: 1.5px solid #000000;
-  border-top: none;
-  padding: 6px 10px;
-  font-size: 8.5px;
-  color: #1e293b;
-  line-height: 1.35;
-  text-align: justify;
+.lblMuted {
+  color: #374151;
+  font-size: 10px;
+  white-space: nowrap;
 }
 
-.sigRow {
-  display: flex;
-  justify-content: space-between;
+.fillLine {
+  flex: 1;
+  min-width: 48px;
+  border-bottom: 1px solid #4b5563;
+  min-height: 17px;
+  padding: 0 4px 1px;
+  display: inline-flex;
   align-items: flex-end;
-  margin-top: 18px;
-  padding-top: 4px;
-  font-size: 11px;
 }
 
-.sigLine {
-  border-top: 1px solid #000000;
-  padding-top: 4px;
-  min-width: 170px;
+.inlineUnderline {
+  display: inline-block;
+  min-width: 90px;
+  border-bottom: 1px solid #4b5563;
+  padding: 0 5px;
+}
+
+.microNote {
+  font-size: 9px;
+  color: #374151;
+  margin: -2px 0 1px;
+}
+
+/* Square checkboxes matching physical paper */
+.chkWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  margin-right: 8px;
+  font-size: 10px;
+}
+
+.chkWrapCol {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-right: 12px;
+  font-size: 10px;
+}
+
+.chkWrapCol > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.chkBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  border: 1px solid #374151;
+  background: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  color: #1e3a8a;
+  line-height: 1;
+}
+
+.subFill {
+  font-size: 8.5px;
+  color: #374151;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.subUnderline {
+  display: inline-block;
+  min-width: 72px;
+  border-bottom: 1px solid #6b7280;
+}
+
+/* PIN digit boxes */
+.pinGrid {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.pinCell {
+  width: 19px;
+  height: 20px;
+  border: 1px solid #374151;
+  background: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+}
+
+/* Middle Section: Particulars Table + Purchase Cards */
+.midSectionGrid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.28fr 0.92fr;
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 8px;
+}
+
+.watermarkCrest {
+  position: absolute;
+  inset: 10% 8%;
+  display: grid;
+  place-items: center;
+  color: rgba(220, 38, 38, 0.08);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.watermarkCrest svg {
+  width: 340px;
+  height: 240px;
+}
+
+.partTable {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  border-collapse: collapse;
+  border: 1.5px solid #1f2937;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.partTable th,
+.partTable td {
+  border: 1px solid #374151;
+  padding: 3.5px 7px;
+  font-size: 9.8px;
+  text-align: left;
+  height: 20px;
+}
+
+.partTable thead th {
+  background: #fee2e2;
+  font-weight: 800;
   text-align: center;
+  letter-spacing: 0.03em;
+  color: #7f1d1d;
+}
+
+.amountCol {
+  width: 38%;
+  text-align: center !important;
+}
+
+.amountCell {
+  text-align: right;
+  vertical-align: middle;
+}
+
+.handwrittenOverlayRow td[rowspan] {
+  text-align: center;
+  vertical-align: middle;
+  background: rgba(249, 250, 251, 0.7);
+}
+
+.prevailingHand {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1.2;
+  transform: rotate(-3deg);
+  color: #1e3a8a;
+}
+
+.subBand th {
+  background: #fee2e2;
+  font-weight: 800;
+  font-size: 9.5px;
+  color: #7f1d1d;
+}
+
+.bandNote {
+  float: right;
   font-weight: 700;
 }
 
-/* Office Use Footer */
-.officeUseBlock {
-  border: 1.5px solid #000000;
-  border-top: 2px solid #000000;
-  margin-top: 8px;
-  background: #f8fafc;
-}
-
-.officeHeader {
-  background: #1e293b;
-  color: #ffffff;
-  font-size: 10px;
+.netRow th {
   font-weight: 800;
-  padding: 2px 8px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  text-align: right;
+  background: #fef2f2;
 }
 
-.officeBody {
-  padding: 6px 10px;
-  font-size: 10px;
+/* Individual & Company Purchase Right Column */
+.purchaseBoxesCol {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.officeGrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 12px;
-  align-items: flex-end;
-  margin-top: 14px;
-  padding-top: 6px;
+.purchaseBox {
+  border: 1.2px solid #991b1b;
+  border-radius: 4px;
+  background: rgba(254, 242, 242, 0.72);
+  overflow: hidden;
 }
 
-.sealBox {
-  border: 1.5px dashed #64748b;
-  padding: 6px 10px;
+.purchaseBoxHeader {
+  padding: 5px 10px;
   text-align: center;
   font-weight: 800;
-  color: #475569;
-  letter-spacing: 0.06em;
-  font-size: 9.5px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: #7f1d1d;
+  background: #fee2e2;
+  border-bottom: 1px solid #fca5a5;
 }
 
-/* Verified Seal Badges and Stamping */
+.purchaseBoxBody {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.boxField {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 9.8px;
+  color: #111827;
+}
+
+.boxField > span:first-child {
+  white-space: nowrap;
+}
+
+.boxUnderline {
+  flex: 1;
+  border-bottom: 1px solid #4b5563;
+  min-height: 15px;
+  padding: 0 3px;
+}
+
+.nomineeRow {
+  display: grid;
+  grid-template-columns: 1fr 0.85fr;
+  gap: 8px;
+  align-items: end;
+}
+
+.nomineeLeft {
+  border-right: 1px solid #4b5563;
+  padding-right: 6px;
+}
+
+.nomineeLeft span {
+  display: block;
+  font-size: 9.8px;
+  font-weight: 600;
+}
+
+.nomineeLeft small {
+  display: block;
+  font-size: 8px;
+  line-height: 1.18;
+  color: #374151;
+  margin-top: 2px;
+}
+
+.nomineeFill {
+  border-bottom: 1px solid #4b5563;
+  min-height: 18px;
+}
+
+/* Demographics Strip */
+.demoStrip {
+  border-top: 1px solid #374151;
+  border-bottom: 1px solid #374151;
+  padding: 5px 4px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.demoRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 9.8px;
+}
+
+/* Shaded Sections (Payment Details & Order Details) */
+.shadedSection {
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+}
+
+.shadedBar {
+  background: #fecaca;
+  color: #7f1d1d;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 10px;
+}
+
+.shadedBody {
+  padding: 6px 10px 8px;
+  font-size: 9.8px;
+  color: #1f2937;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.declPara {
+  margin: 2px 0 0;
+  font-size: 8.5px;
+  line-height: 1.32;
+  color: #1f2937;
+  text-align: justify;
+}
+
+.custSigRow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 10px;
+}
+
+.custSigRight {
+  min-width: 150px;
+  text-align: center;
+  padding-top: 3px;
+  border-top: 1px dotted #6b7280;
+}
+
+.dealerFooterRow {
+  display: grid;
+  grid-template-columns: 1fr 0.7fr 1.2fr;
+  gap: 12px;
+  align-items: end;
+  margin-top: 16px;
+  font-size: 10px;
+}
+
+.sealLabel {
+  text-align: center;
+  font-size: 10px;
+  color: #374151;
+}
+
+.dealerSigWrap {
+  position: relative;
+  text-align: right;
+  padding-top: 22px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #111827;
+}
+
+/* Verified Stamp Overlay */
 .verifiedHeaderBadge {
   display: inline-flex;
   align-items: center;
@@ -614,29 +636,10 @@
   object-fit: contain;
 }
 
-.sheetVerifiedPill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  background: #f0fdf4;
-  border: 1.5px solid #22c55e;
-  color: #14532d;
-  font-size: 9px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  padding: 4px 10px;
-  margin-bottom: 8px;
-  border-radius: 4px;
-  print-color-adjust: exact;
-  -webkit-print-color-adjust: exact;
-}
-
 .obfVerifiedSealWrapper {
   position: absolute;
-  bottom: 8px;
-  right: -6px;
+  bottom: 14px;
+  right: 6px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -645,60 +648,101 @@
 }
 
 .obfVerifiedSealImg {
-  width: 82px;
-  height: 82px;
+  width: 68px;
+  height: 68px;
   object-fit: contain;
   transform: rotate(-7deg);
-  opacity: 0.94;
+  opacity: 0.92;
   filter: drop-shadow(0 2px 4px rgba(22, 101, 52, 0.15));
-  print-color-adjust: exact;
-  -webkit-print-color-adjust: exact;
 }
 
 .obfSignatureInfo {
   display: flex;
   flex-direction: column;
   text-align: left;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-  font-size: 8px;
-  line-height: 1.25;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 7.5px;
+  line-height: 1.2;
   color: #14532d;
 }
 
 .obfSignerTitle {
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: #166534;
-  font-size: 7.5px;
 }
 
 .obfSignerName {
   font-weight: 700;
-  font-size: 9px;
+  font-size: 8.5px;
   color: #0f172a;
 }
 
 .obfSignerTimestamp {
   color: #475569;
-  font-size: 7.5px;
 }
 
 .obfSignerVin {
   font-family: monospace;
-  font-weight: 800;
+  font-weight: 700;
   color: #1d4ed8;
-  font-size: 8px;
-  margin-top: 1px;
+}
+
+/* Compact Mode (inside Ledger Side Set 1) */
+.sheetCompact {
+  max-width: none;
+  width: 100%;
+  border-radius: 6px;
+  padding: 10px 12px 14px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  margin-bottom: 0;
+  font-size: 9px;
+  overflow-x: hidden;
+}
+
+.sheetCompact .banner {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+
+.sheetCompact .ink {
+  font-size: 10.5px;
+}
+
+.sheetCompact .topMetaGrid {
+  grid-template-columns: 1.3fr 0.75fr;
+  gap: 10px;
+}
+
+.sheetCompact .refBoxTable th {
+  width: 130px;
+  font-size: 8.5px;
+}
+
+.sheetCompact .midSectionGrid {
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.sheetCompact .pinCell {
+  width: 15px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.sheetCompact .obfVerifiedSealImg {
+  width: 52px;
+  height: 52px;
 }
 
 /* Print Styles */
 @media print {
-  body * {
+  :global(body:not([data-printing-form20='true'])):has(.backdrop) * {
     visibility: hidden;
   }
 
-  .sheet, .sheet * {
+  .sheet,
+  .sheet * {
     visibility: visible;
   }
 
@@ -720,8 +764,9 @@
     width: 100%;
     max-width: 100%;
     margin: 0;
-    padding: 10mm 15mm;
+    padding: 10mm 13mm;
     border: none;
     box-shadow: none;
+    background: #ffffff;
   }
 }

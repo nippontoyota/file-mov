@@ -5,9 +5,13 @@ import Link from 'next/link';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import type { LedgerPaymentItem } from '@/components/ledger/ledger-types';
 import { BoWorkbenchSplit } from './bo-workbench-split';
 import { BoFileBundleViewer } from './bo-file-bundle-viewer';
 import type { Form20Data } from '@/modules/back-office/form20-types';
+import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import type { Json } from '@/lib/database.types';
 import wbStyles from '@/app/(workspace)/back-office/workbench.module.css';
 import splitStyles from './bo-split-workspace.module.css';
@@ -40,6 +44,7 @@ interface BoSplitWorkspaceProps {
   isBOReady: boolean;
   submission?: SubmissionInfo | null;
   advancePayment?: PaymentSummary | null;
+  payments?: LedgerPaymentItem[];
   aadhaarDoc?: { id: string } | null;
   panDoc?: { id: string } | null;
   prep: Record<string, unknown> | null | undefined;
@@ -47,6 +52,7 @@ interface BoSplitWorkspaceProps {
   insurancePolicy?: Record<string, unknown> | null;
   accountsRecord?: Record<string, unknown> | null;
   accessoriesRecord?: Record<string, unknown> | null;
+  deliveryRecord?: Record<string, unknown> | null;
   initialTab?: 'pdi' | 'forms' | 'form20';
 }
 
@@ -60,6 +66,7 @@ export function BoSplitWorkspace({
   isBOReady,
   submission,
   advancePayment,
+  payments,
   aadhaarDoc,
   panDoc,
   prep,
@@ -67,25 +74,39 @@ export function BoSplitWorkspace({
   insurancePolicy,
   accountsRecord,
   accessoriesRecord,
+  deliveryRecord,
   initialTab,
 }: BoSplitWorkspaceProps) {
   const [splitOpen, setSplitOpen] = useState(false);
   const initialServerForm20 = (prep?.form20_data as Partial<Form20Data> | null | undefined) ?? null;
   const [prevServerForm20, setPrevServerForm20] = useState(initialServerForm20);
   const [liveSavedForm20, setLiveSavedForm20] = useState<Partial<Form20Data> | null>(initialServerForm20);
+  const initialServerFormsData = (prep?.forms_data as ExtraFormsDataMap | null | undefined) ?? null;
+  const [prevServerFormsData, setPrevServerFormsData] = useState(initialServerFormsData);
+  const [liveSavedFormsData, setLiveSavedFormsData] = useState<ExtraFormsDataMap | null>(initialServerFormsData);
 
   if (initialServerForm20 !== prevServerForm20) {
     setPrevServerForm20(initialServerForm20);
     setLiveSavedForm20(initialServerForm20);
   }
+  if (initialServerFormsData !== prevServerFormsData) {
+    setPrevServerFormsData(initialServerFormsData);
+    setLiveSavedFormsData(initialServerFormsData);
+  }
 
-  const form20DocRaw = docs.find(d => d.kind === 'form20' && d.status === 'ready');
-  const form20Doc = form20DocRaw
-    ? {
-        id: String(form20DocRaw.id),
-        version: typeof form20DocRaw.version === 'number' ? form20DocRaw.version : undefined,
-      }
-    : null;
+  const docByKind = (kind: string) => {
+    const raw = docs.find(d => d.kind === kind && d.status === 'ready');
+    return raw
+      ? {
+          id: String(raw.id),
+          version: typeof raw.version === 'number' ? raw.version : undefined,
+        }
+      : null;
+  };
+  const form20Doc = docByKind('form20');
+  const form21Doc = docByKind('form21');
+  const form22Doc = docByKind('form22');
+  const form34Doc = docByKind('form34');
 
   useEffect(() => {
     if (!splitOpen) return;
@@ -99,7 +120,7 @@ export function BoSplitWorkspace({
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`${splitStyles.shell} ${splitOpen ? splitStyles.shellSplit : ''}`}
+        className={`${splitStyles.shell} ${splitStyles.shellFixed} ${splitOpen ? splitStyles.shellSplit : ''}`}
         data-print-passthrough="true"
       >
         <div className={splitStyles.workspaceRow} data-print-passthrough="true">
@@ -130,16 +151,96 @@ export function BoSplitWorkspace({
               </div>
             ) : (
               <>
-                <Link href="/back-office" className={wbStyles.backLink} data-no-print="true">
-                  ← Back to Back Office Queue
-                </Link>
+                <div className={splitStyles.topWorkspaceBar} data-no-print="true">
+                  <div className={splitStyles.topWorkspaceLeft}>
+                    <div className={splitStyles.topTitleRow}>
+                      <Link href="/back-office" className={splitStyles.topBackLink} title="Back to Back Office Queue">
+                        ← Queue
+                      </Link>
+                      <h1 className={splitStyles.topCustomerTitle}>{customerName || 'Customer Booking'}</h1>
+                      <span className={splitStyles.topBookingMeta}>
+                        Order ID: {bookingNumber || booking.id.slice(0, 8)} · {booking.branches?.name || 'Showroom'}
+                      </span>
+                      <SpecialRequestBadge
+                        active={Boolean(submission?.tl_special_request)}
+                        notes={submission?.tl_special_request_notes}
+                      />
+                    </div>
 
-                <div className={wbStyles.header} data-no-print="true">
-                  <div>
-                    <h1 className={wbStyles.title}>{customerName || 'Customer Booking'}</h1>
-                    <p className={wbStyles.subtitle}>
-                      Customer ID: <strong>{booking.customer_id || 'Not entered'}</strong> · Booking: <strong>{bookingNumber || booking.id.slice(0, 8)}</strong> · {booking.branches?.name || 'Showroom'}
-                    </p>
+                    <div className={splitStyles.topDossierRow}>
+                      <span className={splitStyles.topDossierChip}>
+                        <span className={splitStyles.topDossierKey}>Vehicle</span>
+                        <strong>{modelName || '—'}</strong>
+                        {(suffixName || colourName) && (
+                          <span className={splitStyles.topDossierMuted}>
+                            ({[suffixName, colourName].filter(Boolean).join(' · ')})
+                          </span>
+                        )}
+                      </span>
+
+                      <span className={splitStyles.topDossierDivider} aria-hidden="true" />
+
+                      <span className={splitStyles.topDossierChip}>
+                        <span className={splitStyles.topDossierKey}>Chassis / VIN</span>
+                        <code className={splitStyles.topVinCode}>
+                          {submission?.allocation_ref || '—'}
+                        </code>
+                      </span>
+
+                      {submission?.ctdms_invoice_no && (
+                        <>
+                          <span className={splitStyles.topDossierDivider} aria-hidden="true" />
+                          <span className={splitStyles.topDossierChip}>
+                            <span className={splitStyles.topDossierKey}>CTDMS Inv</span>
+                            <code className={splitStyles.topVinCode}>{submission.ctdms_invoice_no}</code>
+                          </span>
+                        </>
+                      )}
+
+                      <span className={splitStyles.topDossierDivider} aria-hidden="true" />
+
+                      <span className={splitStyles.topDossierChip}>
+                        <span className={splitStyles.topDossierKey}>KYC</span>
+                        {aadhaarDoc ? (
+                          <DocumentPreviewModal
+                            documentId={aadhaarDoc.id}
+                            label="Aadhaar"
+                            title="Aadhaar Card"
+                            subtitle={customerName || 'Customer'}
+                          />
+                        ) : (
+                          <span className={splitStyles.topMissingBadge}>Aadhaar Missing</span>
+                        )}
+                        {panDoc ? (
+                          <DocumentPreviewModal
+                            documentId={panDoc.id}
+                            label="PAN"
+                            title="PAN Card"
+                            subtitle={customerName || 'Customer'}
+                          />
+                        ) : (
+                          <span className={splitStyles.topMissingBadge}>PAN Missing</span>
+                        )}
+                        {Array.from(
+                          docs
+                            .filter(d => d.status === 'ready' && EXTRA_KYC_KIND_SET.has(String(d.kind)))
+                            .reduce((acc, doc) => {
+                              const k = String(doc.kind);
+                              if (!acc.has(k)) acc.set(k, doc);
+                              return acc;
+                            }, new Map<string, Record<string, unknown>>())
+                            .values(),
+                        ).map((doc) => (
+                          <DocumentPreviewModal
+                            key={String(doc.id)}
+                            documentId={String(doc.id)}
+                            label={kycKindLabel(String(doc.kind))}
+                            title={kycKindLabel(String(doc.kind))}
+                            subtitle={customerName || 'Customer'}
+                          />
+                        ))}
+                      </span>
+                    </div>
                   </div>
 
                   <div className={wbStyles.headerActions}>
@@ -148,7 +249,7 @@ export function BoSplitWorkspace({
                       className={splitStyles.splitBtn}
                       onClick={() => setSplitOpen(true)}
                       aria-pressed={false}
-                      title="Open customer OBF file side by side"
+                      title="Open customer document pack side by side"
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -158,60 +259,17 @@ export function BoSplitWorkspace({
                     </button>
                   </div>
                 </div>
-
-                <div className={wbStyles.dossierSummary} data-no-print="true">
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Vehicle</span>
-                    <span className={wbStyles.dossierValue}>{modelName || 'Toyota Model'}</span>
-                    <span className={wbStyles.dossierSub}>
-                      {suffixName || 'Std'} · {colourName || 'Std'}
-                    </span>
-                  </div>
-
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Chassis / VIN</span>
-                    <span className={wbStyles.dossierValue} style={{ fontFamily: 'monospace', color: '#1e40af' }}>
-                      {submission?.allocation_ref || 'Awaiting Allocation'}
-                    </span>
-                  </div>
-
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>KYC Documents</span>
-                    <div style={{ display: 'flex', gap: '10px', marginTop: '2px', flexWrap: 'wrap', alignItems: 'center' }}>
-                      {aadhaarDoc ? (
-                        <DocumentPreviewModal
-                          documentId={aadhaarDoc.id}
-                          label="Aadhaar"
-                          title="Aadhaar Card"
-                          subtitle={customerName || 'Customer'}
-                        />
-                      ) : (
-                        <span style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 550 }}>Aadhaar Missing</span>
-                      )}
-                      {panDoc ? (
-                        <DocumentPreviewModal
-                          documentId={panDoc.id}
-                          label="PAN"
-                          title="PAN Card"
-                          subtitle={customerName || 'Customer'}
-                        />
-                      ) : (
-                        <span style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 550 }}>PAN Missing</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
               </>
             )}
 
             {!isBOReady && !splitOpen && (
-              <div data-no-print="true" style={{ padding: '14px 18px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', marginBottom: '20px', color: '#92400e', fontSize: '13px' }}>
+              <div data-no-print="true" style={{ padding: '8px 14px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', marginTop: '10px', color: '#92400e', fontSize: '12.5px', flexShrink: 0 }}>
                 <strong>Note:</strong> This booking file is currently in Sales review ({booking.state}). Back Office preparation and department dispatches will formalize once fully approved by Sales.
               </div>
             )}
 
             <div
-              className={splitOpen ? splitStyles.mainColumnBodySplit : undefined}
+              className={splitOpen ? splitStyles.mainColumnBodySplit : splitStyles.mainColumnBody}
               data-print-passthrough="true"
             >
               <BoWorkbenchSplit
@@ -219,6 +277,7 @@ export function BoSplitWorkspace({
                 revision={booking.revision}
                 bookingDataRaw={booking.data}
                 allocationRef={submission?.allocation_ref}
+                submission={submission}
                 branchName={booking.branches?.name}
                 customerName={customerName}
                 prep={prep}
@@ -229,6 +288,9 @@ export function BoSplitWorkspace({
                 initialTab={initialTab}
                 splitMode={splitOpen}
                 onSavedForm20={setLiveSavedForm20}
+                onSavedExtraForm={(key, saved) =>
+                  setLiveSavedFormsData(prev => ({ ...(prev || {}), [key]: saved }))
+                }
               />
             </div>
           </div>
@@ -250,11 +312,28 @@ export function BoSplitWorkspace({
                   <BoFileBundleViewer
                     booking={booking}
                     advancePayment={advancePayment}
+                    payments={payments}
                     submission={submission}
+                    prep={prep}
+                    insurancePolicy={insurancePolicy}
+                    accountsRecord={accountsRecord}
+                    accessoriesRecord={accessoriesRecord}
+                    deliveryRecord={deliveryRecord}
+                    docs={docs.map(d => ({
+                      id: String(d.id),
+                      kind: d.kind ? String(d.kind) : undefined,
+                      filename: d.filename ? String(d.filename) : undefined,
+                      status: d.status ? String(d.status) : undefined,
+                      version: typeof d.version === 'number' ? d.version : undefined,
+                    }))}
                     aadhaarDoc={aadhaarDoc}
                     panDoc={panDoc}
                     form20Doc={form20Doc}
+                    form21Doc={form21Doc}
+                    form22Doc={form22Doc}
+                    form34Doc={form34Doc}
                     savedForm20={liveSavedForm20}
+                    savedFormsData={liveSavedFormsData}
                     branchName={booking.branches?.name}
                   />
                 </div>

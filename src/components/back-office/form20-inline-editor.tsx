@@ -1,11 +1,17 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import type { Json } from '@/lib/database.types';
 import { bookingData } from '@/modules/bookings/fields';
-import { getDefaultForm20Data, type Form20Data } from '@/modules/back-office/form20-types';
+import {
+  FORM20_OWNERSHIP_OPTIONS,
+  getDefaultForm20Data,
+  normalizeOwnershipType,
+  type Form20Data,
+} from '@/modules/back-office/form20-types';
+import { InHouseSelect, type SelectOption } from '@/components/bookings/in-house-select';
 import { saveForm20Data } from '@/modules/back-office/actions';
 import {
   FORM20_PAGE_H,
@@ -15,6 +21,7 @@ import {
   type FieldOffset,
 } from '@/modules/back-office/form20-layout';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { bookingDocumentsEndpoint } from '@/lib/role-url';
 import styles from './form20-inline-editor.module.css';
 
 interface SheetFieldProps {
@@ -160,23 +167,24 @@ function SheetField({
   );
 }
 
-const OWNERSHIP_OPTIONS = [
-  '9. INDIVIDUAL',
-  '7. FIRM',
-  '11. MULTIPLE OWNER',
-  '6. EDUCATIONAL INSTITUTE',
-  '8. GOVERNMENT UNDERTAKING',
-  '14. STATE GOVERNMENT',
-  '2. CENTRAL GOVERNMENT',
-  '10. LOCAL AUTHORITY',
-  '1. AUTONOMOUS BODY',
-  '3. CHARITABLE TRUST',
-  '4. DRIVING TRAINING SCHOOL',
-  '5. DIVYANGJAN',
-  '13. POLICE DEPARTMENT',
-  '15. STATE TRANSPORT CORP',
-  '12. OTHERS',
-] as const;
+const OWNERSHIP_SELECT_OPTIONS: SelectOption[] = FORM20_OWNERSHIP_OPTIONS.map(opt => ({
+  value: opt,
+  label: opt,
+}));
+
+const AGREEMENT_SELECT_OPTIONS: SelectOption[] = [
+  { value: 'none', label: 'None (Direct / Cash)' },
+  { value: 'hypothecation', label: 'Subject to Hypothecation' },
+  { value: 'hire_purchase', label: 'Hire-Purchase / Lease Agreement' },
+];
+
+function RequiredStar() {
+  return (
+    <span className={styles.reqStar} aria-hidden="true">
+      *
+    </span>
+  );
+}
 
 const INK_COLORS = [
   { label: 'Black ink', value: '#111827' },
@@ -185,10 +193,47 @@ const INK_COLORS = [
 ] as const;
 
 const SIZE_STEPS = [0.84, 0.92, 1.0, 1.12, 1.24] as const;
-const ZOOM_STEPS = [0.75, 0.9, 1.0, 1.18, 1.35] as const;
-const BASE_SHEET_PX = 620;
+const ZOOM_STEPS = [0.75, 0.9, 1.0, 1.15, 1.3] as const;
+const BASE_SHEET_PX = 720;
 const HANDWRITTEN_FONT = '"Kalam", "Bradley Hand", "Segoe Print", cursive';
 const CLEAN_PRINT_FONT = '"Helvetica Neue", Arial, sans-serif';
+const PRINT_STATE_EVENT = 'filesdigi-form20-printed';
+
+function getPrintStorageKey(bookingId: string) {
+  return `filesdigi.form20.printed.${bookingId}`;
+}
+
+function subscribePrintState(cb: () => void) {
+  window.addEventListener('storage', cb);
+  window.addEventListener(PRINT_STATE_EVENT, cb);
+  return () => {
+    window.removeEventListener('storage', cb);
+    window.removeEventListener(PRINT_STATE_EVENT, cb);
+  };
+}
+
+function markForm20Printed(bookingId: string) {
+  try {
+    window.localStorage.setItem(getPrintStorageKey(bookingId), '1');
+    window.dispatchEvent(new Event(PRINT_STATE_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function useForm20Printed(bookingId: string): boolean {
+  return useSyncExternalStore(
+    subscribePrintState,
+    () => {
+      try {
+        return window.localStorage.getItem(getPrintStorageKey(bookingId)) === '1';
+      } catch {
+        return false;
+      }
+    },
+    () => false,
+  );
+}
 
 interface Form20InlineEditorProps {
   bookingId: string;
@@ -235,13 +280,21 @@ export function Form20InlineEditor({
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [isUploadingSigned, setIsUploadingSigned] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [stepPopup, setStepPopup] = useState<'need_print' | 'already_printed' | null>(null);
+  const hasPrinted = useForm20Printed(bookingId);
   const autoSaveTimerRef = useRef<number | null>(null);
   const cleanupTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const formContainerRef = useRef<HTMLDivElement | null>(null);
   const pageFrameRef = useRef<HTMLDivElement | null>(null);
   const latestFormDataRef = useRef(formData);
   const pendingSaveRef = useRef(false);
+
+  useEffect(() => {
+    const scrollPane = rootRef.current?.closest('[data-bo-scroll-pane="true"]');
+    scrollPane?.scrollTo({ top: 0 });
+  }, [activeView, activePage]);
 
   const currentSyncKey = JSON.stringify([savedForm20 ?? null, bookingDataRaw, allocationRef ?? null, branchName ?? null]);
   if (currentSyncKey !== prevSyncKey) {
@@ -362,13 +415,68 @@ export function Form20InlineEditor({
     scheduleAutoSave(next);
   };
 
-  const handlePrint = () => {
+  const executePrint = async () => {
     flushPendingSave();
+    markForm20Printed(bookingId);
     document.body.setAttribute('data-printing-form20', 'true');
-    window.print();
-    cleanupTimerRef.current = window.setTimeout(() => {
+
+    // Ensure all 4 Form 20 template images are loaded and decoded before printing
+    // (especially when printing directly from Edit Details while preview is hidden).
+    try {
+      await Promise.race([
+        Promise.all(
+          [1, 2, 3, 4].map(
+            num =>
+              new Promise<void>(resolve => {
+                const img = new window.Image();
+                img.onload = () => {
+                  if (typeof img.decode === 'function') {
+                    img.decode().catch(() => undefined).finally(resolve);
+                  } else {
+                    resolve();
+                  }
+                };
+                img.onerror = () => resolve();
+                img.src = `/templates/form20-page-${num}.png`;
+              })
+          )
+        ),
+        new Promise<void>(resolve => window.setTimeout(resolve, 1200)),
+      ]);
+    } catch {
+      // Proceed to print even if pre-decode check is skipped
+    }
+
+    const cleanup = () => {
       document.body.removeAttribute('data-printing-form20');
-    }, 2000);
+      if (cleanupTimerRef.current) {
+        window.clearTimeout(cleanupTimerRef.current);
+        cleanupTimerRef.current = null;
+      }
+    };
+
+    window.addEventListener('afterprint', cleanup, { once: true });
+    cleanupTimerRef.current = window.setTimeout(cleanup, 15000);
+
+    window.requestAnimationFrame(() => {
+      window.print();
+    });
+  };
+
+  const handlePrintClick = () => {
+    if (hasPrinted || signedDoc) {
+      setStepPopup('already_printed');
+      return;
+    }
+    void executePrint();
+  };
+
+  const handleUploadClick = () => {
+    if (!hasPrinted && !signedDoc) {
+      setStepPopup('need_print');
+      return;
+    }
+    fileInputRef.current?.click();
   };
 
   const handleFormEnterAdvance = (e: React.KeyboardEvent<HTMLDivElement>, scope: 'form' | 'preview') => {
@@ -403,10 +511,19 @@ export function Form20InlineEditor({
     });
   };
 
-  const shortcutHandlersRef = useRef({ handlePrint, activeView });
+  const shortcutHandlersRef = useRef({ handlePrint: executePrint, activeView });
   useEffect(() => {
-    shortcutHandlersRef.current = { handlePrint, activeView };
+    shortcutHandlersRef.current = { handlePrint: executePrint, activeView };
   });
+
+  useEffect(() => {
+    if (!stepPopup) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setStepPopup(null);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [stepPopup]);
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -462,7 +579,7 @@ export function Form20InlineEditor({
     body.set('kind', 'form20');
     body.set('file', file);
     try {
-      const res = await fetch('/api/booking-documents', { method: 'POST', body });
+      const res = await fetch(bookingDocumentsEndpoint('bo'), { method: 'POST', body });
       const result = await res.json();
       if (!res.ok) {
         setUploadMsg({ type: 'err', text: result.error || 'Upload failed' });
@@ -503,10 +620,10 @@ export function Form20InlineEditor({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={styles.root}>
+      <div ref={rootRef} className={styles.root} data-print-passthrough="true">
         {/* Sticky Header Bar */}
         <div className={styles.toolbar} data-no-print="true">
-          <div className={styles.toolbarTopRow}>
+          <div className={`${styles.toolbarTopRow} ${splitMode ? styles.toolbarTopRowCompact : ''}`}>
             <div className={styles.toolbarLeft}>
               <button
                 type="button"
@@ -521,7 +638,9 @@ export function Form20InlineEditor({
               <div className={styles.titleGroup}>
                 <h2>Form 20</h2>
               </div>
+            </div>
 
+            <div className={styles.toolbarCenter}>
               <div className={styles.viewTabs} role="tablist" aria-label="Form 20 view">
                 <button
                   type="button"
@@ -575,35 +694,60 @@ export function Form20InlineEditor({
             </div>
 
             <div className={styles.toolbarActions}>
-              <span
-                className={`${styles.autoSaveBadge} ${
-                  saveState === 'saving'
-                    ? styles.autoSaveSaving
-                    : saveState === 'saved'
-                    ? styles.autoSaveSaved
-                    : saveState === 'error'
-                    ? styles.autoSaveError
-                    : ''
-                }`}
-                aria-live="polite"
-              >
-                <span className={styles.autoSaveDot} aria-hidden="true" />
-                {saveState === 'saving'
-                  ? 'Saving...'
-                  : saveState === 'saved'
-                  ? 'All changes saved'
-                  : saveState === 'error'
-                  ? saveError || 'Auto-save failed'
-                  : 'Auto-save on'}
-              </span>
+              {saveState === 'error' && (
+                <span className={`${styles.autoSaveBadge} ${styles.autoSaveError}`} aria-live="polite">
+                  <span className={styles.autoSaveDot} aria-hidden="true" />
+                  {saveError || 'Save failed'}
+                </span>
+              )}
+
+              {uploadMsg && (
+                <span
+                  className={`${styles.autoSaveBadge} ${uploadMsg.type === 'ok' ? styles.autoSaveSaved : styles.autoSaveError}`}
+                  aria-live="polite"
+                >
+                  {uploadMsg.text}
+                </span>
+              )}
+
+              {signedDoc && (
+                <DocumentPreviewModal
+                  documentId={signedDoc.id}
+                  label={`View Signed (v${signedDoc.version})`}
+                  title="Form 20 Signed Copy"
+                  subtitle={`Customer: ${customerName || 'Registered Owner'}`}
+                />
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,image/jpeg,image/png"
+                onChange={handleUploadSignedChange}
+                hidden
+              />
 
               <button
                 type="button"
-                className={styles.printBtn}
-                onClick={handlePrint}
-                title="Print all 4 mapped Form 20 pages in A4 (Ctrl/Cmd + P)"
+                className={`${styles.toolbarActionBtn} ${!hasPrinted && !signedDoc ? styles.actionGreen : styles.actionMuted}`}
+                onClick={handlePrintClick}
+                title={hasPrinted || signedDoc ? 'Already printed in A4 (click for options)' : 'Print all 4 mapped Form 20 pages in A4 (Ctrl/Cmd + P)'}
               >
                 Print A4
+              </button>
+
+              <button
+                type="button"
+                className={`${styles.toolbarActionBtn} ${hasPrinted || signedDoc ? styles.actionGreen : styles.actionMuted}`}
+                disabled={isUploadingSigned}
+                onClick={handleUploadClick}
+                title={!hasPrinted && !signedDoc ? 'Print A4 first before uploading signed Form 20' : signedDoc ? 'Upload a newer signed copy of Form 20' : 'Upload signed Form 20 PDF or JPEG'}
+              >
+                {isUploadingSigned
+                  ? 'Uploading...'
+                  : signedDoc
+                  ? 'Replace Signed'
+                  : 'Upload Signed'}
               </button>
             </div>
           </div>
@@ -734,9 +878,8 @@ export function Form20InlineEditor({
           </AnimatePresence>
         </div>
 
-      <div className={styles.viewStage}>
+      <div className={styles.viewStage} data-print-passthrough="true">
       {/* Default View: Clean Structured Input Form */}
-      <AnimatePresence initial={false} mode="popLayout">
       {activeView === 'form' && (
         <motion.div
           key="form-view"
@@ -744,10 +887,9 @@ export function Form20InlineEditor({
           className={styles.structuredForm}
           onKeyDown={e => handleFormEnterAdvance(e, 'form')}
           data-no-print="true"
-          initial={{ opacity: 0, x: -16 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -12 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
         >
           {/* 1. Owner & Nominee */}
           <section className={styles.formSectionBlock} aria-label="Owner and Nominee">
@@ -758,7 +900,7 @@ export function Form20InlineEditor({
 
             <div className={styles.fieldGrid}>
               <label className={styles.fieldLabel}>
-                Full Name (Registered Owner)
+                <span className={styles.fieldLabelText}>Full Name (Registered Owner)<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.full_name}
@@ -768,7 +910,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                S/o, W/o, or D/o
+                <span className={styles.fieldLabelText}>S/o, W/o, or D/o<RequiredStar /></span>
                 <input
                   className={`${styles.textControl} ${!formData.son_wife_daughter_of.trim() ? styles.textControlMissing : ''}`}
                   value={formData.son_wife_daughter_of}
@@ -778,7 +920,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Age
+                <span className={styles.fieldLabelText}>Age<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.age}
@@ -788,7 +930,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Mobile Number
+                <span className={styles.fieldLabelText}>Mobile Number<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.mobile_number}
@@ -807,18 +949,18 @@ export function Form20InlineEditor({
                 />
               </label>
 
-              <label className={styles.fieldLabel}>
-                Ownership Type
-                <select
-                  className={styles.selectControl}
-                  value={formData.ownership_type}
-                  onChange={e => updateField('ownership_type', e.target.value)}
-                >
-                  {OWNERSHIP_OPTIONS.map(opt => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              </label>
+              <div className={styles.fieldLabel}>
+                <span className={styles.fieldLabelText}>Ownership Type<RequiredStar /></span>
+                <InHouseSelect
+                  name="ownership_type"
+                  label="Ownership Type"
+                  options={OWNERSHIP_SELECT_OPTIONS}
+                  value={normalizeOwnershipType(formData.ownership_type)}
+                  onChange={val => updateField('ownership_type', val)}
+                  required
+                  compact
+                />
+              </div>
 
               <label className={styles.fieldLabel}>
                 Place of Birth
@@ -840,7 +982,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
-                Permanent Address
+                <span className={styles.fieldLabelText}>Permanent Address<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.permanent_address}
@@ -873,7 +1015,7 @@ export function Form20InlineEditor({
               </div>
 
               <label className={styles.fieldLabel}>
-                Nominee Name
+                <span className={styles.fieldLabelText}>Nominee Name<RequiredStar /></span>
                 <input
                   className={`${styles.textControl} ${!formData.nominee_name.trim() ? styles.textControlMissing : ''}`}
                   value={formData.nominee_name}
@@ -883,7 +1025,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Relationship with Nominee
+                <span className={styles.fieldLabelText}>Relationship with Nominee<RequiredStar /></span>
                 <input
                   className={`${styles.textControl} ${!formData.nominee_relationship.trim() ? styles.textControlMissing : ''}`}
                   value={formData.nominee_relationship}
@@ -893,7 +1035,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Licensing Authority (SRTO / RTO)
+                <span className={styles.fieldLabelText}>Licensing Authority (SRTO / RTO)<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.licensing_authority}
@@ -902,7 +1044,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Application Date
+                <span className={styles.fieldLabelText}>Application Date<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.application_date}
@@ -921,7 +1063,7 @@ export function Form20InlineEditor({
 
             <div className={styles.fieldGrid}>
               <label className={styles.fieldLabel}>
-                Chassis No.
+                <span className={styles.fieldLabelText}>Chassis No.<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   style={{ fontFamily: 'monospace' }}
@@ -931,7 +1073,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Engine / Motor No.
+                <span className={styles.fieldLabelText}>Engine / Motor No.<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   style={{ fontFamily: 'monospace' }}
@@ -941,7 +1083,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Maker&apos;s Name
+                <span className={styles.fieldLabelText}>Maker&apos;s Name<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.maker_name}
@@ -950,7 +1092,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Class of Vehicle
+                <span className={styles.fieldLabelText}>Class of Vehicle<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.class_of_vehicle}
@@ -959,7 +1101,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Type of Body
+                <span className={styles.fieldLabelText}>Type of Body<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.type_of_body}
@@ -968,7 +1110,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Type of Vehicle
+                <span className={styles.fieldLabelText}>Type of Vehicle<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.type_of_vehicle}
@@ -977,7 +1119,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Month &amp; Year of Manufacture
+                <span className={styles.fieldLabelText}>Month &amp; Year of Manufacture<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.mfg_month_year}
@@ -986,7 +1128,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Colour
+                <span className={styles.fieldLabelText}>Colour<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.colour}
@@ -995,7 +1137,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Fuel Used
+                <span className={styles.fieldLabelText}>Fuel Used<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.fuel_used}
@@ -1031,7 +1173,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Seating Capacity
+                <span className={styles.fieldLabelText}>Seating Capacity<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.seating_capacity}
@@ -1097,7 +1239,7 @@ export function Form20InlineEditor({
               </div>
 
               <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
-                Dealer Name &amp; Address
+                <span className={styles.fieldLabelText}>Dealer Name &amp; Address<RequiredStar /></span>
                 <textarea
                   className={styles.textareaControl}
                   value={formData.dealer_name_address}
@@ -1116,7 +1258,7 @@ export function Form20InlineEditor({
 
             <div className={styles.fieldGrid}>
               <label className={styles.fieldLabel}>
-                Insurance Cert / Cover Note No.
+                <span className={styles.fieldLabelText}>Insurance Cert / Cover Note No.<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.insurance_cert_cover_no}
@@ -1125,7 +1267,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Insurance Company
+                <span className={styles.fieldLabelText}>Insurance Company<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.insurance_company}
@@ -1134,7 +1276,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Insurance Issue Date
+                <span className={styles.fieldLabelText}>Insurance Issue Date<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.insurance_date}
@@ -1143,7 +1285,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Prescribed Fee (Rs.)
+                <span className={styles.fieldLabelText}>Prescribed Fee (Rs.)<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.prescribed_fee}
@@ -1152,7 +1294,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Insurance Valid From
+                <span className={styles.fieldLabelText}>Insurance Valid From<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.insurance_valid_from}
@@ -1161,7 +1303,7 @@ export function Form20InlineEditor({
               </label>
 
               <label className={styles.fieldLabel}>
-                Insurance Valid To
+                <span className={styles.fieldLabelText}>Insurance Valid To<RequiredStar /></span>
                 <input
                   className={styles.textControl}
                   value={formData.insurance_valid_to}
@@ -1169,18 +1311,18 @@ export function Form20InlineEditor({
                 />
               </label>
 
-              <label className={styles.fieldLabel}>
-                Hypothecation / Hire-Purchase Agreement
-                <select
-                  className={styles.selectControl}
+              <div className={styles.fieldLabel}>
+                <span className={styles.fieldLabelText}>Hypothecation / Hire-Purchase Agreement<RequiredStar /></span>
+                <InHouseSelect
+                  name="agreement_type"
+                  label="Hypothecation / Hire-Purchase Agreement"
+                  options={AGREEMENT_SELECT_OPTIONS}
                   value={formData.agreement_type}
-                  onChange={e => updateField('agreement_type', e.target.value as Form20Data['agreement_type'])}
-                >
-                  <option value="none">None (Direct / Cash)</option>
-                  <option value="hypothecation">Subject to Hypothecation</option>
-                  <option value="hire_purchase">Hire-Purchase / Lease Agreement</option>
-                </select>
-              </label>
+                  onChange={val => updateField('agreement_type', val as Form20Data['agreement_type'])}
+                  required
+                  compact
+                />
+              </div>
 
               <label className={styles.fieldLabel}>
                 Insurance Exempted
@@ -1194,7 +1336,7 @@ export function Form20InlineEditor({
               {formData.agreement_type !== 'none' && (
                 <>
                   <label className={styles.fieldLabel}>
-                    Financier Name
+                    <span className={styles.fieldLabelText}>Financier Name<RequiredStar /></span>
                     <input
                       className={styles.textControl}
                       value={formData.financier_name}
@@ -1204,7 +1346,7 @@ export function Form20InlineEditor({
                   </label>
 
                   <label className={styles.fieldLabel}>
-                    Financier Branch / Address
+                    <span className={styles.fieldLabelText}>Financier Branch / Address<RequiredStar /></span>
                     <input
                       className={styles.textControl}
                       value={formData.financier_address}
@@ -1298,7 +1440,6 @@ export function Form20InlineEditor({
           </details>
         </motion.div>
       )}
-      </AnimatePresence>
 
       {/* Always mounted (hidden in Form tab, visible in Preview tab & A4 Print) */}
       <motion.div
@@ -1359,7 +1500,7 @@ export function Form20InlineEditor({
                 <input aria-label="Temporary Address" className={`${styles.sheetInput} ${styles.sheetInputCompact}`} value={formData.temporary_address} onChange={e => updateField('temporary_address', e.target.value)} />
               </SheetField>
               <SheetField {...dragBind('ownership_type', 455, 322.5, 96)}>
-                <input aria-label="Ownership Type" className={`${styles.sheetInput} ${styles.sheetInputCompact}`} value={formData.ownership_type} onChange={e => updateField('ownership_type', e.target.value)} />
+                <input aria-label="Ownership Type" className={`${styles.sheetInput} ${styles.sheetInputCompact}`} value={normalizeOwnershipType(formData.ownership_type)} onChange={e => updateField('ownership_type', e.target.value)} />
               </SheetField>
             </motion.div>
 
@@ -1594,50 +1735,101 @@ export function Form20InlineEditor({
       </motion.div>
       </div>
 
-      {/* Big Upload Signed Copy action below Form 20 */}
-      <div className={styles.bottomUploadBar} data-no-print="true">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,image/jpeg,image/png"
-          onChange={handleUploadSignedChange}
-          hidden
-        />
-
-        {signedDoc ? (
-          <div className={styles.signedAttached}>
-            <DocumentPreviewModal
-              documentId={signedDoc.id}
-              label={`View Signed Form 20 (v${signedDoc.version})`}
-              title="Form 20 Signed Copy"
-              subtitle={`Customer: ${customerName || 'Registered Owner'}`}
-            />
-            <button
-              type="button"
-              className={styles.uploadSignedBtn}
-              disabled={isUploadingSigned}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              {isUploadingSigned ? 'Uploading Signed Copy...' : 'Replace Signed Copy'}
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className={styles.uploadSignedBtn}
-            disabled={isUploadingSigned}
-            onClick={() => fileInputRef.current?.click()}
+      <AnimatePresence>
+        {stepPopup && (
+          <motion.div
+            className={styles.stepPopupBackdrop}
+            data-no-print="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => setStepPopup(null)}
           >
-            {isUploadingSigned ? 'Uploading Signed Copy...' : 'Upload Signed Copy (PDF / JPEG)'}
-          </button>
-        )}
+            <motion.div
+              className={styles.stepPopupCard}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={`step-popup-title-${bookingId}`}
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              onClick={e => e.stopPropagation()}
+            >
+              <div className={`${styles.stepPopupIcon} ${stepPopup === 'already_printed' ? styles.stepPopupIconDone : styles.stepPopupIconInfo}`}>
+                {stepPopup === 'already_printed' ? (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                ) : (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="6 9 6 2 18 2 18 9" />
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+                    <rect x="6" y="14" width="12" height="8" />
+                  </svg>
+                )}
+              </div>
 
-        {uploadMsg && (
-          <span className={`${styles.autoSaveBadge} ${uploadMsg.type === 'ok' ? styles.autoSaveSaved : styles.autoSaveError}`}>
-            {uploadMsg.text}
-          </span>
+              <h3 id={`step-popup-title-${bookingId}`} className={styles.stepPopupTitle}>
+                {stepPopup === 'already_printed' ? 'A4 Printout Already Taken' : 'Print Form 20 in A4 First'}
+              </h3>
+
+              <p className={styles.stepPopupText}>
+                {stepPopup === 'already_printed'
+                  ? signedDoc
+                    ? `Form 20 printout was already taken and signed copy v${signedDoc.version} is uploaded. Need another printout?`
+                    : 'A4 printout has already been taken for this file. Next step is to collect signatures and click Upload Signed.'
+                  : 'Print Form 20 in A4 and collect customer signatures before uploading the signed scan.'}
+              </p>
+
+              <div className={styles.stepPopupActions}>
+                {stepPopup === 'already_printed' ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.stepPopupSecondary}
+                      onClick={() => {
+                        setStepPopup(null);
+                        void executePrint();
+                      }}
+                    >
+                      Print Again
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.stepPopupPrimary}
+                      onClick={() => setStepPopup(null)}
+                    >
+                      Got it
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.stepPopupSecondary}
+                      onClick={() => setStepPopup(null)}
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.stepPopupGreen}
+                      onClick={() => {
+                        setStepPopup(null);
+                        void executePrint();
+                      }}
+                    >
+                      Print A4 Now
+                    </button>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
         )}
-      </div>
+      </AnimatePresence>
       </div>
     </MotionConfig>
   );

@@ -53,12 +53,13 @@ export function DeleteBookingButton({
         title="Remove booking from active list"
         aria-label={`Delete booking ${bookingNumber || bookingId.slice(0, 8)}`}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 6h18" />
+          <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
           <line x1="10" y1="11" x2="10" y2="17" />
           <line x1="14" y1="11" x2="14" y2="17" />
         </svg>
-        <span>Delete</span>
       </button>
 
       <dialog
@@ -76,33 +77,20 @@ export function DeleteBookingButton({
               </svg>
             </div>
             <div>
-              <h3>Remove Booking from List</h3>
-              <p>This booking will be hidden from the active application view.</p>
+              <h3>Remove booking?</h3>
+              <p>This removes the file from active queues while keeping audit history.</p>
             </div>
           </div>
 
           <div className={styles.detailsCard}>
             <div className={styles.detailRow}>
-              <span>Customer:</span>
+              <span>Customer</span>
               <strong>{customerName || 'Customer name not entered'}</strong>
             </div>
             <div className={styles.detailRow}>
-              <span>Booking Number:</span>
-              <strong>{bookingNumber || 'Draft'}</strong>
+              <span>Order ID</span>
+              <strong>{bookingNumber || customerId || 'Draft'}</strong>
             </div>
-            {customerId && (
-              <div className={styles.detailRow}>
-                <span>Customer ID:</span>
-                <span>{customerId}</span>
-              </div>
-            )}
-          </div>
-
-          <div className={styles.complianceNotice}>
-            <strong>Append-only audit safety:</strong>
-            <p>
-              In compliance with dealership statutory audit and RTO requirements, this record is not purged from the database. It is safely archived and removed from your daily view.
-            </p>
           </div>
 
           <form action={formAction}>

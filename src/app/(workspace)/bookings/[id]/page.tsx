@@ -1,16 +1,17 @@
 import type { Metadata } from 'next';
 import { randomUUID } from 'node:crypto';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { BookingDocuments } from '@/components/bookings/documents';
 import { ActionForm } from '@/components/action-form';
-import { sendToTL, receiveFile, approveTL, returnToSO, allocateVehicleSM, recordIntimation, handoverToBO, recordBOPdi, recordBOVahanAndStatutory, dispatchBODepartment, fillDemoBOPrep } from '@/modules/bookings/actions';
-import { recordInsurancePolicy, fillDemoInsurancePolicy } from '@/modules/insurance/actions';
+import { recordIntimation, handoverToBO, returnToSO, recordBOPdi, recordBOVahanAndStatutory, dispatchBODepartment } from '@/modules/bookings/actions';
+import { recordInsurancePolicy } from '@/modules/insurance/actions';
 import {
   recordVehicleInvoice,
   recordFastagIssuance,
   acknowledgeFastagHandover,
   recordRoadTaxPayment,
   completeAccountsClearance,
-  fillDemoAccounts,
 } from '@/modules/accounts/actions';
 import {
   recordAccessoriesWork,
@@ -19,7 +20,6 @@ import {
   submitAccessoriesToBO,
   forwardAccessoriesToAccounts,
   recordRTORegistration,
-  fillDemoAccessories,
 } from '@/modules/accessories/actions';
 import {
   recordFinancialClosure,
@@ -27,23 +27,37 @@ import {
   recordVehicleDelivery,
   returnFileToAccounts,
   recordFinalArchive,
-  fillDemoDeliveryAndArchive,
 } from '@/modules/delivery/actions';
-import { recordPayment } from '@/modules/cashier/actions';
 import { requiredBookingFields } from '@/modules/bookings/documents';
-import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { requireSales, bookingSuggestions } from '@/modules/bookings/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { uuid } from '@/lib/errors';
-import { DraftEditor } from '@/components/bookings/draft-editor';
+import { DraftEditor, DealDiscountEditor } from '@/components/bookings/draft-editor';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { ObfPreviewModal } from '@/components/bookings/obf-preview-modal';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { CustomerFileLedgerModal } from '@/components/ledger/customer-file-ledger';
+import { scopeLedgerProps, type LedgerViewerRole } from '@/components/ledger/ledger-types';
 import { Form20EditorModal } from '@/components/back-office/form20-editor-modal';
 import type { Form20Data } from '@/modules/back-office/form20-types';
+import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import { VersionHistoryModal } from '@/components/bookings/version-history-modal';
 import { AdvancePaymentSection } from '@/components/bookings/advance-payment-section';
+import { SendToTLConfirm } from '@/components/bookings/send-to-tl-confirm';
+import { BookingSummaryCard } from '@/components/bookings/booking-summary-card';
+import { ChangeVehicleModal } from '@/components/bookings/change-vehicle-modal';
+import { HierarchicalPaymentTracker } from '@/components/bookings/hierarchical-payment-tracker';
+import { RegistrationFlowModal } from '@/components/bookings/registration-flow-modal';
+import { buildDefaultStage1, buildDefaultStage2, type RegistrationStage1Data, type RegistrationStage2Data } from '@/modules/bookings/registration';
+import {
+  FulfilmentTabs,
+  type FulfilmentTabId,
+  type OverviewSummaryCard,
+  type TabDefinition,
+} from '@/components/bookings/fulfilment-tabs';
 import styles from '@/components/bookings/booking.module.css';
+import dossier from '@/components/bookings/dossier.module.css';
 
 interface AccessoryItem {
   name: string;
@@ -67,48 +81,117 @@ export async function generateMetadata({ searchParams }: { searchParams?: Promis
   }
 }
 
-export default async function Booking({params, searchParams}:{params:Promise<{id:string}>; searchParams?: Promise<{ as?: string }>}) {
-  const {id}=await params;
+export default async function Booking({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ as?: string; tab?: string }>;
+}) {
+  const { id } = await params;
   const query = searchParams ? await searchParams : {};
   const asParam = query.as || '';
-  const session=await requireSales(asParam);
-  if(!uuid.test(id)) notFound();
-  const result=await session.client.from('bookings').select('id,state,customer_id,data,branch_id,team_id,so_id,so_name,revision,deleted_at,branches(name),teams(name)').eq('id',id).maybeSingle();
-  if(result.error) throw new Error('Booking file unavailable');
-  if(!result.data || result.data.deleted_at) notFound();
-  const b=result.data;
-  const history=await session.client.from('booking_versions').select('revision,actor_name,recorded_at,document_ids').eq('booking_id',id).order('revision',{ascending:false}).limit(20);
-  if(history.error) throw new Error('Booking history unavailable');
-  const own=session.memberships.find(m=>m.role==='SO' && m.branch_id===b.branch_id && m.team_id===b.team_id && b.so_id===session.user.id);
-  const data=bookingData(b.data);
-  const docs=await session.client.from('booking_documents').select('*').eq('booking_id',id).order('version',{ascending:false});
-  const submission=await session.client.from('sales_submissions').select('*').eq('booking_id',id).maybeSingle();
-  const prepResult=await session.client.from('bo_preparations').select('*').eq('booking_id',id).maybeSingle();
-  const prep=prepResult.data;
-  const insuranceResult = await session.client
-    .from('insurance_policies')
-    .select('*')
-    .eq('booking_id', id)
-    .maybeSingle();
+  const session = await requireSales(asParam);
+  if (!uuid.test(id)) notFound();
+
+  const [
+    result,
+    history,
+    docs,
+    submission,
+    prepResult,
+    insuranceResult,
+    accountsResult,
+    accessoriesResult,
+    deliveryResult,
+    payResult,
+    returnAuditResult,
+    vehicleChangesResult,
+  ] = await Promise.all([
+    session.client
+      .from('bookings')
+      .select('id,state,customer_id,data,branch_id,team_id,so_id,so_name,revision,updated_at,deleted_at,cashier_sent_at,cashier_returned_at,cashier_return_reason,branches(name),teams(name)')
+      .eq('id', id)
+      .maybeSingle(),
+    session.client
+      .from('booking_versions')
+      .select('revision,actor_name,recorded_at,document_ids')
+      .eq('booking_id', id)
+      .order('revision', { ascending: false })
+      .limit(20),
+    session.client
+      .from('booking_documents')
+      .select('*')
+      .eq('booking_id', id)
+      .order('version', { ascending: false }),
+    session.client.from('sales_submissions').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('bo_preparations').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('insurance_policies').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('accounts_records').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('accessories_records').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('delivery_records').select('*').eq('booking_id', id).maybeSingle(),
+    session.client.from('booking_payments').select('*').eq('booking_id', id).order('created_at', { ascending: true }),
+    session.client
+      .from('audit_events')
+      .select('reason,occurred_at')
+      .eq('target_id', id)
+      .eq('action', 'booking.returned_by_tl')
+      .order('occurred_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    session.client
+      .from('vehicle_change_requests')
+      .select('*')
+      .eq('booking_id', id)
+      .order('created_at', { ascending: false })
+      .limit(5),
+  ]);
+
+  if (result.error) throw new Error('Booking file unavailable');
+  if (!result.data || result.data.deleted_at) notFound();
+  if (history.error) throw new Error('Booking history unavailable');
+  if (docs.error || submission.error) throw new Error('File documents unavailable');
+
+  const b = result.data;
+  const own = session.memberships.find(
+    m => m.role === 'SO' && m.branch_id === b.branch_id && m.team_id === b.team_id && b.so_id === session.user.id,
+  );
+  const data = bookingData(b.data);
+  const prep = prepResult.data;
   const insurancePolicy = insuranceResult.data;
-  const accountsResult = await session.client
-    .from('accounts_records')
-    .select('*')
-    .eq('booking_id', id)
-    .maybeSingle();
   const accountsRecord = accountsResult.data;
-  const accessoriesResult = await session.client
-    .from('accessories_records')
-    .select('*')
-    .eq('booking_id', id)
-    .maybeSingle();
   const accessoriesRecord = accessoriesResult.data;
-  const deliveryResult = await session.client
-    .from('delivery_records')
-    .select('*')
-    .eq('booking_id', id)
-    .maybeSingle();
   const deliveryRecord = deliveryResult.data;
+
+  const ownerSubject = {
+    name: data.registration_name?.trim() ? data.registration_name : data.customer_name || '',
+    address: data.registration_address?.trim() ? data.registration_address : data.communication_address || '',
+    pin: data.registration_pin?.trim() ? data.registration_pin : data.pin || '',
+  };
+  const ownerSnapshotMatches = (doc: NonNullable<typeof docs.data>[number] | null) => {
+    if (!doc || !doc.owner_snapshot || typeof doc.owner_snapshot !== 'object') return false;
+    const snap = doc.owner_snapshot as { name?: string; address?: string; pin?: string };
+    return (
+      (snap.name || '') === ownerSubject.name &&
+      (snap.address || '') === ownerSubject.address &&
+      (snap.pin || '') === ownerSubject.pin
+    );
+  };
+
+  const aadhaarDoc = docs.data?.find(d => d.kind === 'aadhaar' && d.status === 'ready') ?? null;
+  const panDoc = docs.data?.find(d => d.kind === 'pan' && d.status === 'ready') ?? null;
+  const extraKycDocs = Array.from(
+    (docs.data || [])
+      .filter(d => d.status === 'ready' && EXTRA_KYC_KIND_SET.has(d.kind))
+      .reduce((acc, doc) => {
+        if (!acc.has(doc.kind)) acc.set(doc.kind, doc);
+        return acc;
+      }, new Map<string, NonNullable<typeof docs.data>[number]>())
+      .values(),
+  );
+  const customerPhotoDoc = docs.data?.find(d => d.kind === 'customer_photo' && d.status === 'ready') ?? null;
+  const validDraftAadhaar = b.state === 'draft' ? ownerSnapshotMatches(aadhaarDoc) : Boolean(aadhaarDoc);
+  const validDraftPan = b.state === 'draft' ? ownerSnapshotMatches(panDoc) : Boolean(panDoc);
   const vahanAckDoc = docs.data?.find(d => d.kind === 'vahan_ack' && d.status === 'ready');
   const form20Doc = docs.data?.find(d => d.kind === 'form20' && d.status === 'ready');
   const disclaimerDoc = docs.data?.find(d => d.kind === 'disclaimer' && d.status === 'ready');
@@ -119,1487 +202,424 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
   const rtoRcDoc = docs.data?.find(d => d.kind === 'rto_rc_copy' && d.status === 'ready');
   const gatePassDoc = docs.data?.find(d => d.kind === 'gate_pass' && d.status === 'ready');
   const deliveryDoc = docs.data?.find(d => d.kind === 'delivery_acknowledgment' && d.status === 'ready');
-  const payResult = await session.client
-    .from('booking_payments')
-    .select('*')
-    .eq('booking_id', id)
-    .order('created_at', { ascending: true });
+
   const payments = payResult.data || [];
-  const advancePayment = payments.find(p => p.payment_type === 'booking_advance') || payments[0] || null;
-  const balancePayment = payments.find(p => p.payment_type === 'balance_payment') || null;
-  const payment = advancePayment;
-  const returnAuditResult = await session.client
-    .from('audit_events')
-    .select('reason,occurred_at')
-    .eq('target_id', id)
-    .eq('action', 'booking.returned_by_tl')
-    .order('occurred_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const latestReturn = returnAuditResult.data;
-  const isSentToCashier = Boolean(payment);
-  if(docs.error || submission.error) throw new Error('File documents unavailable');
+  const vehicleChanges = vehicleChangesResult.data || [];
+  const pendingVehicleChange = vehicleChanges.find(v => v.status === 'pending') || null;
+  const latestVehicleChange = vehicleChanges[0] || null;
+  const advancePayment = payments.find(p => p.payment_type === 'booking_advance') || null;
+  const loanPayments = payments.filter(p => p.payment_type === 'loan_disbursement');
+  const verifiedLoanPayments = loanPayments.filter(
+    p => p.status === 'verified' && Boolean(p.receipt_document_id),
+  );
+  const hasPendingLoanDo = loanPayments.length > verifiedLoanPayments.length;
+  const chunkPayments = payments.filter(p => p.payment_type === 'balance_payment' || p.payment_type === 'margin_money');
+  const postAdvancePayments = [...verifiedLoanPayments, ...chunkPayments];
+  const hasVerifiedPostAdvance = postAdvancePayments.some(
+    p => p.status === 'verified' && Boolean(p.receipt_document_id),
+  );
+  const latestReturn =
+    returnAuditResult.data ||
+    (b.state === 'draft' &&
+    submission.data &&
+    !submission.data.tl_approved_at &&
+    !submission.data.tl_checked_at &&
+    submission.data.tl_correction_summary
+      ? {
+          reason: submission.data.tl_correction_summary,
+          occurred_at: b.updated_at || submission.data.sent_at,
+        }
+      : null);
 
-  const isTL=asParam === 'tl' || session.memberships.some(m=>m.role==='TL');
-  const isSM=asParam === 'sm' || session.memberships.some(m=>m.role==='SM');
-  const isBO=asParam === 'bo' || session.memberships.some(m=>m.role==='BO');
-  const isInsurance=asParam === 'ins' || asParam === 'insurance' || session.memberships.some(m=>m.role==='Insurance');
-  const isAccounts=asParam === 'acc' || asParam === 'accounts' || session.memberships.some(m=>m.role==='Accounts');
-  const isCashier=asParam === 'cashier' || session.memberships.some(m=>m.role==='Cashier');
-  const isAccessories=asParam === 'accessories' || asParam === 'accs' || session.memberships.some(m=>m.role==='Accessories');
-  const isSecurity=asParam === 'security' || asParam === 'sec' || session.memberships.some(m=>m.role==='Security');
-  const isAdmin=asParam === 'admin' || session.memberships.some(m=>m.role==='Admin');
-  const isSO=Boolean(own) || session.memberships.some(m=>m.role==='SO' && m.branch_id===b.branch_id && m.team_id===b.team_id);
+  const isTL = asParam === 'tl' || session.memberships.some(m => m.role === 'TL');
+  const isSM = asParam === 'sm' || session.memberships.some(m => m.role === 'SM');
+  const isBO = asParam === 'bo' || session.memberships.some(m => m.role === 'BO');
+  const isInsurance = asParam === 'ins' || asParam === 'insurance' || session.memberships.some(m => m.role === 'Insurance');
+  const isAccounts = asParam === 'acc' || asParam === 'accounts' || session.memberships.some(m => m.role === 'Accounts');
+  const isCashier = asParam === 'cashier' || session.memberships.some(m => m.role === 'Cashier');
+  const isAccessories = asParam === 'accessories' || asParam === 'accs' || session.memberships.some(m => m.role === 'Accessories');
+  const isSecurity = asParam === 'security' || asParam === 'sec' || session.memberships.some(m => m.role === 'Security');
+  const isFinance = asParam === 'fin' || session.memberships.some(m => m.role === 'Finance');
+  const isAdmin = asParam === 'admin' || session.memberships.some(m => m.role === 'Admin');
+  const isSO = Boolean(own) || session.memberships.some(m => m.role === 'SO' && m.branch_id === b.branch_id && m.team_id === b.team_id);
   const isSOView = asParam === 'so' || (!asParam && isSO && !isTL && !isSM && !isBO && !isAdmin);
+  const canRecordPaymentChunks =
+    Boolean(own || isSO || isSM || isAdmin) && ['sm_review', 'allocated', 'bo_review'].includes(b.state);
+  const canEditRegistration =
+    Boolean(own || isTL || isAdmin) && ['sm_review', 'allocated', 'bo_review'].includes(b.state);
+  const registrationUnlocked = hasVerifiedPostAdvance;
+  const registrationUnlockReason =
+    'Locked: Unlocks once Cashier verifies Bank DO or at least one Part Payment with an Official Receipt.';
+  const savedRegS1 = (submission.data?.registration_stage1_data as Partial<RegistrationStage1Data> | null) || null;
+  const savedRegS2 = (submission.data?.registration_stage2_data as Partial<RegistrationStage2Data> | null) || null;
+  const regStage1Defaults = buildDefaultStage1({
+    bookingData: data,
+    financeType: submission.data?.finance_type,
+    outerFinanceBank: submission.data?.outer_finance_bank,
+    tlConfirmedDeliveryDate: submission.data?.tl_confirmed_delivery_date,
+    savedStage1: savedRegS1,
+    customerPhotoDocId: customerPhotoDoc?.id || null,
+    approvedDiscount: submission.data?.approved_discount,
+    proposedDiscount: submission.data?.proposed_discount,
+    submissionDiscountItems: submission.data?.discount_items,
+    discountRemarks: submission.data?.discount_remarks,
+  });
+  const regStage2Defaults = buildDefaultStage2({
+    bookingData: data,
+    savedStage2: savedRegS2,
+    savedStage1: savedRegS1,
+    accountsRecord,
+    insurancePremium: insurancePolicy?.premium_amount,
+    approvedDiscount: submission.data?.approved_discount,
+    proposedDiscount: submission.data?.proposed_discount,
+    submissionDiscountItems: submission.data?.discount_items,
+    discountRemarks: submission.data?.discount_remarks,
+  });
+  const verifiedRegPayments = payments
+    .filter(p => p.status === 'verified' && Boolean(p.receipt_document_id))
+    .map(p => ({
+      id: p.id,
+      receipt_no: p.receipt_no,
+      payment_method: p.payment_method,
+      amount: p.amount,
+      created_at: p.created_at,
+    }));
 
-  const editable=Boolean(own) && b.state==='draft';
-  const canReceive=isTL && b.state==='tl_review' && !submission.data?.received_at;
-  const canApproveTL=isTL && b.state==='tl_review' && !submission.data?.tl_approved_at;
-  const canAllocateSM=isSM && b.state==='sm_review' && Boolean(submission.data?.tl_approved_at);
+  const ledgerViewerRole: LedgerViewerRole =
+    asParam === 'fin' ? 'Finance' :
+    asParam === 'bo' ? 'BO' :
+    asParam === 'tl' ? 'TL' :
+    asParam === 'sm' ? 'SM' :
+    asParam === 'ins' || asParam === 'insurance' ? 'Insurance' :
+    asParam === 'acc' || asParam === 'accounts' ? 'Accounts' :
+    asParam === 'cashier' ? 'Cashier' :
+    asParam === 'accessories' || asParam === 'accs' ? 'Accessories' :
+    asParam === 'security' || asParam === 'sec' ? 'Security' :
+    asParam === 'so' ? 'SO' :
+    asParam === 'admin' ? 'Admin' :
+    isFinance ? 'Finance' :
+    isAccounts ? 'Accounts' :
+    isBO ? 'BO' :
+    isInsurance ? 'Insurance' :
+    isAccessories ? 'Accessories' :
+    isSecurity ? 'Security' :
+    isCashier ? 'Cashier' :
+    isSM ? 'SM' :
+    isTL ? 'TL' :
+    isAdmin ? 'Admin' :
+    'SO';
 
-  const missing=Object.entries(requiredBookingFields).filter(([key])=>!data[key as keyof typeof data]?.trim()).map(([,label])=>label);
+  const canFetchFinanceLedger = ledgerViewerRole === 'Finance' || ledgerViewerRole === 'Admin';
+  const financeLedgerResult = canFetchFinanceLedger
+    ? await session.client.from('finance_ledger_entries').select('*').eq('booking_id', id).maybeSingle()
+    : { data: null };
+
+  const scopedLedgerProps = scopeLedgerProps({
+    viewerRole: ledgerViewerRole,
+    booking: b,
+    advancePayment,
+    payments,
+    submission: submission.data,
+    prep,
+    insurancePolicy,
+    accountsRecord,
+    accessoriesRecord,
+    deliveryRecord,
+    financeLedger: financeLedgerResult.data,
+    docs: docs.data || [],
+    aadhaarDoc,
+    panDoc,
+    form20Doc: form20Doc ?? null,
+    form21Doc: docs.data?.find(d => d.kind === 'form21' && d.status === 'ready') ?? null,
+    form22Doc: docs.data?.find(d => d.kind === 'form22' && d.status === 'ready') ?? null,
+    form34Doc: docs.data?.find(d => d.kind === 'form34' && d.status === 'ready') ?? null,
+    insurancePolicyDoc: policyDoc ?? null,
+    vehicleInvoiceDoc: invoiceDoc ?? null,
+    roadTaxDoc: roadTaxDoc ?? null,
+    savedForm20: (prep?.form20_data as Partial<Form20Data> | null | undefined) ?? null,
+    savedFormsData: (prep?.forms_data as ExtraFormsDataMap | null | undefined) ?? null,
+    branchName: b.branches?.name,
+  });
+
+  const editable = Boolean(own) && b.state === 'draft';
+  const draftSuggestions = editable ? await bookingSuggestions(session.client, session.user.id) : {};
+  const draftScopes = [{ id: own?.id || '', label: `${b.branches?.name} / ${b.teams?.name}` }];
+  const canVerifySM = isSM && b.state === 'sm_review' && Boolean(submission.data?.tl_approved_at);
+
+  const missing = Object.entries(requiredBookingFields)
+    .filter(([key]) => !data[key as keyof typeof data]?.trim())
+    .map(([, label]) => label);
+
+  const hasVerifiedCashierReceipt = Boolean(
+    advancePayment?.status === 'verified' && advancePayment?.receipt_document_id,
+  );
 
   const statusLabel =
-    b.state === 'draft' ? 'Draft' :
-    b.state === 'tl_review' ? 'With TL' :
-    b.state === 'sm_review' ? 'With SM (Allocation)' :
-    b.state === 'allocated' ? 'Vehicle Allocated (Awaiting Full Payment)' :
-    b.state === 'bo_review' ? 'With Back Office' :
-    b.state === 'archived' ? 'Completed & Archived' : b.state;
+    b.state === 'draft'
+      ? b.cashier_return_reason
+        ? 'Returned by Cashier'
+        : hasVerifiedCashierReceipt
+        ? 'Cashier Verified'
+        : 'Draft'
+      : b.state === 'cashier_review'
+      ? 'With Cashier'
+      : b.state === 'tl_review'
+      ? 'With TL'
+      : b.state === 'sm_review'
+      ? 'With SM'
+      : b.state === 'allocated'
+      ? 'Allocated'
+      : b.state === 'bo_review'
+      ? 'With Back Office'
+      : b.state === 'archived'
+      ? 'Archived'
+      : b.state;
 
-  const sectionTitle =
-    b.state === 'draft' ? 'Send file to Team Leader' :
-    b.state === 'tl_review' ? 'Team Leader review' :
-    b.state === 'sm_review' ? 'Sales Manager vehicle allocation' :
-    b.state === 'allocated' ? 'Vehicle Allocation & Customer Balance Payment' :
-    'Approved by Sales — Back Office coordination';
+  const statusPillClass =
+    b.state === 'archived' || (b.state === 'draft' && hasVerifiedCashierReceipt && !b.cashier_return_reason)
+      ? `${dossier.statusPill} ${dossier.statusPillGreen}`
+      : b.state === 'bo_review' || b.state === 'allocated'
+      ? `${dossier.statusPill} ${dossier.statusPillBlue}`
+      : b.state === 'cashier_review' || b.state === 'tl_review' || b.state === 'sm_review'
+      ? `${dossier.statusPill} ${dossier.statusPillAmber}`
+      : dossier.statusPill;
 
-  return <>
-    <Link href={`/bookings${asParam ? `?as=${asParam}` : ''}`} className={styles.back}>← Back to bookings</Link>
-    <div className={styles.pageHeader}>
-      <div>
-        <span className={styles.eyebrow}>Customer file / Booking details</span>
-        <h1>{data.customer_name || 'Booking file'}</h1>
-        <p><strong>Customer ID: {b.customer_id || 'Not entered'}</strong></p>
-        <p>{data.booking_number ? `Booking ${data.booking_number}` : `File ${b.id.slice(0,8)}`} · {b.branches?.name}</p>
-      </div>
-      <div className={styles.actionsGroup}>
-        <ObfPreviewModal booking={b} advancePayment={payment} submission={submission.data} />
-        {(isBO || isAdmin) && (
-          <Form20EditorModal
-            bookingId={id}
-            bookingDataRaw={b.data}
-            allocationRef={submission.data?.allocation_ref}
-            branchName={b.branches?.name}
-            savedForm20={(prep?.form20_data as Partial<Form20Data> | null | undefined) ?? ((b.data && typeof b.data === 'object' && !Array.isArray(b.data)) ? ((b.data as Record<string, unknown>).form20 as Partial<Form20Data> | undefined) : null)}
-          />
-        )}
-        {!isSOView && <VersionHistoryModal history={history.data || []} currentRevision={b.revision} />}
-        {!isSOView && <span className={styles.status}>{statusLabel} · v{b.revision}</span>}
-      </div>
-    </div>
+  const allocationRef =
+    submission.data?.allocation_ref ||
+    (b.data && typeof b.data === 'object' && !Array.isArray(b.data)
+      ? String((b.data as Record<string, unknown>).allocation_ref || '')
+      : '');
 
-    {(Boolean(submission.data?.allocation_ref) || (b.data && typeof b.data === 'object' && !Array.isArray(b.data) && Boolean((b.data as Record<string, unknown>).sm_signed_at))) && (
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '14px 20px',
-        background: '#f0fdf4',
-        border: '1.5px solid #86efac',
-        borderRadius: '8px',
-        marginBottom: '20px',
-        flexWrap: 'wrap',
-        gap: '14px'
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <img
-            src="/images/verified.png"
-            alt="Verified Stamp"
-            style={{ width: '64px', height: '64px', objectFit: 'contain', transform: 'rotate(-5deg)', flexShrink: 0 }}
-          />
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '11px', fontWeight: 800, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                Dealer Authorized Signatory Verified
-              </span>
-              <span style={{ fontSize: '11px', background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0', padding: '1px 8px', borderRadius: '9999px', fontWeight: 650 }}>
-                Digital Seal Applied
-              </span>
-            </div>
-            <div style={{ fontSize: '15px', fontWeight: 700, color: '#14532d', marginTop: '2px' }}>
-              VIN / Chassis Allocated: <span style={{ fontFamily: 'monospace' }}>{submission.data?.allocation_ref || String((b.data as Record<string, unknown>)?.allocation_ref || '')}</span>
-            </div>
-            <div style={{ fontSize: '12px', color: '#166534', marginTop: '2px' }}>
-              Signed by <strong>{submission.data?.allocator_name || submission.data?.sm_approver_name || String((b.data as Record<string, unknown>)?.sm_signer_name || 'Sales Manager')}</strong>
-              {submission.data?.allocated_at && ` on ${new Date(submission.data.allocated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`}
-            </div>
-          </div>
-        </div>
-        <div style={{ fontSize: '12px', color: '#166534', textAlign: 'right' }}>
-          <span>Order Booking Form (OBF) certified</span>
-        </div>
-      </div>
-    )}
-    {b.state === 'draft' && latestReturn && (
-      <div style={{ padding: '14px 18px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#991b1b' }}>
-        <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>File returned by Team Leader for correction:</strong>
-        <p style={{ margin: '0', fontSize: '13px' }}>&ldquo;{latestReturn.reason}&rdquo;</p>
-        <small style={{ color: 'var(--muted)', display: 'block', marginTop: '4px' }}>
-          Returned on {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(latestReturn.occurred_at))}. Please update details or documents and re-submit.
-        </small>
-      </div>
-    )}
-    <DraftEditor suggestions={await bookingSuggestions(session.client)} key={b.revision} data={data} id={id} revision={b.revision} editable={editable} soName={b.so_name} scopes={[{id:own?.id || '',label:`${b.branches?.name} / ${b.teams?.name}`}]} />
-    <BookingDocuments
-      booking={id}
-      revision={b.revision}
-      documents={docs.data}
-      editable={editable}
-      owner={{
-        name: data.registration_name?.trim() ? data.registration_name : (data.customer_name || ''),
-        address: data.registration_address?.trim() ? data.registration_address : (data.communication_address || ''),
-        pin: data.registration_pin?.trim() ? data.registration_pin : (data.pin || ''),
-      }}
-    />
+  const hasTlSeal = Boolean(submission.data?.tl_approved_at);
+  const hasSmSeal =
+    Boolean(submission.data?.allocation_ref) ||
+    Boolean(b.data && typeof b.data === 'object' && !Array.isArray(b.data) && (b.data as Record<string, unknown>).sm_signed_at);
 
-    <AdvancePaymentSection
-      bookingId={id}
-      bookingNumber={data.booking_number}
-      payment={payment}
-      isSentToCashier={isSentToCashier}
-      editable={editable}
-    />
-    
-    {editable && (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '36px 0 28px', width: '100%' }}>
-        {(() => {
-          const paymentPending = !payment || payment.status !== 'verified';
-          const missingDocs = !docs.data?.some(d => d.kind === 'aadhaar' && d.status === 'ready') || !docs.data?.some(d => d.kind === 'pan' && d.status === 'ready');
-          const sendDisabled = Boolean(paymentPending) || missing.length > 0 || missingDocs;
-          const sendDisabledReason = paymentPending
-            ? 'Advance payment is awaiting Cashier receipt verification'
-            : missing.length > 0
-            ? `Complete required booking details (${missing.join(', ')})`
-            : missingDocs
-            ? 'Both Aadhaar and PAN documents must be attached'
-            : undefined;
+  const asQuery = asParam ? `?as=${asParam}` : '';
 
-          return (
-            <ActionForm
-              action={sendToTL}
-              label="Send to TL"
-              disabled={sendDisabled}
-              disabledReason={sendDisabledReason}
-              hideDisabledReasonText
-            >
-              <input type="hidden" name="operation" value={randomUUID()}/>
-              <input type="hidden" name="booking" value={id}/>
-              <input type="hidden" name="revision" value={b.revision}/>
-            </ActionForm>
-          );
-        })()}
-      </div>
-    )}
+  // Primary role workbench link so each staff member can jump straight to their focused desk
+  const primaryWorkbench = (() => {
+    if ((isBO || isAdmin) && (b.state === 'bo_review' || b.state === 'allocated')) {
+      return { href: `/back-office/${id}${asQuery}`, label: 'Open BO Workbench →' };
+    }
+    if (isTL && b.state === 'tl_review') {
+      return { href: `/team-leader/${id}${asQuery}`, label: 'Open TL Workbench →' };
+    }
+    if (isSM && b.state === 'sm_review') {
+      return { href: `/sales-manager/${id}${asQuery}`, label: 'Open SM Workbench →' };
+    }
+    if (isInsurance && (prep?.insurance_dispatched_at || insurancePolicy)) {
+      return { href: `/insurance/${id}${asQuery}`, label: 'Open Insurance Desk →' };
+    }
+    if (isAccounts && (prep?.accounts_dispatched_at || accountsRecord)) {
+      return { href: `/accounts/${id}${asQuery}`, label: 'Open Accounts Desk →' };
+    }
+    if (isAccessories && (prep?.accessories_dispatched_at || accessoriesRecord)) {
+      return { href: `/accessories/${id}${asQuery}`, label: 'Open Accessories Desk →' };
+    }
+    if (isSecurity && (deliveryRecord?.financial_closure_at || deliveryRecord)) {
+      return { href: `/security/${id}${asQuery}`, label: 'Open Security Gate Desk →' };
+    }
+    if (isFinance) {
+      return { href: `/finance/${id}${asQuery}`, label: 'Open Finance Desk →' };
+    }
+    return null;
+  })();
 
-    {b.state === 'tl_review' && (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '36px 0 28px', width: '100%', gap: '12px' }}>
-        {isTL ? (
-          <>
-            <ActionForm action={approveTL} label="Verify and Send to SM">
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="revision" value={b.revision} />
-            </ActionForm>
+  // Derived stage flags for pipeline indicator
+  const isInsuranceDone = Boolean(prep?.insurance_completed_at || insurancePolicy?.status === 'issued');
+  const isAccountsDone = Boolean(prep?.accounts_completed_at || accountsRecord?.status === 'cleared');
+  const isAccessoriesDone = Boolean(
+    prep?.accessories_completed_at ||
+      accessoriesRecord?.status === 'forwarded_bo' ||
+      accessoriesRecord?.status === 'completed',
+  );
+  const isDeliveredDone = Boolean(deliveryRecord?.delivered_at || deliveryRecord?.status === 'archived');
 
-            <details style={{ border: 'none', padding: 0 }}>
-              <summary style={{ fontSize: '13px', color: '#9a3412', cursor: 'pointer', textAlign: 'center' }}>
-                Need corrections? Return file to Sales Officer
-              </summary>
-              <div style={{ marginTop: '10px', padding: '16px', background: '#fff7ed', border: '1px solid #ffedd5', borderRadius: '6px', minWidth: '320px', maxWidth: '480px' }}>
-                <ActionForm action={returnToSO} label="Return File to SO" secondary>
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="revision" value={b.revision} />
-                  <label style={{ fontSize: '12px', fontWeight: 600, color: '#9a3412', display: 'block', marginBottom: '6px' }}>
-                    Reason for return
-                    <textarea
-                      name="reason"
-                      required
-                      rows={3}
-                      placeholder="Specify what needs correction..."
-                      style={{ width: '100%', padding: '6px 8px', fontSize: '13px', borderRadius: '4px', border: '1px solid #fed7aa', background: 'white', marginTop: '4px' }}
-                    />
-                  </label>
-                </ActionForm>
-              </div>
-            </details>
-          </>
-        ) : (
-          <div style={{ color: 'var(--muted)', fontSize: '14px' }}>
-            File is currently with Team Leader for verification.
-          </div>
-        )}
-      </div>
-    )}
+  const pipelineSteps = [
+    {
+      label: '1. Booking',
+      state: b.state === 'draft' ? (hasVerifiedCashierReceipt ? 'Completed' : 'In Progress') : 'Submitted',
+      done: b.state !== 'draft' || hasVerifiedCashierReceipt,
+      current: b.state === 'draft' && !hasVerifiedCashierReceipt,
+    },
+    {
+      label: '2. Cashier',
+      state: hasVerifiedCashierReceipt
+        ? 'Receipt Attached'
+        : b.state === 'cashier_review'
+        ? 'Verifying'
+        : b.cashier_return_reason
+        ? 'Returned'
+        : 'Waiting',
+      done: hasVerifiedCashierReceipt,
+      current: b.state === 'cashier_review',
+    },
+    {
+      label: '3. TL Check',
+      state: submission.data?.tl_approved_at ? 'Verified' : b.state === 'tl_review' ? 'Pending Check' : 'Waiting',
+      done: Boolean(submission.data?.tl_approved_at),
+      current: b.state === 'tl_review',
+    },
+    {
+      label: '4. SM & VIN',
+      state:
+        submission.data?.discount_verified_at && b.state === 'bo_review'
+          ? 'Approved → BO'
+          : allocationRef
+          ? 'Allocated'
+          : b.state === 'sm_review'
+          ? 'Reviewing'
+          : 'Waiting',
+      done: (Boolean(allocationRef) || Boolean(submission.data?.discount_verified_at)) && b.state !== 'sm_review',
+      current: b.state === 'sm_review' || b.state === 'allocated',
+    },
+    {
+      label: '5. Back Office',
+      state:
+        prep?.pdi_status === 'passed' && prep?.vahan_app_no
+          ? 'Staged'
+          : b.state === 'bo_review'
+          ? 'In Progress'
+          : b.state === 'archived'
+          ? 'Completed'
+          : 'Waiting',
+      done: (Boolean(prep?.pdi_status === 'passed' && prep?.vahan_app_no) && isInsuranceDone && isAccountsDone) || b.state === 'archived',
+      current: b.state === 'bo_review' && !(isInsuranceDone && isAccountsDone),
+    },
+    {
+      label: '6. Ins & Acc',
+      state:
+        isInsuranceDone && isAccountsDone
+          ? 'Cleared'
+          : prep?.insurance_dispatched_at || prep?.accounts_dispatched_at
+          ? 'Processing'
+          : 'Waiting',
+      done: isInsuranceDone && isAccountsDone,
+      current: Boolean(prep?.insurance_dispatched_at || prep?.accounts_dispatched_at) && !(isInsuranceDone && isAccountsDone),
+    },
+    {
+      label: '7. Delivery',
+      state:
+        deliveryRecord?.status === 'archived'
+          ? 'Archived'
+          : deliveryRecord?.delivered_at
+          ? 'Delivered'
+          : deliveryRecord?.gate_pass_no
+          ? 'Gate Pass Ready'
+          : 'Waiting',
+      done: deliveryRecord?.status === 'archived',
+      current: Boolean(deliveryRecord?.financial_closure_at) && deliveryRecord?.status !== 'archived',
+    },
+  ];
 
-    {b.state !== 'draft' && b.state !== 'tl_review' && (
-      <section className={styles.handoff}><h2>{sectionTitle}</h2>
-        {submission.data && <>
+  // Build Fulfilment Tabs for bo_review / archived
+  const showFulfilmentTabs = b.state === 'bo_review' || b.state === 'archived';
 
-        {b.state === 'sm_review' && canAllocateSM && (
-          <div style={{ marginTop: '20px', padding: '22px 24px', background: '#f8fafc', border: '1.5px solid #0284c7', borderRadius: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
-              <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0369a1', fontWeight: 700, fontSize: '18px' }}>
-                ✓
-              </div>
-              <div>
-                <h3 style={{ fontSize: '17px', margin: 0, fontWeight: 700, color: '#0f172a' }}>
-                  Sales Manager — Digital Signature & Vehicle Allocation
-                </h3>
-                <p style={{ margin: '3px 0 0', fontSize: '13px', color: '#64748b' }}>
-                  Verify file documents, assign Chassis / VIN number, and record authorized dealer signatory approval.
-                </p>
-              </div>
-            </div>
-            <ActionForm action={allocateVehicleSM} label="Sign & Allocate Vehicle">
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="revision" value={b.revision} />
-              <label style={{ display: 'block', margin: '14px 0 16px', fontWeight: 600, fontSize: '14px', color: '#1e293b' }}>
-                Vehicle Chassis / VIN Number (from Toyota Dispatch / Yard)
-                <input
-                  name="allocation_ref"
-                  required
-                  placeholder="e.g. MBJ11ZX202699881"
-                  maxLength={100}
-                  style={{ display: 'block', width: '100%', marginTop: '6px', padding: '10px 12px', borderRadius: '6px', border: '1.5px solid #cbd5e1', fontSize: '14px', fontFamily: 'monospace', fontWeight: 600 }}
-                />
-              </label>
-              <div style={{ fontSize: '12px', color: '#0369a1', background: '#f0f9ff', border: '1px solid #bae6fd', padding: '8px 12px', borderRadius: '6px', marginBottom: '16px' }}>
-                Clicking <strong>&ldquo;Sign & Allocate Vehicle&rdquo;</strong> simultaneously assigns the VIN, records your SM digital signature timestamp, and immediately affixes the green official dealer verification stamp across the Order Booking Form (OBF) and booking file.
-              </div>
-            </ActionForm>
-          </div>
-        )}
-        {b.state === 'sm_review' && !canAllocateSM && <p>Awaiting Sales Manager vehicle allocation (Chassis / VIN number).</p>}
+  const canDispatchInsurance = isBO && prep?.pdi_status === 'passed' && Boolean(prep?.vahan_app_no) && !prep?.insurance_dispatched_at;
+  const canDispatchAccounts = isBO && isInsuranceDone && !prep?.accounts_dispatched_at;
+  const canDispatchAccessories = isBO && !prep?.accessories_dispatched_at;
 
-        {b.state === 'allocated' && (
-          <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            {/* Allocation Details Card */}
-            <div style={{ padding: '20px', background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
-                <img
-                  src="/images/verified.png"
-                  alt="Verified Stamp"
-                  style={{ width: '84px', height: '84px', objectFit: 'contain', transform: 'rotate(-4deg)', flexShrink: 0 }}
-                />
-                <div>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    Verified & Digitally Signed by Sales Manager
-                  </span>
-                  <div style={{ fontSize: '19px', fontWeight: 800, color: '#14532d', marginTop: '2px', fontFamily: 'monospace' }}>
-                    Chassis / VIN: {submission.data.allocation_ref}
-                  </div>
-                  <div style={{ fontSize: '12.5px', color: '#166534', marginTop: '4px' }}>
-                    Signed by <strong>{submission.data.allocator_name || submission.data.sm_approver_name || 'Sales Manager'}</strong> on {submission.data.allocated_at ? new Date(submission.data.allocated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'recently'}.
-                  </div>
-                </div>
-              </div>
-              <span className={styles.badgePassed} style={{ fontSize: '13px', padding: '6px 14px' }}>
-                Official Dealer Verified
-              </span>
-            </div>
+  const requestedTab = query.tab as FulfilmentTabId | undefined;
+  const defaultTab: FulfilmentTabId =
+    requestedTab ||
+    (isAccessories ? 'accessories' : isSecurity ? 'delivery' : isAccounts ? 'accounts' : isInsurance ? 'insurance' : 'overview');
 
-            {/* Step 1: Customer Intimation Card */}
-            <div style={{ padding: '18px 20px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '15px', margin: '0 0 12px', fontWeight: 650 }}>1. Customer Allocation Call & Intimation</h3>
-              {submission.data.customer_intimated_at ? (
-                <div style={{ padding: '12px 14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#0f172a' }}>
-                    Customer Intimated on {new Date(submission.data.customer_intimated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                  </div>
-                  <div style={{ fontSize: '13px', color: '#334155', marginTop: '4px' }}>
-                    &ldquo;{submission.data.customer_intimation_notes}&rdquo;
-                  </div>
-                </div>
-              ) : (own || isSO || isSM || isAdmin) ? (
-                <ActionForm action={recordIntimation} label="Record Customer Intimation Call">
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="revision" value={b.revision} />
-                  <label style={{ fontSize: '13px', fontWeight: 550, display: 'block', marginBottom: '8px' }}>
-                    Call Notes & Payment Arrangement
-                    <textarea
-                      name="notes"
-                      required
-                      rows={2}
-                      placeholder="e.g. Spoke with customer. Informed of VIN allocation. Customer transferring ₹18,50,000 balance via RTGS tomorrow."
-                      style={{ width: '100%', padding: '6px 8px', fontSize: '13px', borderRadius: '4px', border: '1px solid var(--line)', background: 'white', marginTop: '4px' }}
-                    />
-                  </label>
-                </ActionForm>
-              ) : (
-                <p style={{ fontSize: '13px', color: 'var(--muted)' }}>Awaiting Sales Officer to call customer and record intimation notes.</p>
-              )}
-            </div>
+  const overviewCards: OverviewSummaryCard[] = [];
+  const tabs: TabDefinition[] = [];
 
-            {/* Step 2: Customer Balance / Full Payment Card */}
-            <div style={{ padding: '18px 20px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-              <h3 style={{ fontSize: '15px', margin: '0 0 12px', fontWeight: 650 }}>2. Vehicle Balance Payment & Cashier Clearance</h3>
-              {balancePayment ? (
-                <div style={{ padding: '14px 16px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <div>
-                      <strong style={{ fontSize: '17px' }}>₹{Number(balancePayment.amount).toLocaleString('en-IN')}</strong>
-                      <span style={{ marginLeft: '10px', padding: '2px 8px', background: '#f1f3f5', borderRadius: '4px', fontSize: '11px', fontWeight: 600, textTransform: 'uppercase' }}>
-                        {balancePayment.payment_method}
-                      </span>
-                      <div style={{ color: 'var(--muted)', fontSize: '12px', marginTop: '4px' }}>
-                        Ref / UTR: <strong>{balancePayment.reference_no}</strong> · Recorded {new Date(balancePayment.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                      </div>
-                    </div>
-                    <div>
-                      <span className={balancePayment.status === 'verified' ? styles.badgePassed : styles.badgePending}>
-                        {balancePayment.status === 'verified' ? `Receipt #${balancePayment.receipt_no} Issued by Cashier` : 'Awaiting Cashier Receipt Confirmation'}
-                      </span>
-                    </div>
-                  </div>
-                  {balancePayment.proof_document_id && (
-                    <div style={{ marginTop: '10px' }}>
-                      <DocumentPreviewModal
-                        documentId={balancePayment.proof_document_id}
-                        label="Preview balance payment slip"
-                        title="Vehicle Balance Payment Slip"
-                        subtitle={`Booking ${data.booking_number || ''} · ${balancePayment.payment_method?.toUpperCase()} payment of ₹${Number(balancePayment.amount).toLocaleString('en-IN')}`}
-                      />
-                    </div>
-                  )}
-                </div>
-              ) : (own || isSO || isSM || isAdmin) ? (
-                <ActionForm action={recordPayment} label="Record Balance Payment">
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="payment_type" value="balance_payment" />
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px', marginBottom: '12px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Payment Mode
-                      <select name="method" required style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
-                        <option value="upi">Bank Transfer / RTGS / NEFT / UPI</option>
-                        <option value="card">Card (POS Terminal)</option>
-                        <option value="cheque">Cheque / Demand Draft</option>
-                        <option value="cash">Cash (Counter Deposit)</option>
-                      </select>
-                    </label>
-                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Balance Amount (₹)
-                      <input name="amount" type="number" required placeholder="e.g. 1850000" min="1" step="1" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                    </label>
-                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Reference / UTR / Cheque No
-                      <input name="reference" required placeholder="e.g. UTR-98218928 / CHQ-0099" maxLength={100} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                    </label>
-                    <label style={{ fontSize: '13px', fontWeight: 550 }}>Payment Proof Slip (PDF or JPEG · optional for Cash)
-                      <input name="proof_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                    </label>
-                  </div>
-                </ActionForm>
-              ) : (
-                <p style={{ fontSize: '13px', color: 'var(--muted)' }}>Awaiting customer balance payment remittance.</p>
-              )}
-            </div>
+  if (showFulfilmentTabs) {
+    // 1. Back Office Tab
+    const boReadyCount = [prep?.pdi_status === 'passed', Boolean(prep?.vahan_app_no), Boolean(prep?.rto_registration_no)].filter(Boolean).length;
+    overviewCards.push({
+      tabId: 'back_office',
+      title: 'Back Office Prep & Dispatches',
+      description: 'PDI inspection, VAHAN & Form 20 staging, department handoffs, and RTO registration.',
+      statusLabel:
+        prep?.rto_registration_no
+          ? 'Registered'
+          : prep?.pdi_status === 'passed' && prep?.vahan_app_no
+          ? 'Staged'
+          : 'In Progress',
+      statusTone: prep?.rto_registration_no ? 'done' : 'active',
+      meta: [
+        prep?.pdi_status === 'passed' ? 'PDI Passed' : 'PDI Pending',
+        prep?.vahan_app_no ? `VAHAN: ${prep.vahan_app_no}` : 'VAHAN Pending',
+        prep?.rto_registration_no ? `Reg: ${prep.rto_registration_no}` : `${boReadyCount}/3 steps`,
+      ].join(' · '),
+      externalHref: isBO || isAdmin ? `/back-office/${id}${asQuery}` : undefined,
+      externalLabel: isBO || isAdmin ? 'BO Workbench →' : undefined,
+    });
 
-            {/* Step 3: Sales Manager Handover to Back Office */}
-            {isSM && (
-              <div style={{ padding: '18px 20px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-                <h3 style={{ fontSize: '15px', margin: '0 0 14px', fontWeight: 650 }}>3. Sales Manager — Hand Over to Back Office</h3>
-                {(() => {
-                  const balanceVerified = balancePayment?.status === 'verified';
-                  const handoverReason = !balancePayment
-                    ? 'Cannot hand over to Back Office: Customer balance payment has not been recorded.'
-                    : !balanceVerified
-                    ? `Cannot hand over to Back Office: Customer balance payment of ₹${Number(balancePayment.amount).toLocaleString('en-IN')} is awaiting Cashier receipt verification.`
-                    : undefined;
-
-                  return (
-                    <ActionForm
-                      action={handoverToBO}
-                      label="Approve & Hand Over to Back Office"
-                      disabled={!balanceVerified}
-                      disabledReason={handoverReason}
-                    >
-                      <input type="hidden" name="operation" value={randomUUID()} />
-                      <input type="hidden" name="booking" value={id} />
-                      <input type="hidden" name="revision" value={b.revision} />
-                    </ActionForm>
-                  );
-                })()}
-              </div>
-            )}
-            {!isSM && (
-              <p style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                {balancePayment?.status === 'verified'
-                  ? 'Balance payment verified. Awaiting Sales Manager to hand over file to Back Office.'
-                  : 'Awaiting balance payment clearance before Back Office handover.'}
+    tabs.push({
+      id: 'back_office',
+      label: 'Back Office',
+      dotTone: prep?.rto_registration_no ? 'done' : 'active',
+      content: (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Vehicle Preparation &amp; Dispatches</h3>
+              <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                PDI inspection, VAHAN &amp; Form 20 signatures, department handoffs, and RTO number entry.
               </p>
+            </div>
+            {(isBO || isAdmin) && (
+              <Link href={`/back-office/${id}${asQuery}`} className={dossier.primaryBenchBtn}>
+                Open BO Workbench →
+              </Link>
             )}
           </div>
-        )}
 
-        {submission.data.sm_approved_at && (
-          <p>
-            SM approval & vehicle allocation (<strong>VIN / Chassis: {submission.data.allocation_ref}</strong>) recorded by {submission.data.sm_approver_name} on {new Date(submission.data.sm_approved_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}.
-          </p>
-        )}
-        {b.state === 'bo_review' && <p>File has been approved by Sales. Back Office coordinates vehicle preparation, VAHAN staging, and departmental dispatches below.</p>}
-      </>}
-      {b.state==='draft' && !editable && <p>The Sales Officer has not sent this file yet.</p>}
-    </section>
-  )}
-
-    {b.state === 'bo_review' && <section className={styles.boSection}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '8px' }}>
-        <div>
-          <h2>Back Office — Vehicle Preparation & Fulfilment Coordination</h2>
-          <p style={{ margin: 0 }}>Coordinate Pre-Delivery Inspection (PDI), VAHAN portal staging, physical statutory signatures, and departmental dispatches.</p>
-        </div>
-        {isBO && (
-          <ActionForm action={fillDemoBOPrep} label="Demo: Pre-fill BO Prep (Passed PDI & VAHAN)" secondary>
-            <input type="hidden" name="booking" value={id} />
-            <input type="hidden" name="revision" value={b.revision} />
-          </ActionForm>
-        )}
-      </div>
-
-      {/* 1. Pre-List Physical File Checklist (SRC-B01) */}
-      <div style={{ marginTop: '18px', padding: '16px 20px', background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-        <h3 style={{ fontSize: '15px', fontWeight: 650, margin: '0 0 4px' }}>1. Pre-List Dossier Audit (SRC-B01)</h3>
-        <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
-          Physical folder contents verified before staging registration and dispatches.
-        </p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-          <div style={{ padding: '10px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer & OBF File</div>
-            <div style={{ fontSize: '14px', fontWeight: 650, marginTop: '2px', color: 'var(--ink)' }}>{data.customer_name || 'Customer'} (ID: {b.customer_id || 'N/A'})</div>
-            <div style={{ fontSize: '12px', color: '#166534', marginTop: '2px' }}>OBF Booking Form v{b.revision} verified</div>
-          </div>
-
-          <div style={{ padding: '10px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Allocated Vehicle & Chassis</div>
-            <div style={{ fontSize: '14px', fontWeight: 650, marginTop: '2px', color: 'var(--ink)' }}>{data.model} {data.suffix_1 ? `(${data.suffix_1})` : ''} · {data.colour_1}</div>
-            <div style={{ fontSize: '12px', color: '#1e40af', marginTop: '2px', fontFamily: 'monospace' }}>
-              {submission.data?.allocation_ref ? `VIN: ${submission.data.allocation_ref}` : 'Allocation pending'}
-            </div>
-          </div>
-
-          <div style={{ padding: '10px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Customer KYC Documents</div>
-            <div style={{ fontSize: '12px', display: 'flex', gap: '12px', marginTop: '4px', flexWrap: 'wrap' }}>
-              {docs.data?.filter(d => ['aadhaar', 'pan'].includes(d.kind) && d.status === 'ready').map(d => (
-                <span key={d.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ color: '#166534', fontWeight: 600 }}>{d.kind.toUpperCase()}</span>
-                  <DocumentPreviewModal documentId={d.id} label="Preview" title={`${d.kind.toUpperCase()} Preview`} subtitle={data.customer_name || 'Customer'} />
+          <div className={styles.boGrid} style={{ marginTop: 0 }}>
+            {/* PDI Card */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>Pre-Delivery Inspection (PDI)</span>
+                <span className={prep?.pdi_status === 'passed' ? styles.badgePassed : prep?.pdi_status ? styles.badgeRework : styles.badgePending}>
+                  {prep?.pdi_status === 'passed' ? 'Passed' : prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Pending'}
                 </span>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ padding: '10px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Commercial Clearance Receipts</div>
-            <div style={{ fontSize: '12px', marginTop: '2px' }}>
-              {advancePayment?.status === 'verified' ? (
-                <span style={{ color: '#166534', fontWeight: 600 }}>Advance: Receipt #{advancePayment.receipt_no}</span>
-              ) : (
-                <span style={{ color: '#9a3412' }}>Advance pending</span>
-              )}
-              {' · '}
-              {balancePayment?.status === 'verified' ? (
-                <span style={{ color: '#166534', fontWeight: 600 }}>Balance: Receipt #{balancePayment.receipt_no}</span>
-              ) : (
-                <span style={{ color: '#9a3412' }}>Balance pending</span>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className={styles.boGrid}>
-        {/* 2. PDI Verification Card (SRC-B02) */}
-        <div className={styles.boCard}>
-          <h3>
-            <span>2. Pre-Delivery Inspection (PDI)</span>
-            <span className={prep?.pdi_status === 'passed' ? styles.badgePassed : prep?.pdi_status === 'rework' ? styles.badgeRework : prep?.pdi_status === 'failed' ? styles.badgeRework : styles.badgePending}>
-              {prep?.pdi_status === 'passed' ? 'Passed' : prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Pending'}
-            </span>
-          </h3>
-          <p><strong>Stockyard Inspector:</strong> {prep?.pdi_inspector_name || 'Not inspected yet'}</p>
-          <p><strong>Notes:</strong> {prep?.pdi_notes || 'No inspection notes recorded.'}</p>
-          {prep?.pdi_completed_at && <p><small>Recorded on {new Date(prep.pdi_completed_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}</small></p>}
-          {isBO && <div style={{marginTop:'16px'}}>
-            <ActionForm action={recordBOPdi} label="Save PDI Status">
-              <input type="hidden" name="operation" value={randomUUID()}/>
-              <input type="hidden" name="booking" value={id}/>
-              <input type="hidden" name="revision" value={b.revision}/>
-              <label style={{display:'block',margin:'8px 0',fontSize:'13px',fontWeight:550}}>Inspection Status
-                <select name="pdi_status" defaultValue={prep?.pdi_status === 'pending' ? 'passed' : prep?.pdi_status || 'passed'} style={{display:'block',width:'100%',marginTop:'4px',padding:'6px 8px',borderRadius:'6px',border:'1px solid var(--line)'}}>
-                  <option value="passed">Passed (Fit for delivery)</option>
-                  <option value="rework">Rework Required</option>
-                  <option value="failed">Failed Inspection</option>
-                </select>
-              </label>
-              <label style={{display:'block',margin:'8px 0',fontSize:'13px',fontWeight:550}}>Inspector Name & Yard
-                <input name="inspector" defaultValue={prep?.pdi_inspector_name || ''} placeholder="e.g. Saju K. (Kalamassery Yard)" required style={{display:'block',width:'100%',marginTop:'4px',padding:'6px 8px',borderRadius:'6px',border:'1px solid var(--line)'}}/>
-              </label>
-              <label style={{display:'block',margin:'8px 0',fontSize:'13px',fontWeight:550}}>Inspection Notes
-                <input name="notes" defaultValue={prep?.pdi_notes || ''} placeholder="e.g. Battery checked, toolkit verified, odometer 14 km" style={{display:'block',width:'100%',marginTop:'4px',padding:'6px 8px',borderRadius:'6px',border:'1px solid var(--line)'}}/>
-              </label>
-            </ActionForm>
-          </div>}
-        </div>
-
-        {/* 3. VAHAN & Statutory Signatures Card (SRC-B03 to SRC-B05) */}
-        <div className={styles.boCard}>
-          <h3>
-            <span>3. VAHAN Staging & Signatures</span>
-            <span className={prep?.vahan_app_no && prep?.form20_signed ? styles.badgePassed : styles.badgePending}>
-              {prep?.vahan_app_no && prep?.form20_signed ? 'Staged' : 'Action Required'}
-            </span>
-          </h3>
-          <p><strong>VAHAN App No:</strong> {prep?.vahan_app_no || 'Not entered yet'}</p>
-          {(isBO || isAdmin) && (
-            <>
-              <p><strong>Form 20 (RTO Form):</strong> {prep?.form20_signed ? 'Physically ink-signed on paper original' : 'Pending ink signature'}</p>
-              <div style={{ margin: '8px 0 12px 0' }}>
-                <Form20EditorModal
-                  bookingId={id}
-                  bookingDataRaw={b.data}
-                  allocationRef={submission.data?.allocation_ref}
-                  branchName={b.branches?.name}
-                  savedForm20={(prep?.form20_data as Partial<Form20Data> | null | undefined) ?? ((b.data && typeof b.data === 'object' && !Array.isArray(b.data)) ? ((b.data as Record<string, unknown>).form20 as Partial<Form20Data> | undefined) : null)}
-                />
-              </div>
-            </>
-          )}
-          <p><strong>Customer Disclaimer:</strong> {prep?.disclaimer_signed ? 'Physically ink-signed on paper original' : 'Pending ink signature'}</p>
-
-          {/* Uploaded statutory documents preview */}
-          <div style={{ margin: '10px 0', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {vahanAckDoc && (
-              <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: '#166534', fontWeight: 600 }}>VAHAN Ack Slip (v{vahanAckDoc.version})</span>
-                <DocumentPreviewModal documentId={vahanAckDoc.id} label="Preview" title="VAHAN Acknowledgement Receipt" subtitle={`App: ${prep?.vahan_app_no || ''}`} />
-              </div>
-            )}
-            {form20Doc && (
-              <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: '#166534', fontWeight: 600 }}>Form 20 Scanned Copy (v{form20Doc.version})</span>
-                <DocumentPreviewModal documentId={form20Doc.id} label="Preview" title="Form 20 Scanned Copy" subtitle={`Registered to: ${data.registration_name || ''}`} />
-              </div>
-            )}
-            {disclaimerDoc && (
-              <div style={{ padding: '6px 10px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: '#166534', fontWeight: 600 }}>Disclaimer Scanned Copy (v{disclaimerDoc.version})</span>
-                <DocumentPreviewModal documentId={disclaimerDoc.id} label="Preview" title="Customer Disclaimer Copy" subtitle={`Customer: ${data.customer_name || ''}`} />
-              </div>
-            )}
-          </div>
-
-          {isBO && <div style={{marginTop:'16px'}}>
-            <ActionForm action={recordBOVahanAndStatutory} label="Save VAHAN & Signatures">
-              <input type="hidden" name="operation" value={randomUUID()}/>
-              <input type="hidden" name="booking" value={id}/>
-              <input type="hidden" name="revision" value={b.revision}/>
-              <label style={{display:'block',margin:'8px 0',fontSize:'13px',fontWeight:550}}>VAHAN Application Reference
-                <input name="vahan_app_no" defaultValue={prep?.vahan_app_no || ''} placeholder="e.g. KL-07-2026-AP-00918" style={{display:'block',width:'100%',marginTop:'4px',padding:'6px 8px',borderRadius:'6px',border:'1px solid var(--line)'}}/>
-              </label>
-              <div style={{margin:'12px 0'}}>
-                <label style={{display:'flex',alignItems:'center',gap:'8px',marginBottom:'8px',fontSize:'13px'}}>
-                  <input type="checkbox" name="form20_signed" defaultChecked={prep?.form20_signed} />
-                  Form 20 signed by registered owner (paper original)
-                </label>
-                <label style={{display:'flex',alignItems:'center',gap:'8px',fontSize:'13px'}}>
-                  <input type="checkbox" name="disclaimer_signed" defaultChecked={prep?.disclaimer_signed} />
-                  Customer disclaimer signed (paper original)
-                </label>
-              </div>
-              <label style={{display:'block',margin:'10px 0 6px',fontSize:'13px',fontWeight:550}}>
-                VAHAN Acknowledgement Slip (Optional PDF/JPEG)
-                <input name="vahan_ack_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{display:'block',width:'100%',marginTop:'4px',padding:'6px 8px',borderRadius:'6px',border:'1px solid var(--line)'}}/>
-              </label>
-            </ActionForm>
-          </div>}
-        </div>
-      </div>
-
-      {/* 4. Departmental Dispatches (SRC-H03 to SRC-H08) */}
-      <div style={{marginTop:'28px'}}>
-        <h3 style={{fontSize:'17px',marginBottom:'6px'}}>4. Departmental Dispatches (SRC-H03 to SRC-H08)</h3>
-        <p style={{fontSize:'14px',color:'var(--muted)',margin:'0 0 16px'}}>
-          Dispatch the approved vehicle dossier to Insurance, Accounts, and Accessories for parallel preparation.
-        </p>
-        {prep?.pdi_status !== 'passed' && (
-          <div style={{ padding: '10px 14px', background: '#fffbeb', border: '1px solid #fef3c7', borderRadius: '6px', marginBottom: '14px', fontSize: '13px', color: '#92400e' }}>
-            Stockyard PDI inspection is recommended to be marked &ldquo;Passed&rdquo; before sending files to Accounts for commercial invoicing.
-          </div>
-        )}
-        {(() => {
-          const isInsuranceDispatched = Boolean(prep?.insurance_dispatched_at);
-          const isInsuranceCompleted = Boolean(prep?.insurance_completed_at || insurancePolicy?.status === 'issued');
-          const canDispatchInsurance = isBO && prep?.pdi_status === 'passed' && Boolean(prep?.vahan_app_no) && !isInsuranceDispatched;
-
-          const isAccountsDispatched = Boolean(prep?.accounts_dispatched_at);
-          const isAccountsCompleted = Boolean(prep?.accounts_completed_at || accountsRecord?.status === 'cleared' || accountsRecord?.invoice_number);
-          const canDispatchAccounts = isBO && isInsuranceCompleted && !isAccountsDispatched;
-
-          const isAccessoriesDispatched = Boolean(prep?.accessories_dispatched_at);
-          const isAccessoriesCompleted = Boolean(
-            prep?.accessories_completed_at ||
-            accessoriesRecord?.status === 'forwarded_bo' ||
-            accessoriesRecord?.status === 'submitted_so' ||
-            accessoriesRecord?.status === 'billed' ||
-            accessoriesRecord?.bill_number
-          );
-          const canDispatchAccessories = isBO && !isAccessoriesDispatched;
-
-          return (
-            <div className={styles.dispatchGrid}>
-              {/* Insurance Dispatch */}
-              <div className={`${styles.dispatchCard} ${isInsuranceCompleted ? styles.dispatchCardCompleted : isInsuranceDispatched ? styles.dispatchCardWaiting : canDispatchInsurance ? '' : styles.dispatchCardLocked}`}>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <h4 style={{ margin: 0 }}>1. Insurance Desk</h4>
-                    <span className={isInsuranceCompleted ? styles.badgePassed : isInsuranceDispatched ? styles.badgeBlue : canDispatchInsurance ? styles.badgePassed : styles.badgePending}>
-                      {isInsuranceCompleted ? 'Policy Issued' : isInsuranceDispatched ? 'Waiting for Insurance' : canDispatchInsurance ? 'Ready to Dispatch' : 'Locked'}
-                    </span>
-                  </div>
-                  <p>Underwrites motor policy, binds cover note, and issues official policy document.</p>
-
-                  {isInsuranceCompleted && insurancePolicy?.policy_number && (
-                    <div className={styles.noticeBoxSuccess}>
-                      <strong>Policy #{insurancePolicy.policy_number}</strong> issued by {insurancePolicy.company_name || 'Toyota Protect'}
-                    </div>
-                  )}
-
-                  {isInsuranceDispatched && !isInsuranceCompleted && (
-                    <div className={styles.noticeBoxWaiting}>
-                      <div><strong>Sent to Insurance Desk · Awaiting Policy</strong></div>
-                      <small style={{ display: 'block', marginTop: '2px' }}>
-                        Dispatched {prep?.insurance_dispatched_at ? new Date(prep.insurance_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'recently'}.
-                      </small>
-                      <Link href="/insurance" className={styles.linkBtn}>Open Insurance Desk →</Link>
-                    </div>
-                  )}
-
-                  {!canDispatchInsurance && !isInsuranceDispatched && (
-                    <div className={styles.noticeBoxLocked}>
-                      Locked: Form 20, Disclaimer, VAHAN reference, and Passed PDI required.
-                    </div>
-                  )}
-                </div>
-                {isBO && !isInsuranceDispatched && (
-                  <div style={{ marginTop: '12px' }}>
-                    <ActionForm
-                      action={dispatchBODepartment}
-                      label="Dispatch to Insurance"
-                      disabled={!canDispatchInsurance}
-                      disabledReason="Complete PDI, Form 20, VAHAN reference, and Disclaimer first."
-                      hideDisabledReasonText
-                    >
-                      <input type="hidden" name="operation" value={randomUUID()} />
-                      <input type="hidden" name="booking" value={id} />
-                      <input type="hidden" name="revision" value={b.revision} />
-                      <input type="hidden" name="target_dept" value="insurance" />
-                    </ActionForm>
-                  </div>
-                )}
-              </div>
-
-              {/* Accounts Dispatch */}
-              <div className={`${styles.dispatchCard} ${isAccountsCompleted ? styles.dispatchCardCompleted : isAccountsDispatched ? styles.dispatchCardWaiting : canDispatchAccounts ? '' : styles.dispatchCardLocked}`}>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <h4 style={{ margin: 0 }}>2. Accounts (Tax Invoice & FASTag)</h4>
-                    <span className={isAccountsCompleted ? styles.badgePassed : isAccountsDispatched ? styles.badgeBlue : canDispatchAccounts ? styles.badgePassed : styles.badgePending}>
-                      {isAccountsCompleted ? 'Invoice Cleared' : isAccountsDispatched ? 'Waiting for Accounts' : canDispatchAccounts ? 'Ready to Dispatch' : 'Locked'}
-                    </span>
-                  </div>
-                  <p>Issues commercial tax invoice, road tax receipt, FASTag, and clearance (requires issued policy).</p>
-
-                  {isAccountsCompleted && accountsRecord?.invoice_number && (
-                    <div className={styles.noticeBoxSuccess}>
-                      <strong>Invoice #{accountsRecord.invoice_number}</strong> · Cleared
-                    </div>
-                  )}
-
-                  {isAccountsDispatched && !isAccountsCompleted && (
-                    <div className={styles.noticeBoxWaiting}>
-                      <div><strong>Sent to Accounts Desk · Awaiting Clearance</strong></div>
-                      <small style={{ display: 'block', marginTop: '2px' }}>
-                        Dispatched {prep?.accounts_dispatched_at ? new Date(prep.accounts_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'recently'}.
-                      </small>
-                      <Link href="/accounts" className={styles.linkBtn}>Open Accounts Desk →</Link>
-                    </div>
-                  )}
-
-                  {!canDispatchAccounts && !isAccountsDispatched && (
-                    <div className={styles.noticeBoxLocked}>
-                      {!isInsuranceDispatched
-                        ? 'Locked: Step 1 (Insurance) must be dispatched first.'
-                        : 'Locked: Waiting for Insurance to issue policy (Rule D-16).'}
-                    </div>
-                  )}
-                </div>
-                {isBO && !isAccountsDispatched && (
-                  <div style={{ marginTop: '12px' }}>
-                    <ActionForm
-                      action={dispatchBODepartment}
-                      label="Dispatch to Accounts"
-                      disabled={!canDispatchAccounts}
-                      disabledReason="Insurance policy must be issued before dispatching to Accounts."
-                      hideDisabledReasonText
-                    >
-                      <input type="hidden" name="operation" value={randomUUID()} />
-                      <input type="hidden" name="booking" value={id} />
-                      <input type="hidden" name="revision" value={b.revision} />
-                      <input type="hidden" name="target_dept" value="accounts" />
-                    </ActionForm>
-                  </div>
-                )}
-              </div>
-
-              {/* Accessories Dispatch */}
-              <div className={`${styles.dispatchCard} ${isAccessoriesCompleted ? styles.dispatchCardCompleted : isAccessoriesDispatched ? styles.dispatchCardWaiting : canDispatchAccessories ? '' : styles.dispatchCardLocked}`}>
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <h4 style={{ margin: 0 }}>3. Accessories Department</h4>
-                    <span className={isAccessoriesCompleted ? styles.badgePassed : isAccessoriesDispatched ? styles.badgeBlue : canDispatchAccessories ? styles.badgePassed : styles.badgePending}>
-                      {isAccessoriesCompleted ? 'Forwarded to BO' : isAccessoriesDispatched ? 'Waiting for Accessories' : canDispatchAccessories ? 'Ready to Dispatch' : 'Locked'}
-                    </span>
-                  </div>
-                  <p>Fits optional parts &amp; TGA items, bills accessories, and signs margin sheet (runs in parallel).</p>
-
-                  {isAccessoriesCompleted && accessoriesRecord?.bill_number && (
-                    <div className={styles.noticeBoxSuccess}>
-                      <strong>Bill #{accessoriesRecord.bill_number}</strong> · Billed &amp; Forwarded
-                    </div>
-                  )}
-
-                  {isAccessoriesDispatched && !isAccessoriesCompleted && (
-                    <div className={styles.noticeBoxWaiting}>
-                      <div><strong>Sent to Accessories Desk · Awaiting Billing</strong></div>
-                      <small style={{ display: 'block', marginTop: '2px' }}>
-                        Dispatched {prep?.accessories_dispatched_at ? new Date(prep.accessories_dispatched_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'recently'}.
-                      </small>
-                      <Link href="/accessories" className={styles.linkBtn}>Open Accessories Desk →</Link>
-                    </div>
-                  )}
-                </div>
-                {!isAccessoriesDispatched && (
-                  <div style={{ marginTop: '12px' }}>
-                    <ActionForm action={dispatchBODepartment} label="Dispatch to Accessories" disabled={!canDispatchAccessories} hideDisabledReasonText>
-                      <input type="hidden" name="operation" value={randomUUID()} />
-                      <input type="hidden" name="booking" value={id} />
-                      <input type="hidden" name="revision" value={b.revision} />
-                      <input type="hidden" name="target_dept" value="accessories" />
-                    </ActionForm>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* 5. Official RTO Vehicle Registration & HSRP Fitment (SRC-B06, SRC-H08) */}
-        <div style={{ marginTop: '20px', padding: '18px 20px', background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 650, margin: '0 0 4px' }}>5. Official RTO Vehicle Registration & HSRP (SRC-B06, SRC-H08)</h3>
-              <p style={{ fontSize: '13px', color: 'var(--muted)', margin: 0 }}>
-                Entry of permanent registration number, high-security registration plates (HSRP), and RC status following road tax clearance.
+              </h3>
+              <p style={{ fontSize: '13px', margin: '4px 0' }}>
+                <strong>Inspector:</strong> {prep?.pdi_inspector_name || 'Not inspected yet'}
               </p>
-            </div>
-            <span className={prep?.rto_registration_no ? styles.badgePassed : accountsRecord?.road_tax_receipt_no ? styles.badgePending : styles.badgeRework}>
-              {prep?.rto_registration_no ? 'Registered' : accountsRecord?.road_tax_receipt_no ? 'Ready for Registration' : 'Locked (Pending Road Tax)'}
-            </span>
-          </div>
-
-          {prep?.rto_registration_no ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', background: 'white', padding: '14px 16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Permanent Reg Number</div>
-                  <div style={{ fontSize: '16px', fontWeight: 700, color: '#166534', marginTop: '2px', fontFamily: 'monospace' }}>
-                    {prep.rto_registration_no}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Registration Date</div>
-                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', marginTop: '2px' }}>
-                    {prep.rto_registration_date || 'N/A'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>HSRP Embossed Plates</div>
-                  <div style={{ fontSize: '14px', fontWeight: 600, color: prep.hsrp_status === 'fitted' ? '#166534' : 'var(--ink)', marginTop: '2px' }}>
-                    {prep.hsrp_status === 'fitted' ? 'Fitted on Vehicle' : prep.hsrp_status === 'received' ? 'Received at Yard' : 'Pending'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>RTO Jurisdiction</div>
-                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', marginTop: '2px' }}>
-                    {prep.rto_location || 'Ernakulam RTO'}
-                  </div>
-                </div>
-              </div>
-              {rtoRcDoc && (
-                <div style={{ marginTop: '10px' }}>
-                  <DocumentPreviewModal
-                    documentId={rtoRcDoc.id}
-                    label="View Registration Certificate (RC) Copy"
-                    title={`Registration Certificate — ${prep.rto_registration_no}`}
-                    subtitle={`Customer: ${data.registration_name || data.customer_name || 'Customer'}`}
-                  />
-                </div>
-              )}
-            </div>
-          ) : accountsRecord?.road_tax_receipt_no ? (
-            <div>
-              <p style={{ fontSize: '13px', color: '#166534', margin: '0 0 12px' }}>
-                Kerala Road Tax challan verified (#{accountsRecord.road_tax_receipt_no}). Back Office can now record the official RTO registration number.
+              <p style={{ fontSize: '13px', margin: '4px 0', color: 'var(--muted)' }}>
+                {prep?.pdi_notes || 'No inspection notes recorded.'}
               </p>
-              {(isBO || isAdmin) && (
-                <ActionForm action={recordRTORegistration} label="Record Official RTO Registration">
-                  <input type="hidden" name="booking" value={id} />
-                  <input type="hidden" name="operation" value={randomUUID()} />
-                  <input type="hidden" name="revision" value={b.revision} />
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                    <label>
-                      Permanent Vehicle Reg Number
-                      <input
-                        name="registration_no"
-                        type="text"
-                        required
-                        placeholder="e.g. KL-07-CS-4491"
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      />
-                    </label>
-                    <label>
-                      Registration Date
-                      <input
-                        name="registration_date"
-                        type="date"
-                        required
-                        defaultValue={new Date().toISOString().split('T')[0]}
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      />
-                    </label>
-                    <label>
-                      RTO Office / Sub-RTO
-                      <input
-                        name="location"
-                        type="text"
-                        required
-                        defaultValue="Ernakulam RTO (KL-07)"
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      />
-                    </label>
-                    <label>
-                      HSRP Plate Status
-                      <select
-                        name="hsrp_status"
-                        defaultValue="fitted"
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      >
-                        <option value="fitted">Plates Embossed & Fitted</option>
-                        <option value="received">Plates Received from Vendor</option>
-                        <option value="pending">Awaiting HSRP Delivery</option>
-                      </select>
-                    </label>
-                    <label>
-                      RC Smart Card Status
-                      <select
-                        name="rc_status"
-                        defaultValue="generated"
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      >
-                        <option value="generated">Digital RC Generated (mParivahan)</option>
-                        <option value="dispatched">Dispatched by RTO Post</option>
-                        <option value="received">Physical Smart Card Received</option>
-                      </select>
-                    </label>
-                  </div>
-                </ActionForm>
-              )}
-            </div>
-          ) : (
-            <p style={{ fontSize: '13px', color: 'var(--muted)', margin: 0 }}>
-              Official RTO registration number can be entered once Accounts has paid and recorded the Kerala Road Tax receipt (Rule SRC-H08).
-            </p>
-          )}
-        </div>
-      </div>
-    </section>}
-
-    {Boolean(prep?.insurance_dispatched_at || insurancePolicy) && (
-      <section className={styles.boSection} id="insurance">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
-          <div>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Statutory Underwriting / Toyota Insurance Broking (SRC-I01 to SRC-I11)
-            </span>
-            <h2 style={{ margin: '4px 0 6px', fontSize: '20px' }}>Motor Insurance Policy Issuance</h2>
-            <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-              Mandatory insurance policy issuance and verification before Accounts tax invoicing (Rule D-16).
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className={insurancePolicy?.status === 'issued' ? styles.badgePassed : styles.badgePending}>
-              {insurancePolicy?.status === 'issued' ? 'Policy Issued' : 'Awaiting Insurance Policy'}
-            </span>
-            {!insurancePolicy && (isInsurance || isBO || isSM) && (
-              <ActionForm action={fillDemoInsurancePolicy} label="Demo: Issue Insurance Policy" secondary>
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-          </div>
-        </div>
-
-        {/* 1. Insurance Underwriting Dossier (What the Insurance Executive sees) */}
-        <div style={{ padding: '16px 20px', background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px', marginBottom: '20px' }}>
-          <h3 style={{ fontSize: '15px', fontWeight: 650, margin: '0 0 4px' }}>1. Underwriting Technical Dossier</h3>
-          <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
-            Verified technical parameters, customer KYC, and financier details required for binding the policy.
-          </p>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-            {/* Vehicle & Chassis Card */}
-            <div style={{ padding: '12px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Vehicle & Stockyard Chassis
-              </div>
-              <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '2px', color: 'var(--ink)' }}>
-                {data.model} {data.suffix_1 ? `(${data.suffix_1})` : ''}
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
-                Colour: <strong>{data.colour_1 || 'Standard'}</strong> · Seating: <strong>7 Seater</strong> · Fuel: <strong>Hybrid / Petrol</strong>
-              </div>
-              <div style={{ fontSize: '12px', color: '#1e40af', marginTop: '6px', fontFamily: 'monospace', fontWeight: 600 }}>
-                {submission.data?.allocation_ref ? `Chassis / VIN: ${submission.data.allocation_ref}` : 'Chassis Allocation Pending'}
-              </div>
-            </div>
-
-            {/* Policyholder Card */}
-            <div style={{ padding: '12px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Policyholder (RTO Registered Owner)
-              </div>
-              <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '2px', color: 'var(--ink)' }}>
-                {data.registration_name || data.customer_name || 'Customer'}
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
-                RTO Address: {data.registration_address || data.communication_address} (PIN: {data.registration_pin || data.pin})
-              </div>
-              <div style={{ fontSize: '12px', display: 'flex', gap: '12px', marginTop: '6px', alignItems: 'center' }}>
-                {docs.data?.filter(d => ['aadhaar', 'pan'].includes(d.kind) && d.status === 'ready').map(d => (
-                  <span key={d.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <span style={{ color: '#166534', fontWeight: 600 }}>{d.kind.toUpperCase()}</span>
-                    <DocumentPreviewModal documentId={d.id} label="Preview" title={`${d.kind.toUpperCase()} Preview`} subtitle={data.customer_name || 'Customer'} />
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Hypothecation Card */}
-            <div style={{ padding: '12px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Financier Hypothecation Endorsement
-              </div>
-              <div style={{ fontSize: '14px', fontWeight: 650, marginTop: '2px', color: 'var(--ink)' }}>
-                {insurancePolicy?.hypothecation_bank || 'HDFC Bank Ltd / Toyota Financial Services'}
-              </div>
-              <div style={{ fontSize: '12px', color: '#166534', marginTop: '4px', fontWeight: 550 }}>
-                Endorsement clause included on policy
-              </div>
-            </div>
-
-            {/* CPA & Nominee Card */}
-            <div style={{ padding: '12px 14px', background: 'white', border: '1px solid var(--line)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                Compulsory Personal Accident (CPA) Nominee
-              </div>
-              <div style={{ fontSize: '14px', fontWeight: 650, marginTop: '2px', color: 'var(--ink)' }}>
-                {insurancePolicy?.nominee_name || 'Anitha S.'}
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>
-                Relationship: <strong>{insurancePolicy?.nominee_relation || 'Spouse'}</strong> · Age: <strong>{insurancePolicy?.nominee_age || 38} years</strong>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 2. Policy Status or Issuance Form */}
-        {insurancePolicy?.status === 'issued' ? (
-          <div style={{ padding: '20px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-              <div>
-                <span style={{ fontSize: '11px', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  Policy Issued & Active
-                </span>
-                <div style={{ fontSize: '20px', fontWeight: 700, color: '#14532d', marginTop: '2px' }}>
-                  {insurancePolicy.company_name} — #{insurancePolicy.policy_number}
-                </div>
-                <div style={{ fontSize: '13px', color: '#166534', marginTop: '4px' }}>
-                  Comprehensive Coverage (1-Year Own Damage + 3-Year Third Party)
-                </div>
-              </div>
-              {policyDoc && (
-                <DocumentPreviewModal
-                  documentId={policyDoc.id}
-                  label="View Policy Document (PDF)"
-                  title={`Motor Insurance Policy — ${insurancePolicy.company_name}`}
-                  subtitle={`Policy #${insurancePolicy.policy_number} · Insured: ${data.registration_name || data.customer_name || 'Customer'}`}
-                />
-              )}
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #bbf7d0' }}>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 650, color: '#166534', textTransform: 'uppercase' }}>Insured Declared Value (IDV)</div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: '#14532d', marginTop: '2px' }}>
-                  ₹{Number(insurancePolicy.idv_amount).toLocaleString('en-IN')}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 650, color: '#166534', textTransform: 'uppercase' }}>Gross Premium Paid</div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: '#14532d', marginTop: '2px' }}>
-                  ₹{Number(insurancePolicy.premium_amount).toLocaleString('en-IN')}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 650, color: '#166534', textTransform: 'uppercase' }}>Validity Period</div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: '#14532d', marginTop: '2px' }}>
-                  {insurancePolicy.policy_start_date} to {insurancePolicy.policy_end_date || 'N/A'}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: '11px', fontWeight: 650, color: '#166534', textTransform: 'uppercase' }}>Issued On</div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: '#14532d', marginTop: '2px' }}>
-                  {insurancePolicy.issued_at ? new Date(insurancePolicy.issued_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Recently'}
-                </div>
-              </div>
-            </div>
-
-            {/* Add-ons Badges */}
-            {Array.isArray(insurancePolicy.add_ons) && insurancePolicy.add_ons.length > 0 && (
-              <div style={{ marginTop: '14px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '12px', fontWeight: 650, color: '#166534' }}>Included Add-on Covers:</span>
-                {insurancePolicy.add_ons.map((addon: unknown) => (
-                  <span key={String(addon)} style={{ fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '4px', background: '#dcfce7', color: '#14532d', border: '1px solid #86efac' }}>
-                    {String(addon).replace(/_/g, ' ').toUpperCase()}
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : isInsurance ? (
-          <div style={{ padding: '20px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '8px' }}>
-            <h3 style={{ fontSize: '16px', fontWeight: 650, margin: '0 0 6px' }}>2. Issue Policy & Bind Coverage</h3>
-            <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 16px' }}>
-              Enter the underwriter and issued policy certificate details. Attaching the policy copy allows Accounts to proceed with invoicing.
-            </p>
-
-            <ActionForm action={recordInsurancePolicy} label="Issue Motor Insurance Policy">
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="revision" value={b.revision} />
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px', marginBottom: '14px' }}>
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Underwriter / Insurance Partner
-                  <select name="company_name" required defaultValue="ICICI Lombard General Insurance" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
-                    <option value="ICICI Lombard General Insurance">ICICI Lombard General Insurance</option>
-                    <option value="Bajaj Allianz General Insurance">Bajaj Allianz General Insurance</option>
-                    <option value="Tata AIG General Insurance">Tata AIG General Insurance</option>
-                    <option value="HDFC ERGO General Insurance">HDFC ERGO General Insurance</option>
-                    <option value="Go Digit General Insurance">Go Digit General Insurance</option>
-                    <option value="New India Assurance">New India Assurance Co.</option>
-                  </select>
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Official Policy / Cover Note Number
-                  <input name="policy_number" required placeholder="e.g. POL-ICICI-2026-992189" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Insured Declared Value (IDV) (₹)
-                  <input name="idv_amount" type="number" required defaultValue="1850000" min="1" step="1" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Total Gross Premium (incl. 18% GST) (₹)
-                  <input name="premium_amount" type="number" required defaultValue="46250" min="1" step="1" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Policy Start Date
-                  <input name="policy_start_date" type="date" defaultValue={new Date().toISOString().split('T')[0]} required style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  Policy End Date (1-Year OD)
-                  <input name="policy_end_date" type="date" defaultValue={(() => { const d = new Date(); d.setFullYear(d.getFullYear() + 1); return d.toISOString().split('T')[0]; })()} required style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                  CPA Nominee Full Name
-                  <input name="nominee_name" defaultValue="Anitha S." placeholder="Nominee name" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                    Nominee Relation
-                    <input name="nominee_relation" defaultValue="Spouse" placeholder="e.g. Spouse" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                  </label>
-                  <label style={{ fontSize: '13px', fontWeight: 550 }}>
-                    Nominee Age
-                    <input name="nominee_age" type="number" defaultValue="38" min="18" max="100" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                  </label>
-                </div>
-
-                <label style={{ fontSize: '13px', fontWeight: 550, gridColumn: 'span 2' }}>
-                  Financier Hypothecation Endorsement
-                  <input name="hypothecation_bank" defaultValue="HDFC Bank Ltd (Auto Loan Division)" placeholder="e.g. HDFC Bank Ltd / Toyota Financial Services" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-                </label>
-              </div>
-
-              {/* Add-ons selection */}
-              <div style={{ margin: '14px 0 16px' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600, display: 'block', marginBottom: '8px' }}>Selected Policy Add-On Covers</span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px', fontSize: '13px' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="zero_dep" defaultChecked />
-                    Nil Depreciation (Zero Dep)
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="engine_protect" defaultChecked />
-                    Engine & Gearbox Protection
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="return_to_invoice" defaultChecked />
-                    Return to Invoice (RTI)
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="rsa" defaultChecked />
-                    24x7 Roadside Assistance
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="consumables" defaultChecked />
-                    Consumables Cover
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input type="checkbox" name="add_ons" value="key_replacement" defaultChecked />
-                    Key Replacement Cover
-                  </label>
-                </div>
-              </div>
-
-              {/* Policy file upload */}
-              <label style={{ display: 'block', margin: '12px 0 16px', fontSize: '13px', fontWeight: 550 }}>
-                Attach Official Motor Insurance Policy (PDF or JPEG)
-                <input name="policy_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
-              </label>
-            </ActionForm>
-          </div>
-        ) : (
-          <p style={{ fontSize: '13px', color: 'var(--muted)' }}>
-            Awaiting the Insurance Desk coordinator to bind and record the motor insurance policy.
-          </p>
-        )}
-      </section>
-    )}
-
-    {/* ACCOUNTS DEPARTMENT DOSSIER (SRC-A01 to SRC-A07, Rules D-16, D-17) */}
-    {(Boolean(prep?.accounts_dispatched_at) || Boolean(accountsRecord)) && (
-      <section className={styles.section} style={{ marginTop: '24px' }}>
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap', marginBottom: '16px' }}>
-          <div>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Commercial Invoicing & Statutory Taxation (SRC-A01 to SRC-A07, Rules D-16, D-17)
-            </span>
-            <h2 style={{ margin: '4px 0 6px', fontSize: '20px' }}>Accounts Department Clearance</h2>
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Commercial Vehicle Invoicing (gated on Insurance), FASTag issuance, and Kerala Road Tax e-Treasury payment.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              fontSize: '12px',
-              fontWeight: 650,
-              background: (prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? '#e6f4ea' : '#fef7e0',
-              color: (prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? '#137333' : '#b06000'
-            }}>
-              {(prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? 'Accounts Clearance Completed' : 'Accounts Processing In Progress'}
-            </span>
-            {!(prep?.accounts_completed_at || accountsRecord?.status === 'cleared') && (isAccounts || isBO || isSM) && (
-              <ActionForm action={fillDemoAccounts} label="Demo: Complete Accounts Clearance" secondary>
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-          </div>
-        </div>
-
-        {/* 1. Pre-Invoice Financial Verification Dossier (SRC-A01, SRC-A02) */}
-        <div style={{ background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <h3 style={{ margin: '0 0 12px', fontSize: '14px', fontWeight: 650 }}>
-            1. Pre-Invoice Dossier & Rule D-16 Insurance Gate
-          </h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '13px' }}>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Customer Legal Name</span>
-              <strong>{data.customer_name || 'Customer Name Pending'}</strong>
-              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
-                Customer ID: {data.customer_code || b.customer_id}
-              </div>
-            </div>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Allocated Vehicle Chassis</span>
-              <strong style={{ fontFamily: 'monospace' }}>{submission.data?.allocation_ref || 'Allocation Pending'}</strong>
-              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
-                Model: {data.model || 'Model Pending'}
-              </div>
-            </div>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Booking Advance & Balance</span>
-              <strong>Advance: Rs. {Number(advancePayment?.amount || 0).toLocaleString('en-IN')}</strong>
-              <div style={{ fontSize: '11px', color: balancePayment ? '#137333' : '#b06000', marginTop: '2px', fontWeight: 550 }}>
-                {balancePayment ? `Balance: Rs. ${Number(balancePayment.amount).toLocaleString('en-IN')} (Cleared)` : 'Balance: Awaiting Clearance'}
-              </div>
-            </div>
-          </div>
-
-          {/* Rule D-16 Gate Banner */}
-          <div style={{
-            marginTop: '14px',
-            padding: '12px 14px',
-            borderRadius: '6px',
-            fontSize: '13px',
-            background: insurancePolicy?.status === 'issued' ? '#f0fdf4' : '#fffbeb',
-            border: `1px solid ${insurancePolicy?.status === 'issued' ? '#bbf7d0' : '#fef08a'}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-            flexWrap: 'wrap'
-          }}>
-            <div>
-              <strong style={{ color: insurancePolicy?.status === 'issued' ? '#166534' : '#854d0e' }}>
-                {insurancePolicy?.status === 'issued' ? 'Rule D-16 Satisfied: Motor Insurance Policy Bound' : 'Rule D-16 Invariant: Motor Insurance Policy Required Before Invoicing'}
-              </strong>
-              <div style={{ fontSize: '12px', color: 'var(--ink)', marginTop: '2px' }}>
-                {insurancePolicy?.status === 'issued'
-                  ? `Policy #${insurancePolicy.policy_number} issued with ${insurancePolicy.company_name} (IDV: Rs. ${Number(insurancePolicy.idv_amount || 0).toLocaleString('en-IN')}). Commercial invoicing unlocked.`
-                  : 'Commercial vehicle tax invoicing cannot proceed until Insurance issues and binds the motor insurance policy.'}
-              </div>
-            </div>
-            {policyDoc && (
-              <DocumentPreviewModal
-                documentId={policyDoc.id}
-                label="View Policy PDF"
-                title={`Motor Insurance Policy — ${insurancePolicy?.company_name}`}
-                subtitle={`Policy #${insurancePolicy?.policy_number}`}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* 2. Commercial Vehicle Tax Invoicing (SRC-A03, SRC-A06) */}
-        <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              2. Commercial Vehicle Tax Invoice (SRC-A03, SRC-A06)
-            </h3>
-            {accountsRecord?.invoice_number && (
-              <span style={{ fontSize: '11px', fontWeight: 650, color: '#137333', background: '#e6f4ea', padding: '3px 8px', borderRadius: '4px' }}>
-                Invoiced
-              </span>
-            )}
-          </div>
-
-          {accountsRecord?.invoice_number ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '12px' }}>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Tax Invoice Number</span>
-                  <strong style={{ fontFamily: 'monospace' }}>{accountsRecord.invoice_number}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Invoice Date</span>
-                  <span>{accountsRecord.invoice_date}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Ex-Showroom Price</span>
-                  <span>Rs. {Number(accountsRecord.ex_showroom_amount || 0).toLocaleString('en-IN')}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>TCS Amount (1%)</span>
-                  <span>Rs. {Number(accountsRecord.tcs_amount || 0).toLocaleString('en-IN')}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Total Invoice Amount</span>
-                  <strong style={{ color: '#137333' }}>Rs. {Number(accountsRecord.total_invoice_amount || 0).toLocaleString('en-IN')}</strong>
-                </div>
-              </div>
-              {invoiceDoc && (
-                <div style={{ marginTop: '8px' }}>
-                  <DocumentPreviewModal
-                    documentId={invoiceDoc.id}
-                    label="View Commercial Invoice PDF"
-                    title={`Commercial Tax Invoice — ${accountsRecord.invoice_number}`}
-                    subtitle={`Amount: Rs. ${Number(accountsRecord.total_invoice_amount || 0).toLocaleString('en-IN')}`}
-                  />
-                </div>
-              )}
-            </div>
-          ) : insurancePolicy?.status !== 'issued' ? (
-            <p style={{ margin: 0, fontSize: '13px', color: '#b06000' }}>
-              Tax invoicing form is locked pending Insurance policy issuance under Rule D-16.
-            </p>
-          ) : isAccounts ? (
-            <ActionForm action={recordVehicleInvoice} label="Record Commercial Vehicle Invoice">
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="revision" value={b.revision} />
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                <label>
-                  Tax Invoice Number
-                  <input
-                    name="invoice_number"
-                    type="text"
-                    required
-                    placeholder="e.g. INV-NT-2026-08492"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Invoice Date
-                  <input
-                    name="invoice_date"
-                    type="date"
-                    required
-                    defaultValue={new Date().toISOString().split('T')[0]}
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Ex-Showroom Price (Rs.)
-                  <input
-                    name="ex_showroom_amount"
-                    type="number"
-                    step="1"
-                    required
-                    defaultValue="1850000"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  TCS Amount (Rs.)
-                  <input
-                    name="tcs_amount"
-                    type="number"
-                    step="1"
-                    defaultValue="18500"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Total Commercial Invoice Amount (Rs.)
-                  <input
-                    name="total_invoice_amount"
-                    type="number"
-                    step="1"
-                    required
-                    defaultValue="1868500"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-              </div>
-
-              <label style={{ display: 'block', margin: '12px 0 16px', fontSize: '13px', fontWeight: 550 }}>
-                Attach Official Commercial Invoice (PDF or JPEG)
-                <input
-                  name="invoice_file"
-                  type="file"
-                  accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
-                  style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                />
-              </label>
-            </ActionForm>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting Accounts coordinator to record the commercial vehicle tax invoice.
-            </p>
-          )}
-        </div>
-
-        {/* 3. FASTag RFID Tag Issuance & Cashier Handover (SRC-A04, SRC-A06, SRC-C01, SRC-H09) */}
-        <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              3. FASTag RFID Issuance & Cash Counter Handover (SRC-A04, SRC-C01, SRC-H09)
-            </h3>
-            {accountsRecord?.fastag_tag_id && (
-              <span style={{ fontSize: '11px', fontWeight: 650, color: '#1a73e8', background: '#e8f0fe', padding: '3px 8px', borderRadius: '4px' }}>
-                {accountsRecord.fastag_handover_status === 'handed_over' ? 'Handed Over' : 'Tag Issued'}
-              </span>
-            )}
-          </div>
-
-          {accountsRecord?.fastag_tag_id ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '12px' }}>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>RFID Tag Barcode / ID</span>
-                  <strong style={{ fontFamily: 'monospace' }}>{accountsRecord.fastag_tag_id}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Issuing Partner Bank</span>
-                  <span>{accountsRecord.fastag_bank}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Security Deposit</span>
-                  <span>Rs. {accountsRecord.fastag_security_deposit}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Initial Wallet Balance</span>
-                  <span>Rs. {accountsRecord.fastag_wallet_balance}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Cash Counter Handover</span>
-                  <span style={{ color: accountsRecord.fastag_handover_status === 'handed_over' ? '#137333' : '#b06000', fontWeight: 600 }}>
-                    {accountsRecord.fastag_handover_status === 'handed_over' ? 'Handed Over by Cashier' : 'Pending Handover at Counter'}
-                  </span>
-                </div>
-              </div>
-
-              {accountsRecord.fastag_handover_status === 'pending_handover' && (isCashier || isAccounts) && (
-                <div style={{ marginTop: '12px', padding: '12px', background: '#fafbfc', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                  <ActionForm action={acknowledgeFastagHandover} label="Acknowledge Physical FASTag Handover">
-                    <input type="hidden" name="booking" value={id} />
+              {isBO && (
+                <div style={{ marginTop: '12px' }}>
+                  <ActionForm action={recordBOPdi} label="Save PDI Status">
                     <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
                     <input type="hidden" name="revision" value={b.revision} />
-                    <label style={{ display: 'block', fontSize: '12px', marginBottom: '8px' }}>
-                      Handover Notes (Optional)
+                    <label style={{ display: 'block', margin: '8px 0', fontSize: '13px', fontWeight: 550 }}>
+                      Inspection Status
+                      <select
+                        name="pdi_status"
+                        defaultValue={prep?.pdi_status === 'pending' ? 'passed' : prep?.pdi_status || 'passed'}
+                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
+                      >
+                        <option value="passed">Passed (Fit for delivery)</option>
+                        <option value="rework">Rework Required</option>
+                        <option value="failed">Failed Inspection</option>
+                      </select>
+                    </label>
+                    <label style={{ display: 'block', margin: '8px 0', fontSize: '13px', fontWeight: 550 }}>
+                      Inspector Name &amp; Yard
+                      <input
+                        name="inspector"
+                        defaultValue={prep?.pdi_inspector_name || ''}
+                        placeholder="e.g. Saju K. (Kalamassery Yard)"
+                        required
+                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
+                      />
+                    </label>
+                    <label style={{ display: 'block', margin: '8px 0', fontSize: '13px', fontWeight: 550 }}>
+                      Notes
                       <input
                         name="notes"
-                        type="text"
-                        placeholder="Tag affixed on windscreen / Handed over to SO"
+                        defaultValue={prep?.pdi_notes || ''}
+                        placeholder="e.g. Battery checked, toolkit verified"
                         style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
                       />
                     </label>
@@ -1607,1042 +627,1638 @@ export default async function Booking({params, searchParams}:{params:Promise<{id
                 </div>
               )}
             </div>
-          ) : isAccounts ? (
-            <ActionForm action={recordFastagIssuance} label="Issue FASTag RFID Tag">
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="revision" value={b.revision} />
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                <label>
-                  FASTag RFID ID / Barcode
-                  <input
-                    name="fastag_tag_id"
-                    type="text"
-                    required
-                    placeholder="e.g. 607417-TAG-882910"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Issuing Bank
-                  <select
-                    name="fastag_bank"
-                    required
-                    defaultValue="ICICI Bank (NETC FASTag)"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  >
-                    <option value="ICICI Bank (NETC FASTag)">ICICI Bank (NETC FASTag)</option>
-                    <option value="IDFC First Bank">IDFC First Bank</option>
-                    <option value="State Bank of India">State Bank of India</option>
-                    <option value="Kotak Mahindra Bank">Kotak Mahindra Bank</option>
-                    <option value="HDFC Bank">HDFC Bank</option>
-                  </select>
-                </label>
-                <label>
-                  Security Deposit (Rs.)
-                  <input
-                    name="fastag_security_deposit"
-                    type="number"
-                    step="1"
-                    defaultValue="200"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Initial Wallet Balance (Rs.)
-                  <input
-                    name="fastag_wallet_balance"
-                    type="number"
-                    step="1"
-                    defaultValue="300"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-              </div>
-            </ActionForm>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting Accounts coordinator to allocate and record the FASTag RFID tag.
-            </p>
-          )}
-        </div>
+            {/* VAHAN & Signatures Card */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>VAHAN &amp; Statutory Signatures</span>
+                <span className={prep?.vahan_app_no && prep?.form20_signed ? styles.badgePassed : styles.badgePending}>
+                  {prep?.vahan_app_no && prep?.form20_signed ? 'Staged' : 'Action Required'}
+                </span>
+              </h3>
+              <p style={{ fontSize: '13px', margin: '4px 0' }}>
+                <strong>VAHAN App No:</strong> {prep?.vahan_app_no || 'Not entered'}
+              </p>
+              <p style={{ fontSize: '13px', margin: '4px 0' }}>
+                <strong>Form 20:</strong> {prep?.form20_signed ? 'Signed' : 'Pending signature'} ·{' '}
+                <strong>Disclaimer:</strong> {prep?.disclaimer_signed ? 'Signed' : 'Pending signature'}
+              </p>
 
-        {/* 4. Kerala Road Tax & e-Treasury Payment (SRC-A05, SRC-A06, SRC-H07) */}
-        <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              4. Kerala Road Tax & Statutory Statutory Payment (SRC-A05, SRC-A06, SRC-H07)
-            </h3>
-            {accountsRecord?.road_tax_receipt_no && (
-              <span style={{ fontSize: '11px', fontWeight: 650, color: '#137333', background: '#e6f4ea', padding: '3px 8px', borderRadius: '4px' }}>
-                Tax Paid
-              </span>
-            )}
-          </div>
-
-          {accountsRecord?.road_tax_receipt_no ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '12px' }}>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>e-Treasury Challan / Receipt #</span>
-                  <strong style={{ fontFamily: 'monospace' }}>{accountsRecord.road_tax_receipt_no}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Road Tax Amount Paid</span>
-                  <strong style={{ color: '#137333' }}>Rs. {Number(accountsRecord.road_tax_amount || 0).toLocaleString('en-IN')}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Payment Mode</span>
-                  <span>{accountsRecord.road_tax_payment_mode === 'e_treasury_netbanking' ? 'e-Treasury Net Banking' : 'VAHAN e-Challan'}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Date Paid</span>
-                  <span>{accountsRecord.road_tax_paid_date}</span>
-                </div>
-              </div>
-              {roadTaxDoc && (
-                <div style={{ marginTop: '8px' }}>
-                  <DocumentPreviewModal
-                    documentId={roadTaxDoc.id}
-                    label="View Road Tax Challan PDF"
-                    title={`Kerala Road Tax Challan — ${accountsRecord.road_tax_receipt_no}`}
-                    subtitle={`Tax Amount: Rs. ${Number(accountsRecord.road_tax_amount || 0).toLocaleString('en-IN')}`}
+              {(isBO || isAdmin) && (
+                <div style={{ margin: '10px 0' }}>
+                  <Form20EditorModal
+                    bookingId={id}
+                    bookingDataRaw={b.data}
+                    allocationRef={submission.data?.allocation_ref}
+                    branchName={b.branches?.name}
+                    savedForm20={
+                      (prep?.form20_data as Partial<Form20Data> | null | undefined) ??
+                      (b.data && typeof b.data === 'object' && !Array.isArray(b.data)
+                        ? ((b.data as Record<string, unknown>).form20 as Partial<Form20Data> | undefined)
+                        : null)
+                    }
                   />
                 </div>
               )}
-            </div>
-          ) : isAccounts ? (
-            <ActionForm action={recordRoadTaxPayment} label="Record Kerala Road Tax Payment">
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="revision" value={b.revision} />
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                <label>
-                  e-Treasury Challan / Receipt Number
-                  <input
-                    name="road_tax_receipt_no"
-                    type="text"
-                    required
-                    placeholder="e.g. KL-ETR-2026-98124"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Road Tax Amount (Rs.)
-                  <input
-                    name="road_tax_amount"
-                    type="number"
-                    step="1"
-                    required
-                    defaultValue="277500"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Payment Mode
-                  <select
-                    name="road_tax_payment_mode"
-                    required
-                    defaultValue="e_treasury_netbanking"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  >
-                    <option value="e_treasury_netbanking">Kerala e-Treasury Net Banking</option>
-                    <option value="vahan_challan">VAHAN e-Challan Portal</option>
-                    <option value="dd">Demand Draft to RTO</option>
-                  </select>
-                </label>
-                <label>
-                  Payment Date
-                  <input
-                    name="road_tax_paid_date"
-                    type="date"
-                    required
-                    defaultValue={new Date().toISOString().split('T')[0]}
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', margin: '8px 0' }}>
+                {vahanAckDoc && (
+                  <DocumentPreviewModal documentId={vahanAckDoc.id} label="VAHAN Ack" title="VAHAN Acknowledgement" subtitle={prep?.vahan_app_no || ''} />
+                )}
+                {form20Doc && (
+                  <DocumentPreviewModal documentId={form20Doc.id} label="Form 20 Scan" title="Form 20" subtitle={data.registration_name || ''} />
+                )}
+                {disclaimerDoc && (
+                  <DocumentPreviewModal documentId={disclaimerDoc.id} label="Disclaimer Scan" title="Customer Disclaimer" subtitle={data.customer_name || ''} />
+                )}
               </div>
 
-              <label style={{ display: 'block', margin: '12px 0 16px', fontSize: '13px', fontWeight: 550 }}>
-                Attach Official Road Tax Challan / Receipt (PDF or JPEG)
-                <input
-                  name="road_tax_file"
-                  type="file"
-                  accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
-                  style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                />
-              </label>
-            </ActionForm>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting Accounts coordinator to record the statutory road tax payment.
-            </p>
-          )}
-        </div>
+              {isBO && (
+                <div style={{ marginTop: '10px' }}>
+                  <ActionForm action={recordBOVahanAndStatutory} label="Save VAHAN & Signatures">
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <label style={{ display: 'block', margin: '8px 0', fontSize: '13px', fontWeight: 550 }}>
+                      VAHAN Application Reference
+                      <input
+                        name="vahan_app_no"
+                        defaultValue={prep?.vahan_app_no || ''}
+                        placeholder="e.g. KL-07-2026-AP-00918"
+                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
+                      />
+                    </label>
+                    <div style={{ margin: '10px 0' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', fontSize: '13px' }}>
+                        <input type="checkbox" name="form20_signed" defaultChecked={prep?.form20_signed} />
+                        Form 20 signed (paper original)
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
+                        <input type="checkbox" name="disclaimer_signed" defaultChecked={prep?.disclaimer_signed} />
+                        Customer disclaimer signed (paper original)
+                      </label>
+                    </div>
+                    <label style={{ display: 'block', margin: '8px 0 6px', fontSize: '13px', fontWeight: 550 }}>
+                      VAHAN Ack Slip (Optional PDF/JPEG)
+                      <input
+                        name="vahan_ack_file"
+                        type="file"
+                        accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
+                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
+                      />
+                    </label>
+                  </ActionForm>
+                </div>
+              )}
+            </div>
+          </div>
 
-        {/* 5. Complete Accounts Clearance & Return File to BO (SRC-A06, SRC-H06, SRC-T04) */}
-        <div style={{
-          background: (prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? '#f0fdf4' : '#fafbfc',
-          border: `1px solid ${(prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? '#bbf7d0' : 'var(--line)'}`,
-          borderRadius: '8px',
-          padding: '16px'
-        }}>
-          <h3 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 650 }}>
-            5. Final Accounts Clearance & File Return (SRC-A06, SRC-H06, SRC-T04)
-          </h3>
-          {(prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? (
-            <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
-              Accounts Clearance is finalized. Commercial Tax Invoice, FASTag RFID allocation, and Kerala Road Tax e-Treasury payments are completed and returned to Back Office for registration & delivery dispatch.
-            </p>
-          ) : accountsRecord?.invoice_number && accountsRecord?.fastag_tag_id && accountsRecord?.road_tax_receipt_no ? (
-            <div>
-              <p style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--ink)' }}>
-                All Accounts prerequisites (Commercial Invoice, FASTag, Road Tax) are satisfied. Click below to complete accounts clearance and hand the file back to Back Office.
+          {/* Departmental Dispatches */}
+          <div>
+            <h4 style={{ margin: '4px 0 10px', fontSize: '14px', fontWeight: 700 }}>Departmental Dispatches</h4>
+            <div className={styles.dispatchGrid} style={{ marginTop: 0 }}>
+              <div className={`${styles.dispatchCard} ${isInsuranceDone ? styles.dispatchCardCompleted : prep?.insurance_dispatched_at ? styles.dispatchCardWaiting : canDispatchInsurance ? '' : styles.dispatchCardLocked}`}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <h4 style={{ margin: 0 }}>Insurance</h4>
+                    <span className={isInsuranceDone ? styles.badgePassed : prep?.insurance_dispatched_at ? styles.badgeBlue : canDispatchInsurance ? styles.badgePassed : styles.badgePending}>
+                      {isInsuranceDone ? 'Policy Issued' : prep?.insurance_dispatched_at ? 'With Insurance' : canDispatchInsurance ? 'Ready' : 'Locked'}
+                    </span>
+                  </div>
+                  <p>{insurancePolicy?.policy_number ? `Policy #${insurancePolicy.policy_number}` : prep?.insurance_dispatched_at ? 'Awaiting policy issuance' : 'Requires Passed PDI and VAHAN ref'}</p>
+                </div>
+                {isBO && !prep?.insurance_dispatched_at && (
+                  <ActionForm action={dispatchBODepartment} label="Dispatch to Insurance" disabled={!canDispatchInsurance} hideDisabledReasonText>
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <input type="hidden" name="target_dept" value="insurance" />
+                  </ActionForm>
+                )}
+              </div>
+
+              <div className={`${styles.dispatchCard} ${isAccountsDone ? styles.dispatchCardCompleted : prep?.accounts_dispatched_at ? styles.dispatchCardWaiting : canDispatchAccounts ? '' : styles.dispatchCardLocked}`}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <h4 style={{ margin: 0 }}>Accounts</h4>
+                    <span className={isAccountsDone ? styles.badgePassed : prep?.accounts_dispatched_at ? styles.badgeBlue : canDispatchAccounts ? styles.badgePassed : styles.badgePending}>
+                      {isAccountsDone ? 'Cleared' : prep?.accounts_dispatched_at ? 'With Accounts' : canDispatchAccounts ? 'Ready' : 'Locked'}
+                    </span>
+                  </div>
+                  <p>{accountsRecord?.invoice_number ? `Invoice #${accountsRecord.invoice_number}` : prep?.accounts_dispatched_at ? 'Invoicing & road tax in progress' : 'Requires issued insurance policy'}</p>
+                </div>
+                {isBO && !prep?.accounts_dispatched_at && (
+                  <ActionForm action={dispatchBODepartment} label="Dispatch to Accounts" disabled={!canDispatchAccounts} hideDisabledReasonText>
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <input type="hidden" name="target_dept" value="accounts" />
+                  </ActionForm>
+                )}
+              </div>
+
+              <div className={`${styles.dispatchCard} ${isAccessoriesDone ? styles.dispatchCardCompleted : prep?.accessories_dispatched_at ? styles.dispatchCardWaiting : canDispatchAccessories ? '' : styles.dispatchCardLocked}`}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <h4 style={{ margin: 0 }}>Accessories</h4>
+                    <span className={isAccessoriesDone ? styles.badgePassed : prep?.accessories_dispatched_at ? styles.badgeBlue : canDispatchAccessories ? styles.badgePassed : styles.badgePending}>
+                      {isAccessoriesDone ? 'Forwarded' : prep?.accessories_dispatched_at ? 'In Progress' : canDispatchAccessories ? 'Ready' : 'Locked'}
+                    </span>
+                  </div>
+                  <p>{accessoriesRecord?.bill_number ? `Bill #${accessoriesRecord.bill_number}` : prep?.accessories_dispatched_at ? 'Fitment & billing underway' : 'Can run in parallel'}</p>
+                </div>
+                {!prep?.accessories_dispatched_at && (
+                  <ActionForm action={dispatchBODepartment} label="Dispatch to Accessories" disabled={!canDispatchAccessories} hideDisabledReasonText>
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <input type="hidden" name="target_dept" value="accessories" />
+                  </ActionForm>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Official RTO Registration & HSRP */}
+          <div className={styles.boCard}>
+            <h3>
+              <span>Official RTO Registration &amp; HSRP</span>
+              <span className={prep?.rto_registration_no ? styles.badgePassed : accountsRecord?.road_tax_receipt_no ? styles.badgePending : styles.badgeRework}>
+                {prep?.rto_registration_no ? 'Registered' : accountsRecord?.road_tax_receipt_no ? 'Ready for Entry' : 'Pending Road Tax'}
+              </span>
+            </h3>
+            {prep?.rto_registration_no ? (
+              <div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', background: 'white', padding: '12px', border: '1px solid var(--line)', borderRadius: '6px' }}>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Reg Number</div>
+                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#166534', fontFamily: 'monospace' }}>{prep.rto_registration_no}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Date</div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{prep.rto_registration_date || 'N/A'}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>HSRP</div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{prep.hsrp_status || 'Pending'}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>RTO</div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600 }}>{prep.rto_location || 'Ernakulam RTO'}</div>
+                  </div>
+                </div>
+                {rtoRcDoc && (
+                  <div style={{ marginTop: '10px' }}>
+                    <DocumentPreviewModal documentId={rtoRcDoc.id} label="View RC Copy" title={`RC — ${prep.rto_registration_no}`} subtitle={data.registration_name || data.customer_name || ''} />
+                  </div>
+                )}
+              </div>
+            ) : accountsRecord?.road_tax_receipt_no && (isBO || isAdmin) ? (
+              <ActionForm action={recordRTORegistration} label="Record Official RTO Registration">
+                <input type="hidden" name="booking" value={id} />
+                <input type="hidden" name="operation" value={randomUUID()} />
+                <input type="hidden" name="revision" value={b.revision} />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px' }}>
+                  <label>
+                    Permanent Reg Number
+                    <input name="registration_no" type="text" required placeholder="e.g. KL-07-CS-4491" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
+                  <label>
+                    Registration Date
+                    <input name="registration_date" type="date" required defaultValue={new Date().toISOString().split('T')[0]} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
+                  <label>
+                    RTO Office
+                    <input name="location" type="text" required defaultValue="Ernakulam RTO (KL-07)" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
+                  <label>
+                    HSRP Status
+                    <select name="hsrp_status" defaultValue="fitted" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                      <option value="fitted">Plates Embossed &amp; Fitted</option>
+                      <option value="received">Plates Received</option>
+                      <option value="pending">Pending</option>
+                    </select>
+                  </label>
+                  <label>
+                    RC Status
+                    <select name="rc_status" defaultValue="generated" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                      <option value="generated">Digital RC Generated</option>
+                      <option value="dispatched">Dispatched by RTO Post</option>
+                      <option value="received">Smart Card Received</option>
+                    </select>
+                  </label>
+                </div>
+              </ActionForm>
+            ) : (
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
+                Available after Accounts records the Kerala Road Tax receipt.
               </p>
-              {isAccounts && (
-                <ActionForm action={completeAccountsClearance} label="Complete Accounts Clearance & Return File to BO">
+            )}
+          </div>
+        </div>
+      ),
+    });
+
+    // 2. Insurance Card & Tab (when dispatched or policy exists)
+    overviewCards.push({
+      tabId: 'insurance',
+      title: 'Motor Insurance',
+      description: 'Underwriting via Toyota Insurance Broker and policy issuance.',
+      statusLabel: isInsuranceDone ? 'Policy Issued' : prep?.insurance_dispatched_at ? 'With Insurance' : 'Waiting on BO',
+      statusTone: isInsuranceDone ? 'done' : prep?.insurance_dispatched_at ? 'active' : 'locked',
+      meta: insurancePolicy?.policy_number
+        ? `Policy #${insurancePolicy.policy_number}`
+        : prep?.insurance_dispatched_at
+        ? 'Awaiting policy upload'
+        : 'Dispatches after PDI & VAHAN',
+      externalHref: (isInsurance || isBO || isAdmin) && (prep?.insurance_dispatched_at || insurancePolicy) ? `/insurance/${id}${asQuery}` : undefined,
+      externalLabel: isInsurance ? 'Insurance Desk →' : undefined,
+    });
+
+    if (prep?.insurance_dispatched_at || insurancePolicy) {
+      tabs.push({
+        id: 'insurance',
+        label: 'Insurance',
+        dotTone: isInsuranceDone ? 'done' : 'active',
+        content: (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Motor Insurance Policy</h3>
+                <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                  Required before Accounts can generate the commercial tax invoice.
+                </p>
+              </div>
+              {(isInsurance || isAdmin) && (
+                <Link href={`/insurance/${id}${asQuery}`} className={dossier.primaryBenchBtn}>
+                  Open Insurance Desk →
+                </Link>
+              )}
+            </div>
+
+            {insurancePolicy?.status === 'issued' ? (
+              <div style={{ padding: '16px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: '#166534', textTransform: 'uppercase' }}>Policy Issued</div>
+                  <div style={{ fontSize: '18px', fontWeight: 700, color: '#14532d', marginTop: '2px' }}>
+                    {insurancePolicy.company_name || 'Toyota Insurance Broker'} — #{insurancePolicy.policy_number}
+                  </div>
+                  <div style={{ fontSize: '12.5px', color: '#166534', marginTop: '3px' }}>
+                    {insurancePolicy.idv_amount ? `IDV Rs. ${Number(insurancePolicy.idv_amount).toLocaleString('en-IN')}` : ''}
+                    {insurancePolicy.premium_amount ? ` · Premium Rs. ${Number(insurancePolicy.premium_amount).toLocaleString('en-IN')}` : ''}
+                  </div>
+                </div>
+                {policyDoc && (
+                  <DocumentPreviewModal documentId={policyDoc.id} label="View Policy PDF" title={`Policy #${insurancePolicy.policy_number}`} subtitle={data.registration_name || data.customer_name || ''} />
+                )}
+              </div>
+            ) : isInsurance ? (
+              <div className={styles.boCard}>
+                <ActionForm action={recordInsurancePolicy} label="Issue Policy & Return to BO">
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <input type="hidden" name="company_name" value="Toyota Insurance Broker" />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '12px' }}>
+                    <label style={{ fontSize: '13px', fontWeight: 600 }}>
+                      Policy / Cover Note No. *
+                      <input name="policy_number" required placeholder="Enter issued policy or cover note number" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                    </label>
+                    <label style={{ fontSize: '13px', fontWeight: 600 }}>
+                      Policy Copy (PDF / JPEG)
+                      <input name="policy_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '8px 10px', borderRadius: '6px', border: '1px dashed var(--line)' }} />
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
+                      <input type="checkbox" name="verify_attestation" value="confirmed" required />
+                      <span>Verified customer, nominee, hypothecation, and chassis *</span>
+                    </label>
+                  </div>
+                </ActionForm>
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
+                Awaiting Insurance Desk to record the issued motor policy.
+              </p>
+            )}
+          </div>
+        ),
+      });
+    }
+
+    // 3. Accounts Card & Tab
+    overviewCards.push({
+      tabId: 'accounts',
+      title: 'Accounts & Road Tax',
+      description: 'Commercial tax invoice, FASTag RFID issuance, Kerala road tax, and clearance.',
+      statusLabel: isAccountsDone ? 'Cleared' : prep?.accounts_dispatched_at ? 'In Accounts' : 'Waiting on Insurance',
+      statusTone: isAccountsDone ? 'done' : prep?.accounts_dispatched_at ? 'active' : 'locked',
+      meta: accountsRecord?.invoice_number
+        ? `Inv #${accountsRecord.invoice_number}${accountsRecord.road_tax_receipt_no ? ` · Tax #${accountsRecord.road_tax_receipt_no}` : ''}`
+        : prep?.accounts_dispatched_at
+        ? 'Pending invoice, FASTag, or tax'
+        : 'Unlocks after Insurance policy',
+      externalHref: (isAccounts || isAdmin) && (prep?.accounts_dispatched_at || accountsRecord) ? `/accounts/${id}${asQuery}` : undefined,
+      externalLabel: isAccounts || isAdmin ? 'Accounts Desk →' : undefined,
+    });
+
+    if (prep?.accounts_dispatched_at || accountsRecord) {
+      tabs.push({
+        id: 'accounts',
+        label: 'Accounts',
+        dotTone: isAccountsDone ? 'done' : 'active',
+        content: (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Accounts Clearance</h3>
+                <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                  Commercial invoice, FASTag allocation, Kerala road tax, and financial closure.
+                </p>
+              </div>
+              {(isAccounts || isAdmin) && (
+                <Link href={`/accounts/${id}${asQuery}`} className={dossier.primaryBenchBtn}>
+                  Open Accounts Desk →
+                </Link>
+              )}
+            </div>
+
+            {/* 1. Commercial Invoice */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>1. Commercial Tax Invoice</span>
+                <span className={accountsRecord?.invoice_number ? styles.badgePassed : styles.badgePending}>
+                  {accountsRecord?.invoice_number ? 'Invoiced' : isInsuranceDone ? 'Pending' : 'Locked (Insurance)'}
+                </span>
+              </h3>
+              {accountsRecord?.invoice_number ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', fontSize: '13px' }}>
+                  <span>
+                    <strong>{accountsRecord.invoice_number}</strong> · Date: {accountsRecord.invoice_date} · Total: <strong>Rs. {Number(accountsRecord.total_invoice_amount || 0).toLocaleString('en-IN')}</strong>
+                  </span>
+                  {invoiceDoc && (
+                    <DocumentPreviewModal documentId={invoiceDoc.id} label="View Invoice PDF" title={`Invoice ${accountsRecord.invoice_number}`} subtitle="" />
+                  )}
+                </div>
+              ) : isInsuranceDone && isAccounts ? (
+                <ActionForm action={recordVehicleInvoice} label="Record Commercial Vehicle Invoice">
                   <input type="hidden" name="booking" value={id} />
                   <input type="hidden" name="operation" value={randomUUID()} />
                   <input type="hidden" name="revision" value={b.revision} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px' }}>
+                    <label>Tax Invoice No. <input name="invoice_number" type="text" required placeholder="e.g. INV-NT-2026-08492" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Invoice Date <input name="invoice_date" type="date" required defaultValue={new Date().toISOString().split('T')[0]} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Ex-Showroom (Rs.) <input name="ex_showroom_amount" type="number" step="1" required defaultValue={String(savedRegS2?.ex_showroom || 1850000)} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>TCS (Rs.) <input name="tcs_amount" type="number" step="1" defaultValue={String(savedRegS2?.tcs ?? 18500)} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Total (Rs.) <input name="total_invoice_amount" type="number" step="1" required defaultValue={String((savedRegS2?.ex_showroom || 1850000) + (savedRegS2?.tcs ?? 18500))} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                  </div>
+                  <label style={{ display: 'block', margin: '10px 0 12px', fontSize: '13px' }}>
+                    Invoice Copy (PDF / JPEG)
+                    <input name="invoice_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
                 </ActionForm>
-              )}
-            </div>
-          ) : (
-            <div style={{ fontSize: '13px', color: 'var(--muted)' }}>
-              <span>Pending Accounts Prerequisites:</span>
-              <ul style={{ margin: '6px 0 0', paddingLeft: '20px' }}>
-                <li style={{ color: accountsRecord?.invoice_number ? '#137333' : '#b06000' }}>
-                  Commercial Tax Invoice: {accountsRecord?.invoice_number ? 'Completed' : 'Pending'}
-                </li>
-                <li style={{ color: accountsRecord?.fastag_tag_id ? '#137333' : '#b06000' }}>
-                  FASTag RFID Allocation: {accountsRecord?.fastag_tag_id ? 'Completed' : 'Pending'}
-                </li>
-                <li style={{ color: accountsRecord?.road_tax_receipt_no ? '#137333' : '#b06000' }}>
-                  Kerala Road Tax Payment: {accountsRecord?.road_tax_receipt_no ? 'Completed' : 'Pending'}
-                </li>
-              </ul>
-            </div>
-          )}
-        </div>
-
-        {/* 6. Final Financial Closure & Dispatch to Security (SRC-X09, SRC-T07) */}
-        <div style={{
-          marginTop: '16px',
-          background: deliveryRecord?.financial_closure_at ? '#f0fdf4' : '#fafbfc',
-          border: `1px solid ${deliveryRecord?.financial_closure_at ? '#bbf7d0' : 'var(--line)'}`,
-          borderRadius: '8px',
-          padding: '16px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              6. Final Commercial Financial Closure (SRC-X09, SRC-T07)
-            </h3>
-            <span style={{
-              fontSize: '11px',
-              fontWeight: 650,
-              color: deliveryRecord?.financial_closure_at ? '#137333' : '#b06000',
-              background: deliveryRecord?.financial_closure_at ? '#e6f4ea' : '#fef7e0',
-              padding: '3px 8px',
-              borderRadius: '4px'
-            }}>
-              {deliveryRecord?.financial_closure_at ? 'Financially Closed' : 'Pending Financial Closure'}
-            </span>
-          </div>
-
-          {deliveryRecord?.financial_closure_at ? (
-            <div>
-              <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
-                Financial closure recorded on {new Date(deliveryRecord.financial_closure_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}. Vehicle invoice, FASTag, road tax, and accessory bills audited and verified. File cleared for showroom security release.
-              </p>
-              {deliveryRecord.financial_closure_notes && (
-                <p style={{ margin: '6px 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-                  Notes: {deliveryRecord.financial_closure_notes}
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
+                  {isInsuranceDone ? 'Awaiting Accounts to record invoice.' : 'Requires issued motor insurance policy first.'}
                 </p>
               )}
             </div>
-          ) : (prep?.accounts_completed_at || accountsRecord?.status === 'cleared') ? (
-            <div>
-              <p style={{ margin: '0 0 12px', fontSize: '13px', color: 'var(--ink)' }}>
-                Accounts clearance is complete. Click below to confirm final financial settlement and release the vehicle file to the Security Desk for gate pass issuance.
-              </p>
-              {(isAccounts || isAdmin) && (
+
+            {/* 2. FASTag */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>2. FASTag RFID &amp; Counter Handover</span>
+                <span className={accountsRecord?.fastag_handover_status === 'handed_over' ? styles.badgePassed : accountsRecord?.fastag_tag_id ? styles.badgeBlue : styles.badgePending}>
+                  {accountsRecord?.fastag_handover_status === 'handed_over' ? 'Handed Over' : accountsRecord?.fastag_tag_id ? 'Tag Issued' : 'Pending'}
+                </span>
+              </h3>
+              {accountsRecord?.fastag_tag_id ? (
+                <div>
+                  <p style={{ fontSize: '13px', margin: '0 0 8px' }}>
+                    <strong>Tag:</strong> <span style={{ fontFamily: 'monospace' }}>{accountsRecord.fastag_tag_id}</span> · {accountsRecord.fastag_bank} · Handover: {accountsRecord.fastag_handover_status === 'handed_over' ? 'Completed' : 'Pending'}
+                  </p>
+                  {accountsRecord.fastag_handover_status === 'pending_handover' && (isCashier || isAccounts) && (
+                    <ActionForm action={acknowledgeFastagHandover} label="Acknowledge FASTag Handover">
+                      <input type="hidden" name="booking" value={id} />
+                      <input type="hidden" name="operation" value={randomUUID()} />
+                      <input type="hidden" name="revision" value={b.revision} />
+                      <input name="notes" type="text" placeholder="Handover notes (optional)" style={{ display: 'block', width: '100%', marginBottom: '8px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                    </ActionForm>
+                  )}
+                </div>
+              ) : isAccounts ? (
+                <ActionForm action={recordFastagIssuance} label="Issue FASTag RFID Tag">
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '10px' }}>
+                    <label>RFID Tag ID <input name="fastag_tag_id" type="text" required placeholder="e.g. 607417-TAG-882910" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Bank
+                      <select name="fastag_bank" required defaultValue="ICICI Bank (NETC FASTag)" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                        <option value="ICICI Bank (NETC FASTag)">ICICI Bank (NETC FASTag)</option>
+                        <option value="IDFC First Bank">IDFC First Bank</option>
+                        <option value="State Bank of India">State Bank of India</option>
+                        <option value="Kotak Mahindra Bank">Kotak Mahindra Bank</option>
+                        <option value="HDFC Bank">HDFC Bank</option>
+                      </select>
+                    </label>
+                    <label>Deposit (Rs.) <input name="fastag_security_deposit" type="number" step="1" defaultValue="200" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Wallet (Rs.) <input name="fastag_wallet_balance" type="number" step="1" defaultValue="300" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                  </div>
+                </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting FASTag allocation.</p>
+              )}
+            </div>
+
+            {/* 3. Kerala Road Tax */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>3. Kerala Road Tax</span>
+                <span className={accountsRecord?.road_tax_receipt_no ? styles.badgePassed : styles.badgePending}>
+                  {accountsRecord?.road_tax_receipt_no ? 'Tax Paid' : 'Pending'}
+                </span>
+              </h3>
+              {accountsRecord?.road_tax_receipt_no ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', fontSize: '13px' }}>
+                  <span>
+                    <strong>Challan #{accountsRecord.road_tax_receipt_no}</strong> · Rs. {Number(accountsRecord.road_tax_amount || 0).toLocaleString('en-IN')} · Paid {accountsRecord.road_tax_paid_date}
+                  </span>
+                  {roadTaxDoc && (
+                    <DocumentPreviewModal documentId={roadTaxDoc.id} label="View Challan PDF" title={`Road Tax ${accountsRecord.road_tax_receipt_no}`} subtitle="" />
+                  )}
+                </div>
+              ) : isAccounts ? (
+                <ActionForm action={recordRoadTaxPayment} label="Record Road Tax Payment">
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px' }}>
+                    <label>Challan / Receipt No. <input name="road_tax_receipt_no" type="text" required placeholder="e.g. KL-ETR-2026-98124" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Amount (Rs.) <input name="road_tax_amount" type="number" step="1" required defaultValue="277500" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Mode
+                      <select name="road_tax_payment_mode" required defaultValue="e_treasury_netbanking" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                        <option value="e_treasury_netbanking">Kerala e-Treasury Net Banking</option>
+                        <option value="vahan_challan">VAHAN e-Challan</option>
+                        <option value="dd">Demand Draft</option>
+                      </select>
+                    </label>
+                    <label>Date <input name="road_tax_paid_date" type="date" required defaultValue={new Date().toISOString().split('T')[0]} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                  </div>
+                  <label style={{ display: 'block', margin: '10px 0 12px', fontSize: '13px' }}>
+                    Challan Copy (PDF / JPEG)
+                    <input name="road_tax_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
+                </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting road tax payment.</p>
+              )}
+            </div>
+
+            {/* 4. Clearance & Financial Closure */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>4. Clearance &amp; Release to Security</span>
+                <span className={deliveryRecord?.financial_closure_at ? styles.badgePassed : isAccountsDone ? styles.badgeBlue : styles.badgePending}>
+                  {deliveryRecord?.financial_closure_at ? 'Released to Security' : isAccountsDone ? 'Cleared (Ready for Release)' : 'Pending Prerequisites'}
+                </span>
+              </h3>
+              {!isAccountsDone ? (
+                accountsRecord?.invoice_number && accountsRecord?.fastag_tag_id && accountsRecord?.road_tax_receipt_no && isAccounts ? (
+                  <ActionForm action={completeAccountsClearance} label="Complete Accounts Clearance">
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                  </ActionForm>
+                ) : (
+                  <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
+                    Requires Commercial Invoice, FASTag, and Road Tax before clearance.
+                  </p>
+                )
+              ) : deliveryRecord?.financial_closure_at ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
+                  Financially closed on {new Date(deliveryRecord.financial_closure_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} and released to Security.
+                </p>
+              ) : isAccounts || isAdmin ? (
                 <ActionForm action={recordFinancialClosure} label="Confirm Financial Closure & Release to Security">
                   <input type="hidden" name="booking" value={id} />
                   <input type="hidden" name="operation" value={randomUUID()} />
                   <input type="hidden" name="revision" value={b.revision} />
-                  <label style={{ display: 'block', margin: '0 0 8px', fontSize: '12px' }}>
-                    Reconciliation Notes (Optional)
-                    <input
-                      name="notes"
-                      type="text"
-                      placeholder="Vehicle invoice, accessories, road tax reconciled in full"
-                      style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                    />
-                  </label>
+                  <input name="notes" type="text" placeholder="Reconciliation notes (optional)" style={{ display: 'block', width: '100%', marginBottom: '8px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
                 </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Accounts cleared. Awaiting financial closure release to Security.</p>
               )}
             </div>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Complete Accounts clearance (Invoicing, FASTag, and Road Tax) before recording final commercial closure.
-            </p>
-          )}
-        </div>
-      </section>
-    )}
-
-    {Boolean(prep?.accessories_dispatched_at || accessoriesRecord) && (
-      <section className={styles.boSection} id="accessories">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
-          <div>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Pre-Delivery Fitment & Requisition (SRC-X01 to SRC-X08, SRC-H10, SRC-H11)
-            </span>
-            <h2 style={{ margin: '4px 0 6px', fontSize: '20px' }}>Accessories Department — Fitment & Commercial Billing</h2>
-            <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-              Checklist verification, stock availability (partial vs full), commercial accessory billing, and mandatory margin sign-off.
-            </p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className={accessoriesRecord?.status === 'forwarded_bo' || accessoriesRecord?.status === 'completed' ? styles.badgePassed : accessoriesRecord?.margin_signed ? styles.badgePassed : styles.badgePending}>
-              {accessoriesRecord?.status === 'forwarded_bo' || accessoriesRecord?.status === 'completed'
-                ? 'Forwarded to Accounts'
-                : accessoriesRecord?.status === 'submitted_so'
-                ? 'Handed Over to BO'
-                : accessoriesRecord?.margin_signed
-                ? 'Margin Signed'
-                : accessoriesRecord?.bill_number
-                ? 'Margin Unsigned'
-                : 'Fitment & Billing In Progress'}
-            </span>
-            {(!accessoriesRecord || !accessoriesRecord.bill_number) && (isAccessories || isBO || isAdmin) && (
-              <ActionForm action={fillDemoAccessories} label="Demo: Pre-fill Accessories (Fitted & Billed)" secondary>
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-          </div>
-        </div>
+        ),
+      });
+    }
 
-        {/* 1. Item Checklist & Stock Status (SRC-X01, SRC-X02, SRC-X03) */}
-        <div style={{ padding: '16px 20px', background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 650, margin: '0 0 2px' }}>1. Pre-Delivery Fitment & Stock Checklist (SRC-X01, SRC-X02, SRC-X03)</h3>
-              <p style={{ fontSize: '13px', color: 'var(--muted)', margin: 0 }}>
-                Verification of accessory requisitions, stock availability, and partial work execution.
-              </p>
-            </div>
-            <span className={accessoriesRecord?.stock_status === 'full_stock' ? styles.badgePassed : accessoriesRecord?.stock_status === 'partial_stock' ? styles.badgePending : styles.badgeRework}>
-              {accessoriesRecord?.stock_status === 'full_stock' ? 'Full Stock Fitted' : accessoriesRecord?.stock_status === 'partial_stock' ? 'Partial Stock (Work Executed)' : 'Stock Check Pending'}
-            </span>
-          </div>
+    // 4. Accessories Card & Tab
+    overviewCards.push({
+      tabId: 'accessories',
+      title: 'Accessories & Margin',
+      description: 'Accessory fitment checklist, commercial billing, margin sign-off, and SO → BO → Accounts handover.',
+      statusLabel: isAccessoriesDone
+        ? 'Forwarded'
+        : accessoriesRecord?.margin_signed
+        ? 'Margin Signed'
+        : accessoriesRecord?.bill_number
+        ? 'Billed'
+        : prep?.accessories_dispatched_at
+        ? 'In Progress'
+        : 'Not Dispatched',
+      statusTone: isAccessoriesDone ? 'done' : prep?.accessories_dispatched_at ? 'active' : 'locked',
+      meta: accessoriesRecord?.bill_number
+        ? `Bill #${accessoriesRecord.bill_number} · Rs. ${Number(accessoriesRecord.total_bill_amount || 0).toLocaleString('en-IN')}`
+        : prep?.accessories_dispatched_at
+        ? 'Awaiting fitment & billing'
+        : 'Dispatch from Back Office tab',
+    });
 
-          {Array.isArray(accessoriesRecord?.items) && (accessoriesRecord.items as unknown as AccessoryItem[]).length > 0 ? (
-            <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '6px', overflow: 'hidden', marginTop: '12px' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
-                <thead>
-                  <tr style={{ background: '#f1f3f5', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-                    <th style={{ padding: '8px 12px', fontWeight: 650 }}>Accessory Item</th>
-                    <th style={{ padding: '8px 12px', fontWeight: 650 }}>Part Number</th>
-                    <th style={{ padding: '8px 12px', fontWeight: 650 }}>Qty</th>
-                    <th style={{ padding: '8px 12px', fontWeight: 650 }}>Fitment Status</th>
-                    <th style={{ padding: '8px 12px', fontWeight: 650 }}>Remarks</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(accessoriesRecord.items as unknown as AccessoryItem[]).map((item, idx) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid #f1f3f5' }}>
-                      <td style={{ padding: '8px 12px', fontWeight: 600 }}>{item.name}</td>
-                      <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>{item.part_no || '-'}</td>
-                      <td style={{ padding: '8px 12px' }}>{item.qty || 1}</td>
-                      <td style={{ padding: '8px 12px' }}>
-                        <span style={{ color: item.fitted ? '#166534' : '#b06000', fontWeight: 600 }}>
-                          {item.fitted ? 'Fitted' : 'Pending'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '8px 12px', color: 'var(--muted)' }}>{item.remarks || '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div style={{ marginTop: '10px' }}>
-              <p style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                No accessories checklist recorded yet for this booking.
-              </p>
-            </div>
-          )}
-
-          {(isAccessories || isAdmin) && (
-            <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #e2e8f0' }}>
-              <ActionForm action={recordAccessoriesWork} label="Save Accessories Checklist & Stock Status">
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="revision" value={b.revision} />
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '14px', fontSize: '13px' }}>
-                  <label>
-                    Stock Availability Status
-                    <select
-                      name="stock_status"
-                      defaultValue={accessoriesRecord?.stock_status || 'full_stock'}
-                      style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                    >
-                      <option value="full_stock">Full Stock (All accessories available & fitted)</option>
-                      <option value="partial_stock">Partial Stock (Work carried out with available items)</option>
-                    </select>
-                  </label>
-                  <label>
-                    Checklist JSON Items (or customize default set)
-                    <input
-                      name="items_json"
-                      defaultValue={accessoriesRecord?.items ? JSON.stringify(accessoriesRecord.items) : JSON.stringify([
-                        { name: 'Toyota Genuine 7D Premium Floor Mats', part_no: 'PZ001-0K001', qty: 1, fitted: true, remarks: 'Fitted' },
-                        { name: 'Mud Flaps Contoured Set (Front & Rear)', part_no: 'PZ002-0K002', qty: 1, fitted: true, remarks: 'Fitted' },
-                        { name: 'Door Visor Set with Chrome Beading', part_no: 'PZ003-0K003', qty: 1, fitted: true, remarks: 'Fitted' },
-                        { name: 'Dual-Tone Leatherette Seat Covers', part_no: 'PZ004-0K004', qty: 1, fitted: true, remarks: 'Fitted' }
-                      ])}
-                      style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', fontFamily: 'monospace' }}
-                    />
-                  </label>
-                </div>
-              </ActionForm>
-            </div>
-          )}
-        </div>
-
-        {/* 2. Accessories Commercial Tax Invoice (SRC-X04, SRC-X05) */}
-        <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              2. Accessories Commercial Tax Invoice (SRC-X04, SRC-X05)
-            </h3>
-            {accessoriesRecord?.bill_number && (
-              <span style={{ fontSize: '11px', fontWeight: 650, color: '#137333', background: '#e6f4ea', padding: '3px 8px', borderRadius: '4px' }}>
-                Bill Recorded (#{accessoriesRecord.bill_number})
+    if (prep?.accessories_dispatched_at || accessoriesRecord) {
+      tabs.push({
+        id: 'accessories',
+        label: 'Accessories',
+        dotTone: isAccessoriesDone ? 'done' : 'active',
+        content: (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Accessories Fitment &amp; Billing</h3>
+                <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                  Stock checklist, commercial bill, margin sign-off, and handover to Accounts.
+                </p>
+              </div>
+              <span className={isAccessoriesDone ? styles.badgePassed : styles.badgePending}>
+                {isAccessoriesDone
+                  ? 'Forwarded to Accounts'
+                  : accessoriesRecord?.status === 'submitted_so'
+                  ? 'With Back Office'
+                  : accessoriesRecord?.margin_signed
+                  ? 'Margin Signed'
+                  : accessoriesRecord?.bill_number
+                  ? 'Billed'
+                  : 'In Progress'}
               </span>
-            )}
-          </div>
-
-          {accessoriesRecord?.bill_number ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '12px' }}>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Invoice Number</span>
-                  <strong style={{ fontFamily: 'monospace' }}>{accessoriesRecord.bill_number}</strong>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Invoice Date</span>
-                  <span>{accessoriesRecord.bill_date}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Parts Amount</span>
-                  <span>Rs. {Number(accessoriesRecord.parts_amount || 0).toLocaleString('en-IN')}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Labour Amount</span>
-                  <span>Rs. {Number(accessoriesRecord.labour_amount || 0).toLocaleString('en-IN')}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Total Bill Amount</span>
-                  <strong style={{ color: '#137333', fontSize: '15px' }}>Rs. {Number(accessoriesRecord.total_bill_amount || 0).toLocaleString('en-IN')}</strong>
-                </div>
-              </div>
-
-              {accessoriesBillDoc && (
-                <div style={{ marginTop: '8px' }}>
-                  <DocumentPreviewModal
-                    documentId={accessoriesBillDoc.id}
-                    label="View Accessories Invoice PDF"
-                    title={`Accessories Commercial Tax Invoice — ${accessoriesRecord.bill_number}`}
-                    subtitle={`Total: Rs. ${Number(accessoriesRecord.total_bill_amount || 0).toLocaleString('en-IN')}`}
-                  />
-                </div>
-              )}
             </div>
-          ) : (isAccessories || isAdmin) ? (
-            <ActionForm action={recordAccessoriesBill} label="Record Accessory Commercial Tax Invoice">
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="revision" value={b.revision} />
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                <label>
-                  Accessory Bill Number
-                  <input
-                    name="bill_number"
-                    type="text"
-                    required
-                    placeholder="e.g. ACC-INV-2026-10492"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Bill Date
-                  <input
-                    name="bill_date"
-                    type="date"
-                    required
-                    defaultValue={new Date().toISOString().split('T')[0]}
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Parts Amount (Rs.)
-                  <input
-                    name="parts_amount"
-                    type="number"
-                    step="1"
-                    defaultValue="42000"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Labour Amount (Rs.)
-                  <input
-                    name="labour_amount"
-                    type="number"
-                    step="1"
-                    defaultValue="3500"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Total Bill Amount (Rs.)
-                  <input
-                    name="total_amount"
-                    type="number"
-                    step="1"
-                    required
-                    defaultValue="45500"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Department Cost (Rs.)
-                  <input
-                    name="cost_amount"
-                    type="number"
-                    step="1"
-                    defaultValue="36000"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-              </div>
-
-              <label style={{ display: 'block', margin: '12px 0 16px', fontSize: '13px', fontWeight: 550 }}>
-                Attach Official Accessory Invoice Copy (PDF or JPEG)
-                <input
-                  name="bill_file"
-                  type="file"
-                  accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
-                  style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                />
-              </label>
-            </ActionForm>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting Accessories team to issue and record the commercial accessory tax invoice.
-            </p>
-          )}
-        </div>
-
-        {/* 3. Profit / Loss Calculation & Margin Sign-off (SRC-X06) */}
-        <div style={{
-          background: accessoriesRecord?.margin_signed ? '#f0fdf4' : '#fafbfc',
-          border: `1px solid ${accessoriesRecord?.margin_signed ? '#bbf7d0' : 'var(--line)'}`,
-          borderRadius: '8px',
-          padding: '16px',
-          marginBottom: '20px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-            <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-              3. Profit / Loss Calculation & Margin Sign-off (SRC-X06)
-            </h3>
-            <span style={{
-              fontSize: '11px',
-              fontWeight: 650,
-              color: accessoriesRecord?.margin_signed ? '#137333' : '#b06000',
-              background: accessoriesRecord?.margin_signed ? '#e6f4ea' : '#fef7e0',
-              padding: '3px 8px',
-              borderRadius: '4px'
-            }}>
-              {accessoriesRecord?.margin_signed ? 'Margin Signed' : 'Margin Signature Required'}
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', fontSize: '13px', margin: '12px 0' }}>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Cost to Dealer</span>
-              <span>Rs. {Number(accessoriesRecord?.cost_amount || 0).toLocaleString('en-IN')}</span>
-            </div>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Billed Amount</span>
-              <span>Rs. {Number(accessoriesRecord?.total_bill_amount || 0).toLocaleString('en-IN')}</span>
-            </div>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Gross Profit</span>
-              <strong style={{ color: '#137333' }}>Rs. {Number(accessoriesRecord?.profit_loss_amount || 0).toLocaleString('en-IN')}</strong>
-            </div>
-            <div>
-              <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Profit Margin</span>
-              <strong style={{ color: '#137333' }}>{accessoriesRecord?.margin_percentage || 0}%</strong>
-            </div>
-          </div>
-
-          {accessoriesRecord?.margin_signed ? (
-            <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
-              Margin details confirmed and ink/digital sign-off recorded. Requirement satisfied prior to vehicle delivery.
-            </p>
-          ) : (accessoriesRecord?.bill_number && (isAccessories || isSM || isAdmin)) ? (
-            <div style={{ marginTop: '10px' }}>
-              <p style={{ fontSize: '13px', color: 'var(--ink)', margin: '0 0 10px' }}>
-                Review the calculated gross profit and profit margin percentage above. Click below to sign off on the margin prior to delivery.
-              </p>
-              <ActionForm action={signAccessoriesMargin} label="Sign Off Accessory Profit Margin">
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            </div>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Commercial bill must be recorded before margin sign-off can take place.
-            </p>
-          )}
-        </div>
-
-        {/* 4. Multi-stage Handoff & Inter-departmental Tracking (SRC-X07, SRC-X08, SRC-H10, SRC-H11) */}
-        <div style={{ background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px' }}>
-          <h3 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 650 }}>
-            4. Departmental Movement: SO → Back Office → Accounts (SRC-X07, SRC-X08, SRC-H10, SRC-H11)
-          </h3>
-          <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
-            Physical accessory bill collection and file transit between Sales Officer, Back Office, and Accounts for final reconciliation.
-          </p>
-
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {/* Step 1: SO Collection */}
-            {accessoriesRecord?.margin_signed && accessoriesRecord?.status === 'billed' && (isSO || isAdmin) && (
-              <ActionForm action={submitAccessoriesToBO} label="SO: Collect Accessory Bill & Submit to BO">
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-
-            {/* Step 2: BO Forward to Accounts */}
-            {accessoriesRecord?.status === 'submitted_so' && (isBO || isAdmin) && (
-              <ActionForm action={forwardAccessoriesToAccounts} label="BO: Forward Accessory Bills to Accounts">
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-
-            {/* Step 3: Forwarded state */}
-            {(accessoriesRecord?.status === 'forwarded_bo' || accessoriesRecord?.status === 'completed') && (
-              <div style={{ fontSize: '13px', color: '#166534', fontWeight: 600 }}>
-                Accessory bills forwarded to Accounts. Handover completed for final financial review & delivery clearance.
-              </div>
-            )}
-
-            {/* Waiting message if earlier steps incomplete */}
-            {!accessoriesRecord?.margin_signed && (
-              <div style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                Awaiting accessory fitment, commercial billing, and margin sign-off before SO handover.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-    )}
-
-    {Boolean(deliveryRecord?.financial_closure_at || deliveryRecord) && (
-      <section className={styles.boSection} id="delivery">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
-          <div>
-            <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-              Final Fulfilment & Custody (SRC-X10, SRC-T07, SRC-A07, R-15)
-            </span>
-            <h2 style={{ margin: '4px 0 6px', fontSize: '20px' }}>Security Gate Pass, Vehicle Delivery & Final Archive</h2>
-            <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-              Showroom gate pass issuance, physical delivery handover to customer, folder return from Security to Accounts, and permanent archive storage.
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span className={deliveryRecord?.status === 'archived' ? styles.badgePassed : deliveryRecord?.status === 'delivered' ? styles.badgePassed : styles.badgePending}>
-              {deliveryRecord?.status === 'archived'
-                ? 'Completed & Archived'
-                : deliveryRecord?.status === 'file_returned'
-                ? 'File Returned to Accounts'
-                : deliveryRecord?.status === 'delivered'
-                ? 'Vehicle Delivered'
-                : deliveryRecord?.status === 'gate_pass_issued'
-                ? 'Gate Pass Issued'
-                : 'Ready for Gate Pass'}
-            </span>
-            {(!deliveryRecord || deliveryRecord.status !== 'archived') && (isSecurity || isAccounts || isBO || isAdmin) && (
-              <ActionForm action={fillDemoDeliveryAndArchive} label="Demo: Complete Delivery & Archive" secondary>
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="revision" value={b.revision} />
-              </ActionForm>
-            )}
-          </div>
-        </div>
-
-        {/* 1. Showroom Security Gate Pass (SRC-X10, SRC-T07) */}
-        <div style={{ padding: '16px 20px', background: '#f8fafc', border: '1px solid var(--line)', borderRadius: '8px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 650, margin: '0 0 2px' }}>1. Showroom Security Gate Pass (SRC-X10, SRC-T07)</h3>
-              <p style={{ fontSize: '13px', color: 'var(--muted)', margin: 0 }}>
-                Verification of financial clearance, vehicle chassis, and gate exit authorization.
-              </p>
-            </div>
-            <span className={deliveryRecord?.gate_pass_no ? styles.badgePassed : styles.badgePending}>
-              {deliveryRecord?.gate_pass_no ? 'Gate Pass Issued' : 'Awaiting Gate Pass'}
-            </span>
-          </div>
-
-          {deliveryRecord?.gate_pass_no ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', background: 'white', padding: '14px 16px', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Gate Pass Number</div>
-                  <div style={{ fontSize: '16px', fontWeight: 700, color: '#166534', marginTop: '2px', fontFamily: 'monospace' }}>
-                    {deliveryRecord.gate_pass_no}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Issued At</div>
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--ink)', marginTop: '2px' }}>
-                    {deliveryRecord.gate_pass_issued_at ? new Date(deliveryRecord.gate_pass_issued_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'N/A'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Security Officer</div>
-                  <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', marginTop: '2px' }}>
-                    {deliveryRecord.security_officer_name || 'Main Gate Security Officer'}
-                  </div>
-                </div>
-                <div>
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Odometer at Gate</div>
-                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--ink)', marginTop: '2px' }}>
-                    {deliveryRecord.odometer_reading || 15} km
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ marginTop: '12px', display: 'flex', gap: '10px', alignItems: 'center' }}>
-                <Link
-                  href={`/bookings/${b.id}/print-gate-pass`}
-                  target="_blank"
-                  className={styles.secondaryButton}
-                  style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
-                >
-                  Print Official Gate Pass (with QR)
-                </Link>
-                {gatePassDoc && (
-                  <DocumentPreviewModal
-                    documentId={gatePassDoc.id}
-                    label="View Scanned Gate Pass PDF"
-                    title={`Security Gate Pass — ${deliveryRecord.gate_pass_no}`}
-                    subtitle={`Customer: ${data.registration_name || data.customer_name || 'Customer'}`}
-                  />
-                )}
-              </div>
-            </div>
-          ) : (isSecurity || isAdmin) ? (
-            <ActionForm action={issueGatePass} label="Issue Official Security Gate Pass">
-              <input type="hidden" name="booking" value={id} />
-              <input type="hidden" name="operation" value={randomUUID()} />
-              <input type="hidden" name="revision" value={b.revision} />
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                <label>
-                  Gate Pass Number
-                  <input
-                    name="gate_pass_no"
-                    type="text"
-                    required
-                    placeholder="e.g. GP-NT-2026-1049"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Security Officer Name
-                  <input
-                    name="officer_name"
-                    type="text"
-                    required
-                    defaultValue="Babu K. (Gate Security Supervisor)"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-                <label>
-                  Odometer Exit Reading (km)
-                  <input
-                    name="odometer"
-                    type="number"
-                    step="1"
-                    defaultValue="18"
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-              </div>
-
-              <label style={{ display: 'block', margin: '12px 0 16px', fontSize: '13px', fontWeight: 550 }}>
-                Attach Signed Physical Gate Pass Copy (Optional PDF or JPEG)
-                <input
-                  name="gate_pass_file"
-                  type="file"
-                  accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg"
-                  style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                />
-              </label>
-            </ActionForm>
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting Security Counter Officer to inspect vehicle and issue gate pass.
-            </p>
-          )}
-        </div>
-
-        {/* 2. Customer Vehicle Delivery Handover (R-15, Q-10 - distinct fact from gate pass) */}
-        <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '8px', padding: '16px', marginBottom: '20px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 650 }}>
-                2. Customer Vehicle Delivery Handover (R-15, Q-10)
+            {/* 1. Fitment & Checklist */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>1. Fitment &amp; Stock Checklist</span>
+                <span className={accessoriesRecord?.stock_status === 'full_stock' ? styles.badgePassed : accessoriesRecord?.stock_status === 'partial_stock' ? styles.badgePending : styles.badgeRework}>
+                  {accessoriesRecord?.stock_status === 'full_stock' ? 'Full Stock' : accessoriesRecord?.stock_status === 'partial_stock' ? 'Partial Stock' : 'Pending'}
+                </span>
               </h3>
-              <p style={{ fontSize: '13px', color: 'var(--muted)', margin: 0 }}>
-                Physical handover of vehicle keys, owner manual, FASTag kit, and customer sign-off.
-              </p>
-            </div>
-            <span style={{
-              fontSize: '11px',
-              fontWeight: 650,
-              color: deliveryRecord?.delivered_at ? '#137333' : '#b06000',
-              background: deliveryRecord?.delivered_at ? '#e6f4ea' : '#fef7e0',
-              padding: '3px 8px',
-              borderRadius: '4px'
-            }}>
-              {deliveryRecord?.delivered_at ? 'Vehicle Delivered' : 'Awaiting Customer Handover'}
-            </span>
-          </div>
-
-          {deliveryRecord?.delivered_at ? (
-            <div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '10px' }}>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Recipient Name</span>
-                  <strong style={{ color: '#166534' }}>{deliveryRecord.recipient_name}</strong>
+              {Array.isArray(accessoriesRecord?.items) && (accessoriesRecord.items as unknown as AccessoryItem[]).length > 0 ? (
+                <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '6px', overflow: 'hidden', marginTop: '8px' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
+                        <th style={{ padding: '8px 12px' }}>Item</th>
+                        <th style={{ padding: '8px 12px' }}>Part No.</th>
+                        <th style={{ padding: '8px 12px' }}>Qty</th>
+                        <th style={{ padding: '8px 12px' }}>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(accessoriesRecord.items as unknown as AccessoryItem[]).map((item, idx) => (
+                        <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                          <td style={{ padding: '8px 12px', fontWeight: 600 }}>{item.name}</td>
+                          <td style={{ padding: '8px 12px', fontFamily: 'monospace' }}>{item.part_no || '-'}</td>
+                          <td style={{ padding: '8px 12px' }}>{item.qty || 1}</td>
+                          <td style={{ padding: '8px 12px', color: item.fitted ? '#166534' : '#b45309', fontWeight: 600 }}>
+                            {item.fitted ? 'Fitted' : 'Pending'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Relationship</span>
-                  <span>{deliveryRecord.recipient_relationship || 'Self'}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Handover Status</span>
-                  <span>{deliveryRecord.keys_handed_over ? 'Keys & Kit Handed Over' : 'Keys Pending'}</span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--muted)', display: 'block', fontSize: '11px', textTransform: 'uppercase' }}>Delivery Timestamp</span>
-                  <span>{new Date(deliveryRecord.delivered_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
-                </div>
-              </div>
-
-              {deliveryRecord.delivery_notes && (
-                <p style={{ margin: '6px 0 0', fontSize: '13px', color: 'var(--ink)' }}>
-                  Delivery Notes: {deliveryRecord.delivery_notes}
-                </p>
+              ) : (
+                <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--muted)' }}>No checklist recorded yet.</p>
               )}
 
-              {deliveryDoc && (
-                <div style={{ marginTop: '10px' }}>
-                  <DocumentPreviewModal
-                    documentId={deliveryDoc.id}
-                    label="View Delivery Acknowledgment Document"
-                    title="Customer Delivery Acknowledgment Receipt"
-                    subtitle={`Delivered to: ${deliveryRecord.recipient_name}`}
-                  />
+              {(isAccessories || isAdmin) && (
+                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #e5e7eb' }}>
+                  <ActionForm action={recordAccessoriesWork} label="Save Checklist & Stock Status">
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px', fontSize: '13px' }}>
+                      <label>
+                        Stock Status
+                        <select name="stock_status" defaultValue={accessoriesRecord?.stock_status || 'full_stock'} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                          <option value="full_stock">Full Stock (All fitted)</option>
+                          <option value="partial_stock">Partial Stock (Available fitted)</option>
+                        </select>
+                      </label>
+                      <label>
+                        Items JSON
+                        <input
+                          name="items_json"
+                          defaultValue={
+                            accessoriesRecord?.items
+                              ? JSON.stringify(accessoriesRecord.items)
+                              : JSON.stringify([
+                                  { name: 'Toyota Genuine 7D Floor Mats', part_no: 'PZ001-0K001', qty: 1, fitted: true },
+                                  { name: 'Mud Flaps Set', part_no: 'PZ002-0K002', qty: 1, fitted: true },
+                                ])
+                          }
+                          style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', fontFamily: 'monospace' }}
+                        />
+                      </label>
+                    </div>
+                  </ActionForm>
                 </div>
               )}
             </div>
-          ) : deliveryRecord?.gate_pass_no ? (
-            (isSO || isBO || isSecurity || isAdmin) ? (
-              <ActionForm action={recordVehicleDelivery} label="Record Customer Vehicle Delivery Handover">
-                <input type="hidden" name="booking" value={id} />
-                <input type="hidden" name="operation" value={randomUUID()} />
-                <input type="hidden" name="revision" value={b.revision} />
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', fontSize: '13px' }}>
-                  <label>
-                    Recipient Name (Customer or Authorized Rep)
-                    <input
-                      name="recipient_name"
-                      type="text"
-                      required
-                      defaultValue={data.registration_name || data.customer_name || 'Customer'}
-                      style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                    />
-                  </label>
-                  <label>
-                    Relationship
-                    <select
-                      name="relationship"
-                      defaultValue="Self"
-                      style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                    >
-                      <option value="Self">Self (Registered Owner)</option>
-                      <option value="Spouse">Spouse</option>
-                      <option value="Family Member">Family Member</option>
-                      <option value="Authorized Representative">Authorized Representative</option>
-                    </select>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '24px' }}>
-                    <input type="checkbox" name="keys_handed_over" defaultChecked />
-                    <span>Keys & Delivery Kit Handed Over</span>
-                  </label>
+            {/* 2. Commercial Bill & Margin */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>2. Commercial Bill &amp; Profit Margin</span>
+                <span className={accessoriesRecord?.margin_signed ? styles.badgePassed : accessoriesRecord?.bill_number ? styles.badgeBlue : styles.badgePending}>
+                  {accessoriesRecord?.margin_signed ? 'Margin Signed' : accessoriesRecord?.bill_number ? 'Awaiting Margin Sign-off' : 'Unbilled'}
+                </span>
+              </h3>
+              {accessoriesRecord?.bill_number ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', fontSize: '13px' }}>
+                    <div><span className={dossier.kvLabel}>Bill No.</span><strong>{accessoriesRecord.bill_number}</strong></div>
+                    <div><span className={dossier.kvLabel}>Total Billed</span><strong>Rs. {Number(accessoriesRecord.total_bill_amount || 0).toLocaleString('en-IN')}</strong></div>
+                    <div><span className={dossier.kvLabel}>Dealer Cost</span><span>Rs. {Number(accessoriesRecord.cost_amount || 0).toLocaleString('en-IN')}</span></div>
+                    <div><span className={dossier.kvLabel}>Profit / Margin</span><strong style={{ color: '#166534' }}>Rs. {Number(accessoriesRecord.profit_loss_amount || 0).toLocaleString('en-IN')} ({accessoriesRecord.margin_percentage || 0}%)</strong></div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {accessoriesBillDoc && (
+                      <DocumentPreviewModal documentId={accessoriesBillDoc.id} label="View Bill PDF" title={`Accessories Bill — ${accessoriesRecord.bill_number}`} subtitle="" />
+                    )}
+                    {!accessoriesRecord.margin_signed && (isAccessories || isSM || isAdmin) && (
+                      <ActionForm action={signAccessoriesMargin} label="Sign Off Profit Margin">
+                        <input type="hidden" name="booking" value={id} />
+                        <input type="hidden" name="operation" value={randomUUID()} />
+                        <input type="hidden" name="revision" value={b.revision} />
+                      </ActionForm>
+                    )}
+                  </div>
                 </div>
-
-                <label style={{ display: 'block', margin: '12px 0', fontSize: '13px' }}>
-                  Delivery Remarks / Handover Notes
-                  <input
-                    name="notes"
-                    type="text"
-                    defaultValue="Vehicle delivered in immaculate condition. Both keys, toolkit, owner manual, and FASTag verified."
-                    style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                  />
-                </label>
-              </ActionForm>
-            ) : (
-              <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-                Awaiting Sales Officer or Security to record actual customer vehicle handover.
-              </p>
-            )
-          ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Gate pass must be issued prior to vehicle delivery release.
-            </p>
-          )}
-        </div>
-
-        {/* 3. Physical File Return to Accounts & Final Archive Storage (SRC-A07, SRC-T07, R-15) */}
-        <div style={{
-          background: deliveryRecord?.status === 'archived' ? '#f0fdf4' : '#fafbfc',
-          border: `1px solid ${deliveryRecord?.status === 'archived' ? '#bbf7d0' : 'var(--line)'}`,
-          borderRadius: '8px',
-          padding: '16px'
-        }}>
-          <h3 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 650 }}>
-            3. Physical File Return & Showroom Archive (SRC-A07, SRC-T07, R-15)
-          </h3>
-          <p style={{ fontSize: '13px', color: 'var(--muted)', margin: '0 0 14px' }}>
-            Physical folder return from Security to Accounts, verification of all paper originals, and permanent record room archiving.
-          </p>
-
-          {deliveryRecord?.status === 'archived' ? (
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <span style={{ fontSize: '14px', fontWeight: 700, color: '#166534' }}>
-                  File Permanently Archived in Showroom Records
-                </span>
-                <span style={{ fontSize: '12px', background: '#dcfce7', color: '#14532d', padding: '2px 8px', borderRadius: '4px', fontWeight: 600 }}>
-                  Location: {deliveryRecord.archive_location}
-                </span>
-              </div>
-              <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
-                Physical folder audited and archived on {new Date(deliveryRecord.archived_at || '').toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}. All statutory originals, commercial invoices, and gate pass documents preserved in branch record room.
-              </p>
-              <div style={{ marginTop: '12px' }}>
-                <Link
-                  href={`/bookings/${b.id}/print-archive-label`}
-                  target="_blank"
-                  className={styles.secondaryButton}
-                  style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}
-                >
-                  Print Dossier Jacket Label (with QR)
-                </Link>
-              </div>
-            </div>
-          ) : deliveryRecord?.security_file_returned_at ? (
-            <div>
-              <div style={{ marginBottom: '12px' }}>
-                <span style={{ fontSize: '13px', color: '#166534', fontWeight: 600 }}>
-                  Physical customer file returned by Security to Accounts on {new Date(deliveryRecord.security_file_returned_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}.
-                </span>
-                <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--ink)' }}>
-                  Accounts officer must now audit all paper documents in the folder and record its permanent archive location.
-                </p>
-              </div>
-
-              {(isAccounts || isAdmin) && (
-                <ActionForm action={recordFinalArchive} label="Audit Originals & Archive Customer File">
+              ) : (isAccessories || isAdmin) ? (
+                <ActionForm action={recordAccessoriesBill} label="Record Accessory Bill">
                   <input type="hidden" name="booking" value={id} />
                   <input type="hidden" name="operation" value={randomUUID()} />
                   <input type="hidden" name="revision" value={b.revision} />
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '14px', fontSize: '13px', marginBottom: '12px' }}>
-                    <label>
-                      Physical Archive Location Reference
-                      <input
-                        name="location"
-                        type="text"
-                        required
-                        defaultValue={`Rack B4 / Shelf 3 / Box 2026-NOV / File-${b.id.slice(0, 6)}`}
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
-                      />
-                    </label>
-                    <label>
-                      Physical Originals Checklist JSON
-                      <input
-                        name="audit_json"
-                        type="text"
-                        defaultValue={JSON.stringify({
-                          obf_original: true,
-                          kyc_aadhaar_pan: true,
-                          receipts_advance_balance: true,
-                          insurance_policy_copy: true,
-                          commercial_tax_invoice: true,
-                          road_tax_challan: true,
-                          accessories_bills: true,
-                          form20_signed: true,
-                          disclaimer_signed: true,
-                          gate_pass_copy: true
-                        })}
-                        style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)', fontFamily: 'monospace' }}
-                      />
-                    </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', fontSize: '13px' }}>
+                    <label>Bill Number <input name="bill_number" type="text" required placeholder="e.g. ACC-INV-2026-10492" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Bill Date <input name="bill_date" type="date" required defaultValue={new Date().toISOString().split('T')[0]} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Parts (Rs.) <input name="parts_amount" type="number" step="1" defaultValue="42000" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Labour (Rs.) <input name="labour_amount" type="number" step="1" defaultValue="3500" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Total (Rs.) <input name="total_amount" type="number" step="1" required defaultValue="45500" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Cost (Rs.) <input name="cost_amount" type="number" step="1" defaultValue="36000" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
                   </div>
+                  <label style={{ display: 'block', margin: '10px 0 12px', fontSize: '13px' }}>
+                    Bill Copy (PDF / JPEG)
+                    <input name="bill_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
                 </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting Accessories commercial bill.</p>
               )}
             </div>
-          ) : deliveryRecord?.delivered_at ? (
-            <div>
-              <p style={{ margin: '0 0 10px', fontSize: '13px', color: 'var(--ink)' }}>
-                Vehicle delivery is complete. Security must return the physical customer folder back to Accounts for final audit and storage.
-              </p>
-              {(isSecurity || isAdmin) && (
+
+            {/* 3. Direct Sync to Accounts & Finance */}
+            <div className={styles.boCard}>
+              <h3><span>3. Accounts &amp; Finance Sync</span></h3>
+              {accessoriesRecord?.margin_signed ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#166534', fontWeight: 600 }}>
+                    Margin signed off — accessory bill is synced directly to Accounts Final Closure &amp; Finance Month-End.
+                  </p>
+                  {((accessoriesRecord?.status === 'billed' && (isSO || isAdmin)) ||
+                    (accessoriesRecord?.status === 'submitted_so' && (isBO || isAdmin))) && (
+                    <details style={{ border: 'none', padding: 0 }}>
+                      <summary style={{ fontSize: '12.5px', color: 'var(--muted)', cursor: 'pointer' }}>
+                        Optional physical paper bill transit check
+                      </summary>
+                      <div style={{ marginTop: '8px' }}>
+                        {accessoriesRecord.status === 'billed' && (isSO || isAdmin) ? (
+                          <ActionForm action={submitAccessoriesToBO} label="Mark Physical Bill Collected (SO → BO)" secondary>
+                            <input type="hidden" name="booking" value={id} />
+                            <input type="hidden" name="operation" value={randomUUID()} />
+                            <input type="hidden" name="revision" value={b.revision} />
+                          </ActionForm>
+                        ) : (
+                          <ActionForm action={forwardAccessoriesToAccounts} label="Mark Physical Bill Delivered (BO → Accounts)" secondary>
+                            <input type="hidden" name="booking" value={id} />
+                            <input type="hidden" name="operation" value={randomUUID()} />
+                            <input type="hidden" name="revision" value={b.revision} />
+                          </ActionForm>
+                        )}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
+                  Available once commercial accessory bill is recorded and margin is signed off.
+                </p>
+              )}
+            </div>
+          </div>
+        ),
+      });
+    }
+
+    // 5. Delivery & Archive Card & Tab
+    if (deliveryRecord?.financial_closure_at || deliveryRecord) {
+      overviewCards.push({
+        tabId: 'delivery',
+        title: 'Security Gate Pass, Delivery & Archive',
+        description: 'Gate exit pass, customer vehicle handover, file return to Accounts, and archive.',
+        statusLabel:
+          deliveryRecord?.status === 'archived'
+            ? 'Archived'
+            : deliveryRecord?.delivered_at
+            ? 'Delivered'
+            : deliveryRecord?.gate_pass_no
+            ? 'Gate Pass Ready'
+            : 'Ready for Gate Pass',
+        statusTone: deliveryRecord?.status === 'archived' || isDeliveredDone ? 'done' : 'active',
+        meta: deliveryRecord?.gate_pass_no
+          ? `Gate Pass #${deliveryRecord.gate_pass_no}${deliveryRecord.archive_location ? ` · ${deliveryRecord.archive_location}` : ''}`
+          : 'Cleared by Accounts for gate release',
+      });
+
+      tabs.push({
+        id: 'delivery',
+        label: 'Delivery & Archive',
+        dotTone: deliveryRecord?.status === 'archived' ? 'done' : 'active',
+        content: (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* 1. Gate Pass */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>1. Showroom Security Gate Pass</span>
+                <span className={deliveryRecord?.gate_pass_no ? styles.badgePassed : styles.badgePending}>
+                  {deliveryRecord?.gate_pass_no ? 'Issued' : 'Pending'}
+                </span>
+              </h3>
+              {deliveryRecord?.gate_pass_no ? (
+                <div>
+                  <p style={{ fontSize: '13px', margin: '0 0 10px' }}>
+                    <strong>{deliveryRecord.gate_pass_no}</strong> · Officer: {deliveryRecord.security_officer_name || 'Main Gate'} · Odometer: {deliveryRecord.odometer_reading || 15} km
+                  </p>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    <Link href={`/bookings/${b.id}/print-gate-pass`} target="_blank" className={styles.secondaryAction}>
+                      Print Gate Pass (QR)
+                    </Link>
+                    {gatePassDoc && (
+                      <DocumentPreviewModal documentId={gatePassDoc.id} label="View Scanned Pass" title={`Gate Pass ${deliveryRecord.gate_pass_no}`} subtitle="" />
+                    )}
+                  </div>
+                </div>
+              ) : isSecurity || isAdmin ? (
+                <ActionForm action={issueGatePass} label="Issue Security Gate Pass">
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '10px' }}>
+                    <label>Gate Pass No. <input name="gate_pass_no" type="text" required placeholder="e.g. GP-NT-2026-1049" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Security Officer <input name="officer_name" type="text" required defaultValue="Babu K. (Gate Security)" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Odometer (km) <input name="odometer" type="number" step="1" defaultValue="18" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                  </div>
+                  <label style={{ display: 'block', margin: '8px 0 10px', fontSize: '13px' }}>
+                    Signed Gate Pass Copy (Optional)
+                    <input name="gate_pass_file" type="file" accept="application/pdf,image/jpeg,.pdf,.jpg,.jpeg" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                  </label>
+                </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting Security Officer gate pass issuance.</p>
+              )}
+            </div>
+
+            {/* 2. Customer Handover */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>2. Vehicle Delivery Handover</span>
+                <span className={deliveryRecord?.delivered_at ? styles.badgePassed : styles.badgePending}>
+                  {deliveryRecord?.delivered_at ? 'Delivered' : 'Pending'}
+                </span>
+              </h3>
+              {deliveryRecord?.delivered_at ? (
+                <div>
+                  <p style={{ fontSize: '13px', margin: 0 }}>
+                    Delivered to <strong>{deliveryRecord.recipient_name}</strong> ({deliveryRecord.recipient_relationship || 'Self'}) on{' '}
+                    {new Date(deliveryRecord.delivered_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                  </p>
+                  {deliveryDoc && (
+                    <div style={{ marginTop: '10px' }}>
+                      <DocumentPreviewModal documentId={deliveryDoc.id} label="View Delivery Ack" title="Delivery Acknowledgment" subtitle="" />
+                    </div>
+                  )}
+                </div>
+              ) : deliveryRecord?.gate_pass_no && (isSO || isBO || isSecurity || isAdmin) ? (
+                <ActionForm action={recordVehicleDelivery} label="Record Vehicle Delivery">
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px', fontSize: '13px', marginBottom: '10px' }}>
+                    <label>Recipient Name <input name="recipient_name" type="text" required defaultValue={data.registration_name || data.customer_name || 'Customer'} style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} /></label>
+                    <label>Relationship
+                      <select name="relationship" defaultValue="Self" style={{ display: 'block', width: '100%', marginTop: '4px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}>
+                        <option value="Self">Self</option>
+                        <option value="Spouse">Spouse</option>
+                        <option value="Family Member">Family Member</option>
+                        <option value="Authorized Representative">Authorized Representative</option>
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '20px' }}>
+                      <input type="checkbox" name="keys_handed_over" defaultChecked /> Keys &amp; Kit Handed Over
+                    </label>
+                  </div>
+                  <input name="notes" type="text" defaultValue="Keys, manual, and FASTag verified." style={{ display: 'block', width: '100%', marginBottom: '10px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }} />
+                </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Requires gate pass before vehicle handover.</p>
+              )}
+            </div>
+
+            {/* 3. File Return & Archive */}
+            <div className={styles.boCard}>
+              <h3>
+                <span>3. File Return &amp; Final Archive</span>
+                <span className={deliveryRecord?.status === 'archived' ? styles.badgePassed : styles.badgePending}>
+                  {deliveryRecord?.status === 'archived' ? 'Archived' : deliveryRecord?.security_file_returned_at ? 'Ready to Archive' : 'In Transit'}
+                </span>
+              </h3>
+              {deliveryRecord?.status === 'archived' ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                  <p style={{ margin: 0, fontSize: '13px', color: '#166534' }}>
+                    Archived at <strong>{deliveryRecord.archive_location}</strong>
+                  </p>
+                  <Link href={`/bookings/${b.id}/print-archive-label`} target="_blank" className={styles.secondaryAction}>
+                    Print Archive Label (QR)
+                  </Link>
+                </div>
+              ) : deliveryRecord?.security_file_returned_at && (isAccounts || isAdmin) ? (
+                <ActionForm action={recordFinalArchive} label="Audit Originals & Archive File">
+                  <input type="hidden" name="booking" value={id} />
+                  <input type="hidden" name="operation" value={randomUUID()} />
+                  <input type="hidden" name="revision" value={b.revision} />
+                  <input
+                    name="location"
+                    type="text"
+                    required
+                    defaultValue={`Rack B4 / Shelf 3 / File-${b.id.slice(0, 6)}`}
+                    style={{ display: 'block', width: '100%', marginBottom: '8px', padding: '6px 8px', borderRadius: '6px', border: '1px solid var(--line)' }}
+                  />
+                  <input
+                    type="hidden"
+                    name="audit_json"
+                    value={JSON.stringify({ obf_original: true, kyc_aadhaar_pan: true, insurance_policy_copy: true, commercial_tax_invoice: true, road_tax_challan: true, form20_signed: true, gate_pass_copy: true })}
+                  />
+                </ActionForm>
+              ) : deliveryRecord?.delivered_at && (isSecurity || isAdmin) ? (
                 <ActionForm action={returnFileToAccounts} label="Security: Return Physical File to Accounts">
                   <input type="hidden" name="booking" value={id} />
                   <input type="hidden" name="operation" value={randomUUID()} />
                   <input type="hidden" name="revision" value={b.revision} />
                 </ActionForm>
+              ) : (
+                <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting vehicle delivery and physical folder return.</p>
               )}
             </div>
+          </div>
+        ),
+      });
+    }
+  }
+
+  return (
+    <>
+      <div className={dossier.headerWrap}>
+        <Link href={`/bookings${asQuery}`} className={dossier.backLink}>
+          ← Back to bookings
+        </Link>
+
+        <div className={dossier.titleRow}>
+          <div className={dossier.titleGroup}>
+            <div className={dossier.titleLine}>
+              <h1>{data.customer_name || 'Booking file'}</h1>
+              <span className={statusPillClass}>{statusLabel}</span>
+            </div>
+            <div className={dossier.subtitle}>
+              <span className={dossier.orderCode}>Order ID: {data.booking_number || 'Pending'}</span>
+              {b.branches?.name && <span>{b.branches.name}</span>}
+              {(data.model || data.suffix_1 || data.colour_1) && (
+                <span>· {[data.model, data.suffix_1, data.colour_1].filter(Boolean).join(' ')}</span>
+              )}
+            </div>
+          </div>
+
+          <div className={dossier.headerActions}>
+            {(ledgerViewerRole === 'Finance' || ledgerViewerRole === 'Accounts' || ledgerViewerRole === 'Admin') && (
+              <CustomerFileLedgerModal label="Audit Ledger" {...scopedLedgerProps} />
+            )}
+            <ObfPreviewModal booking={b} advancePayment={advancePayment} submission={submission.data} />
+            {!isSOView && <VersionHistoryModal history={history.data || []} currentRevision={b.revision} />}
+            {primaryWorkbench && (
+              <Link href={primaryWorkbench.href} className={dossier.primaryBenchBtn}>
+                {primaryWorkbench.label}
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Verified by TL digital signature confirmation strip */}
+      {submission.data?.tl_special_request && (
+        <div style={{ marginBottom: '12px' }}>
+          <SpecialRequestBadge
+            active
+            notes={submission.data.tl_special_request_notes}
+            variant="banner"
+          />
+        </div>
+      )}
+      {hasTlSeal && (
+        <div className={dossier.sealStrip} style={{ borderColor: '#86efac', background: '#f0fdf4' }}>
+          <div className={dossier.sealLeft}>
+            <img src="/images/verified.png" alt="Verified by TL" className={dossier.sealStamp} />
+            <div>
+              <div className={dossier.sealTitle}>Verified by TL · Order Completed</div>
+              <div className={dossier.sealMeta}>
+                Signed by {submission.data?.tl_approver_name || 'Team Leader'}
+                {submission.data?.tl_approved_at
+                  ? ` · ${new Date(submission.data.tl_approved_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`
+                  : ''}
+                {submission.data?.tl_confirmed_delivery_date
+                  ? ` · Confirmed Delivery: ${submission.data.tl_confirmed_delivery_date}`
+                  : ''}
+              </div>
+            </div>
+          </div>
+          <span className={dossier.sealVin} style={{ background: '#dcfce7', color: '#166534', borderColor: '#86efac' }}>
+            {allocationRef
+              ? `VIN Blocked: ${allocationRef}`
+              : submission.data?.tl_block_triggered_at
+              ? `Block Sent: ${submission.data.tl_block_trigger_ref || 'Triggered'}`
+              : 'Order Completed · Block Unlocked'}
+          </span>
+        </div>
+      )}
+
+      {/* Single compact SM Seal & Allocated VIN Banner */}
+      {hasSmSeal && (
+        <div className={dossier.sealStrip}>
+          <div className={dossier.sealLeft}>
+            <img src="/images/verified.png" alt="Verified" className={dossier.sealStamp} />
+            <div>
+              <div className={dossier.sealTitle}>Sales Approved &amp; Vehicle Allocated</div>
+              <div className={dossier.sealMeta}>
+                Signed by {submission.data?.allocator_name || submission.data?.sm_approver_name || 'Sales Manager'}
+                {submission.data?.allocated_at
+                  ? ` · ${new Date(submission.data.allocated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`
+                  : ''}
+              </div>
+            </div>
+          </div>
+          {allocationRef && <span className={dossier.sealVin}>VIN: {allocationRef}</span>}
+        </div>
+      )}
+
+      {/* Compact Pipeline Strip */}
+      <div className={dossier.pipelineStrip} aria-label="Booking progress">
+        {(() => {
+          let lastProgressedIdx = -1;
+          pipelineSteps.forEach((s, idx) => {
+            if (s.done || s.current) lastProgressedIdx = idx;
+          });
+          return pipelineSteps.map((step, idx) => {
+            const isSkipped =
+              step.state === 'Returned' || (!step.done && !step.current && idx < lastProgressedIdx);
+            const stateClass = step.done
+              ? dossier.stepDone
+              : isSkipped
+              ? dossier.stepSkipped
+              : step.current
+              ? dossier.stepCurrent
+              : dossier.stepPending;
+            return (
+              <div key={step.label} className={`${dossier.stepItem} ${stateClass}`}>
+                <span className={dossier.stepLabel}>{step.label}</span>
+                <span className={dossier.stepState}>{isSkipped && step.state === 'Waiting' ? 'Skipped' : step.state}</span>
+              </div>
+            );
+          });
+        })()}
+      </div>
+
+      {/* Cashier return or verified notices */}
+      {b.state === 'draft' && b.cashier_return_reason && (
+        <div style={{ padding: '14px 18px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#991b1b' }}>
+          <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>
+            Returned by Cashier for correction
+          </strong>
+          <p style={{ margin: '0', fontSize: '13px' }}>
+            &ldquo;{b.cashier_return_reason}&rdquo;
+          </p>
+        </div>
+      )}
+
+      {b.state === 'draft' && hasVerifiedCashierReceipt && !b.cashier_return_reason && (
+        <div style={{ padding: '14px 18px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', marginBottom: '20px', color: '#166534' }}>
+          <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>
+            Cashier Verified &amp; Returned to SO — Official Receipt{advancePayment?.receipt_no ? ` #${advancePayment.receipt_no}` : ''} Attached
+          </strong>
+          <span style={{ fontSize: '13px' }}>
+            Confirm KYC documents (Aadhaar &amp; PAN) below and trigger Send to TL.
+          </span>
+        </div>
+      )}
+
+      {/* Returned for correction notice */}
+      {b.state === 'draft' && latestReturn && (
+        <div style={{ padding: '14px 18px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#991b1b' }}>
+          <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>
+            {latestReturn.reason?.startsWith('SM Discount Revision:')
+              ? 'Returned by Sales Manager for revision'
+              : 'Returned by Team Leader for correction'}
+          </strong>
+          <p style={{ margin: '0', fontSize: '13px' }}>
+            &ldquo;{latestReturn.reason?.replace(/^SM Discount Revision:\s*/, '')}&rdquo;
+          </p>
+          <small style={{ color: 'var(--muted)', display: 'block', marginTop: '4px' }}>
+            {new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(latestReturn.occurred_at))}
+          </small>
+        </div>
+      )}
+
+      {/* Vehicle Change Request Status Notice */}
+      {pendingVehicleChange ? (
+        <div style={{ padding: '14px 18px', background: '#fff5f5', border: '1px solid #fecdd3', borderRadius: '8px', marginBottom: '20px', color: '#9f1239', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div>
+            <strong style={{ fontSize: '14px', display: 'block', marginBottom: '2px' }}>
+              Vehicle Change Pending TL Approval — Current vehicle stays active until approved
+            </strong>
+            <span style={{ fontSize: '13px' }}>
+              Requested: <strong>{[pendingVehicleChange.new_model, pendingVehicleChange.new_suffix, pendingVehicleChange.new_colour].filter(Boolean).join(' · ')}</strong>
+              {pendingVehicleChange.reason ? ` (${pendingVehicleChange.reason})` : ''}
+            </span>
+          </div>
+          <DocumentPreviewModal
+            documentId={pendingVehicleChange.proof_document_id}
+            label="Customer Letter"
+            title="Customer Proof Letter for Vehicle Change"
+            subtitle={`${pendingVehicleChange.prev_model} → ${pendingVehicleChange.new_model}`}
+          />
+        </div>
+      ) : latestVehicleChange && latestVehicleChange.status === 'approved' ? (
+        <div style={{ padding: '12px 18px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', marginBottom: '18px', color: '#166534', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '13px' }}>
+            <strong>Vehicle Change Approved by TL ({latestVehicleChange.reviewed_by_name || 'TL'}):</strong>{' '}
+            {[latestVehicleChange.prev_model, latestVehicleChange.prev_suffix, latestVehicleChange.prev_colour].filter(Boolean).join(' · ')} →{' '}
+            <strong>{[latestVehicleChange.new_model, latestVehicleChange.new_suffix, latestVehicleChange.new_colour].filter(Boolean).join(' · ')}</strong>
+          </span>
+          <DocumentPreviewModal
+            documentId={latestVehicleChange.proof_document_id}
+            label="Proof Letter"
+            title="Approved Customer Vehicle Change Letter"
+          />
+        </div>
+      ) : latestVehicleChange && latestVehicleChange.status === 'rejected' ? (
+        <div style={{ padding: '12px 18px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', marginBottom: '18px', color: '#92400e', fontSize: '13px' }}>
+          <strong>Vehicle Change Request Rejected by TL:</strong> {latestVehicleChange.review_notes || 'Original vehicle retained.'}
+        </div>
+      ) : null}
+
+      {/* Editable Draft View vs Clean Read-Only Dossier Summary */}
+      {editable ? (
+        <>
+          <DraftEditor
+            suggestions={draftSuggestions}
+            key={`details-${b.revision}`}
+            data={data}
+            id={id}
+            revision={b.revision}
+            editable
+            soName={b.so_name}
+            scopes={draftScopes}
+            canRequestVehicleChange={Boolean(own) && b.state !== 'archived'}
+            hasPendingVehicleChange={Boolean(pendingVehicleChange)}
+            obfPreviewSlot={
+              <ObfPreviewModal booking={b} advancePayment={advancePayment} submission={submission.data} />
+            }
+          />
+          <BookingDocuments
+            booking={id}
+            revision={b.revision}
+            documents={docs.data}
+            editable
+            owner={{
+              name: data.registration_name?.trim() ? data.registration_name : data.customer_name || '',
+              address: data.registration_address?.trim() ? data.registration_address : data.communication_address || '',
+              pin: data.registration_pin?.trim() ? data.registration_pin : data.pin || '',
+            }}
+          />
+          <DealDiscountEditor
+            key={`deal-${b.revision}`}
+            data={data}
+            id={id}
+            revision={b.revision}
+            editable
+            suggestions={draftSuggestions}
+            scopes={draftScopes}
+          />
+          <AdvancePaymentSection
+            bookingId={id}
+            bookingNumber={data.booking_number}
+            revision={b.revision}
+            payment={advancePayment}
+            isSentToCashier={Boolean(advancePayment)}
+            editable
+            bookingState={b.state}
+            missingFields={missing}
+          />
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '32px 0 24px', width: '100%' }}>
+            {(() => {
+              const hasAadhaar = validDraftAadhaar;
+              const hasPan = validDraftPan;
+              const missingAadhaar = !hasAadhaar;
+              const missingPan = !hasPan;
+              const missingDocs = missingAadhaar || missingPan;
+              const noPayment = !advancePayment;
+              const awaitingCashier = Boolean(
+                advancePayment && (advancePayment.status !== 'verified' || !advancePayment.receipt_document_id),
+              );
+              const sendDisabled = missing.length > 0 || missingDocs || noPayment || awaitingCashier;
+
+              const sendLabel =
+                missing.length > 0
+                  ? 'Complete Missed Details'
+                  : noPayment
+                  ? 'Send to Cashier for Receipt'
+                  : awaitingCashier
+                  ? 'Awaiting Cashier Receipt'
+                  : missingAadhaar && missingPan
+                  ? 'Attach Aadhaar & PAN'
+                  : missingAadhaar
+                  ? 'Attach Aadhaar'
+                  : missingPan
+                  ? 'Attach PAN'
+                  : 'Send to TL';
+
+              return (
+                <SendToTLConfirm
+                  bookingId={id}
+                  revision={b.revision}
+                  orderNumber={data.booking_number}
+                  customerName={data.customer_name}
+                  vehicleLabel={[data.model, data.suffix_1, data.colour_1].filter(Boolean).join(' ')}
+                  vin={allocationRef || null}
+                  receiptNo={advancePayment?.receipt_no}
+                  advanceAmount={advancePayment?.amount}
+                  disabled={sendDisabled}
+                  disabledLabel={sendLabel}
+                />
+              );
+            })()}
+          </div>
+        </>
+      ) : (
+        <>
+          <BookingSummaryCard
+            data={data}
+            soName={b.so_name}
+            branchTeamLabel={[b.branches?.name, b.teams?.name].filter(Boolean).join(' / ')}
+            allocationRef={allocationRef || null}
+            approvedDiscount={submission.data?.approved_discount}
+            vehicleActionSlot={
+              Boolean(own) && b.state !== 'archived' ? (
+                <ChangeVehicleModal
+                  bookingId={id}
+                  currentModel={data.model}
+                  currentSuffix={data.suffix_1}
+                  currentColour={data.colour_1}
+                  currentInterior={data.interior_colour}
+                  hasPendingRequest={Boolean(pendingVehicleChange)}
+                  compactTrigger
+                />
+              ) : undefined
+            }
+            footerSlot={
+              <div className={dossier.dossierDualStrip}>
+                <div className={dossier.dualPane}>
+                  <div className={dossier.compactCardHead}>
+                    <h3>KYC Documents</h3>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: aadhaarDoc && panDoc ? '#166534' : '#9a5b08',
+                      }}
+                    >
+                      {aadhaarDoc && panDoc ? 'Verified' : 'Incomplete'}
+                    </span>
+                  </div>
+
+                  <div className={dossier.flatRows}>
+                    <div className={dossier.docRow}>
+                      <div>
+                        <div className={dossier.docRowTitle}>
+                          <span
+                            className={dossier.tabDot}
+                            style={{ background: aadhaarDoc ? '#16a34a' : '#d97706' }}
+                            aria-hidden="true"
+                          />
+                          Aadhaar Card
+                        </div>
+                        <div className={dossier.docRowMeta}>{aadhaarDoc ? aadhaarDoc.filename : 'Not attached'}</div>
+                      </div>
+                      {aadhaarDoc && (
+                        <DocumentPreviewModal documentId={aadhaarDoc.id} label="Preview" title="Aadhaar Card" subtitle={data.customer_name || ''} />
+                      )}
+                    </div>
+
+                    <div className={dossier.docRow}>
+                      <div>
+                        <div className={dossier.docRowTitle}>
+                          <span
+                            className={dossier.tabDot}
+                            style={{ background: panDoc ? '#16a34a' : '#d97706' }}
+                            aria-hidden="true"
+                          />
+                          PAN Card
+                        </div>
+                        <div className={dossier.docRowMeta}>{panDoc ? panDoc.filename : 'Not attached'}</div>
+                      </div>
+                      {panDoc && (
+                        <DocumentPreviewModal documentId={panDoc.id} label="Preview" title="PAN Card" subtitle={data.customer_name || ''} />
+                      )}
+                    </div>
+
+                    {extraKycDocs.map((doc) => (
+                      <div key={doc.id} className={dossier.docRow}>
+                        <div>
+                          <div className={dossier.docRowTitle}>
+                            <span
+                              className={dossier.tabDot}
+                              style={{ background: '#16a34a' }}
+                              aria-hidden="true"
+                            />
+                            {kycKindLabel(doc.kind)}
+                          </div>
+                          <div className={dossier.docRowMeta}>{doc.filename}</div>
+                        </div>
+                        <DocumentPreviewModal
+                          documentId={doc.id}
+                          label="Preview"
+                          title={kycKindLabel(doc.kind)}
+                          subtitle={data.customer_name || ''}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={dossier.dualPane}>
+                  <div className={dossier.compactCardHead}>
+                    <h3>Payments</h3>
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
+                      {payments.length} recorded
+                    </span>
+                  </div>
+
+                  <div className={dossier.flatRows}>
+                    <div className={dossier.docRow}>
+                      <div>
+                        <div className={dossier.docRowTitle}>
+                          <span
+                            className={dossier.tabDot}
+                            style={{ background: advancePayment?.status === 'verified' ? '#16a34a' : '#d97706' }}
+                            aria-hidden="true"
+                          />
+                          Advance · {advancePayment ? `Rs. ${Number(advancePayment.amount).toLocaleString('en-IN')}` : 'Pending'}
+                        </div>
+                        <div className={dossier.docRowMeta}>
+                          {advancePayment
+                            ? `${advancePayment.payment_method?.toUpperCase()} · ${
+                                advancePayment.status === 'verified'
+                                  ? advancePayment.receipt_no
+                                    ? `Receipt #${advancePayment.receipt_no}`
+                                    : 'Receipt Attached'
+                                  : 'Awaiting Cashier'
+                              }`
+                            : 'No advance payment recorded'}
+                        </div>
+                      </div>
+                      {(advancePayment?.receipt_document_id || advancePayment?.proof_document_id) && (
+                        <DocumentPreviewModal
+                          documentId={(advancePayment.receipt_document_id || advancePayment.proof_document_id)!}
+                          label={advancePayment.receipt_document_id ? 'Receipt' : 'Slip'}
+                          title={
+                            advancePayment.receipt_document_id
+                              ? advancePayment.receipt_no
+                                ? `Official Receipt #${advancePayment.receipt_no}`
+                                : 'Official Receipt'
+                              : 'Advance Payment Slip'
+                          }
+                          subtitle={advancePayment.reference_no || ''}
+                        />
+                      )}
+                    </div>
+
+                    <div className={dossier.docRow}>
+                      <div>
+                        <div className={dossier.docRowTitle}>
+                          <span
+                            className={dossier.tabDot}
+                            style={{
+                              background: hasVerifiedPostAdvance
+                                ? '#16a34a'
+                                : postAdvancePayments.length > 0
+                                  ? '#d97706'
+                                  : '#94a3b8',
+                            }}
+                            aria-hidden="true"
+                          />
+                          {submission.data?.finance_type === 'in_house' ? 'Bank DO & Part Payments' : 'Part Payments'} ·{' '}
+                          {postAdvancePayments.length > 0
+                            ? `Rs. ${postAdvancePayments
+                                .reduce((sum, p) => sum + Number(p.amount || 0), 0)
+                                .toLocaleString('en-IN')}`
+                            : 'Pending'}
+                        </div>
+                        <div className={dossier.docRowMeta}>
+                          {postAdvancePayments.length > 0
+                            ? `${postAdvancePayments.filter(p => p.status === 'verified' && p.receipt_document_id).length}/${postAdvancePayments.length} Cashier Verified`
+                            : hasPendingLoanDo
+                              ? 'Bank DO with Cashier for receipt'
+                              : submission.data?.finance_type === 'in_house'
+                                ? 'Awaiting Finance DO trigger'
+                                : 'Part payments recorded below as received'}
+                        </div>
+                      </div>
+                      {postAdvancePayments.find(p => p.receipt_document_id)?.receipt_document_id && (
+                        <DocumentPreviewModal
+                          documentId={postAdvancePayments.find(p => p.receipt_document_id)!.receipt_document_id!}
+                          label="Receipt"
+                          title={`Official Receipt #${postAdvancePayments.find(p => p.receipt_document_id)?.receipt_no || ''}`}
+                          subtitle={postAdvancePayments.find(p => p.receipt_document_id)?.reference_no || ''}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            }
+          />
+        </>
+      )}
+
+      {/* Stage 2: Team Leader Review */}
+      {b.state === 'tl_review' && (
+        <section className={dossier.summaryCard} style={{ display: 'flex', flexDirection: 'column', gap: '12px', alignItems: 'flex-start' }}>
+          {isTL ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', flexWrap: 'wrap', gap: '12px' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '16px' }}>Team Leader Verification</h2>
+                  <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                    Counter-check Address, Aadhaar, and PAN before sending to Sales Manager.
+                  </p>
+                </div>
+                <Link href={`/team-leader/${id}${asQuery}`} className={dossier.primaryBenchBtn}>
+                  Open TL Counter-Check Workbench →
+                </Link>
+              </div>
+              <details style={{ border: 'none', padding: 0 }}>
+                <summary style={{ fontSize: '13px', color: '#9a3412', cursor: 'pointer' }}>
+                  Return file to Sales Officer for corrections
+                </summary>
+                <div style={{ marginTop: '10px', padding: '14px', background: '#fff7ed', border: '1px solid #ffedd5', borderRadius: '8px', minWidth: '320px' }}>
+                  <ActionForm action={returnToSO} label="Return File to SO" secondary>
+                    <input type="hidden" name="operation" value={randomUUID()} />
+                    <input type="hidden" name="booking" value={id} />
+                    <input type="hidden" name="revision" value={b.revision} />
+                    <label style={{ fontSize: '12px', fontWeight: 600, color: '#9a3412', display: 'block', marginBottom: '6px' }}>
+                      Reason for return
+                      <textarea
+                        name="reason"
+                        required
+                        rows={3}
+                        placeholder="Specify what needs correction..."
+                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', borderRadius: '4px', border: '1px solid #fed7aa', background: 'white', marginTop: '4px' }}
+                      />
+                    </label>
+                  </ActionForm>
+                </div>
+              </details>
+            </>
           ) : (
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>
-              Awaiting vehicle delivery and security exit before file is returned to Accounts for archive storage.
+            <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--muted)' }}>
+              File is currently with Team Leader for counter-check verification.
             </p>
           )}
+        </section>
+      )}
+
+      {/* Stage 3: Sales Manager Review */}
+      {b.state === 'sm_review' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <section className={dossier.summaryCard} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '16px' }}>Sales Manager — Discount &amp; Stock Match</h2>
+              <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                {submission.data?.discount_verified_at
+                  ? 'Discount verified. Awaiting Stock Blocking VIN match for this Order ID.'
+                  : 'Awaiting Sales Manager discount verification and Stock Blocking match.'}
+              </p>
+            </div>
+            {canVerifySM && (
+              <Link href={`/sales-manager/${id}${asQuery}`} className={dossier.primaryBenchBtn}>
+                Open SM Workbench →
+              </Link>
+            )}
+          </section>
+
+          <HierarchicalPaymentTracker
+            bookingId={id}
+            financeType={submission.data?.finance_type}
+            outerFinanceBank={submission.data?.outer_finance_bank}
+            payments={payments}
+            canRecordChunks={canRecordPaymentChunks}
+          />
+
+          <RegistrationFlowModal
+            key={`reg-sm-${id}`}
+            bookingId={id}
+            revision={b.revision}
+            orderNumber={data.booking_number || id.slice(0, 8)}
+            customerLabel={data.customer_name || 'Customer'}
+            canOpen
+            canEdit={canEditRegistration}
+            isManagerView={isSM}
+            unlocked={registrationUnlocked}
+            unlockReason={registrationUnlockReason}
+            stage1SavedAt={submission.data?.registration_stage1_saved_at}
+            stage2SavedAt={submission.data?.registration_stage2_saved_at}
+            editedBySmName={submission.data?.registration_edited_by_sm_name}
+            sentToTlAt={submission.data?.registration_sent_to_tl_at}
+            tlVerifiedAt={submission.data?.registration_tl_verified_at}
+            tlVerifierName={submission.data?.registration_tl_verifier_name}
+            tlComments={submission.data?.registration_tl_comments}
+            sentToSmAt={submission.data?.registration_sent_to_sm_at}
+            canSendToTl={Boolean((isSO && own) || isAdmin)}
+            defaultStage1={regStage1Defaults}
+            defaultStage2={regStage2Defaults}
+            aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
+            panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
+            customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+            verifiedPayments={verifiedRegPayments}
+            accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+            asRole={asParam || (isSM ? 'sm' : 'so')}
+          />
         </div>
-      </section>
-    )}
-  </>;
+      )}
+
+      {/* Stage 3B: Allocated — Customer Call, Hierarchical Payments & BO Handover */}
+      {b.state === 'allocated' && submission.data && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className={dossier.summaryCard}>
+            <h2 style={{ margin: '0 0 10px', fontSize: '15px' }}>1. Customer Intimation Call</h2>
+            {submission.data.customer_intimated_at ? (
+              <p style={{ margin: 0, fontSize: '13px', color: '#334155' }}>
+                <strong>Intimated:</strong> {new Date(submission.data.customer_intimated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} — &ldquo;{submission.data.customer_intimation_notes}&rdquo;
+              </p>
+            ) : own || isSO || isSM || isAdmin ? (
+              <ActionForm action={recordIntimation} label="Record Customer Intimation Call">
+                <input type="hidden" name="operation" value={randomUUID()} />
+                <input type="hidden" name="booking" value={id} />
+                <input type="hidden" name="revision" value={b.revision} />
+                <textarea
+                  name="notes"
+                  required
+                  rows={2}
+                  placeholder="Informed customer of VIN allocation and balance payment schedule..."
+                  style={{ width: '100%', padding: '8px 10px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)', marginBottom: '8px' }}
+                />
+              </ActionForm>
+            ) : (
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting Sales Officer call notes.</p>
+            )}
+          </div>
+
+          <HierarchicalPaymentTracker
+            bookingId={id}
+            financeType={submission.data.finance_type}
+            outerFinanceBank={submission.data.outer_finance_bank}
+            payments={payments}
+            canRecordChunks={canRecordPaymentChunks}
+          />
+
+          <RegistrationFlowModal
+            key={`reg-alloc-${id}`}
+            bookingId={id}
+            revision={b.revision}
+            orderNumber={data.booking_number || id.slice(0, 8)}
+            customerLabel={data.customer_name || 'Customer'}
+            canOpen
+            canEdit={canEditRegistration}
+            isManagerView={isSM}
+            unlocked={registrationUnlocked}
+            unlockReason={registrationUnlockReason}
+            stage1SavedAt={submission.data.registration_stage1_saved_at}
+            stage2SavedAt={submission.data.registration_stage2_saved_at}
+            editedBySmName={submission.data.registration_edited_by_sm_name}
+            sentToTlAt={submission.data.registration_sent_to_tl_at}
+            tlVerifiedAt={submission.data.registration_tl_verified_at}
+            tlVerifierName={submission.data.registration_tl_verifier_name}
+            tlComments={submission.data.registration_tl_comments}
+            sentToSmAt={submission.data.registration_sent_to_sm_at}
+            canSendToTl={Boolean((isSO && own) || isAdmin)}
+            defaultStage1={regStage1Defaults}
+            defaultStage2={regStage2Defaults}
+            aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
+            panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
+            customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+            verifiedPayments={verifiedRegPayments}
+            accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+            asRole={asParam || (isSM ? 'sm' : 'so')}
+          />
+
+          {isSM && (
+            <div className={dossier.summaryCard} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '15px' }}>3. Hand Over to Back Office</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--muted)' }}>
+                  {hasVerifiedPostAdvance
+                    ? 'Payment or Bank DO verified with Cashier Receipt. Ready for Back Office preparation.'
+                    : 'Requires Cashier verification and Official Receipt upload for Bank DO or part payment.'}
+                </p>
+              </div>
+              <ActionForm
+                action={handoverToBO}
+                label="Hand Over to Back Office"
+                disabled={!hasVerifiedPostAdvance}
+                hideDisabledReasonText
+              >
+                <input type="hidden" name="operation" value={randomUUID()} />
+                <input type="hidden" name="booking" value={id} />
+                <input type="hidden" name="revision" value={b.revision} />
+              </ActionForm>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Stage 4+: Clean Tabbed Fulfilment Workspace */}
+      {showFulfilmentTabs && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {b.state === 'bo_review' && (
+            <>
+              <HierarchicalPaymentTracker
+                bookingId={id}
+                financeType={submission.data?.finance_type}
+                outerFinanceBank={submission.data?.outer_finance_bank}
+                payments={payments}
+                canRecordChunks={canRecordPaymentChunks}
+              />
+              <RegistrationFlowModal
+                key={`reg-bo-${id}`}
+                bookingId={id}
+                revision={b.revision}
+                orderNumber={data.booking_number || id.slice(0, 8)}
+                customerLabel={data.customer_name || 'Customer'}
+                canOpen
+                canEdit={canEditRegistration}
+                isManagerView={isSM}
+                unlocked={registrationUnlocked}
+                unlockReason={registrationUnlockReason}
+                stage1SavedAt={submission.data?.registration_stage1_saved_at}
+                stage2SavedAt={submission.data?.registration_stage2_saved_at}
+                editedBySmName={submission.data?.registration_edited_by_sm_name}
+                sentToTlAt={submission.data?.registration_sent_to_tl_at}
+                tlVerifiedAt={submission.data?.registration_tl_verified_at}
+                tlVerifierName={submission.data?.registration_tl_verifier_name}
+                tlComments={submission.data?.registration_tl_comments}
+                sentToSmAt={submission.data?.registration_sent_to_sm_at}
+                canSendToTl={Boolean((isSO && own) || isAdmin)}
+                defaultStage1={regStage1Defaults}
+                defaultStage2={regStage2Defaults}
+                aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
+                panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
+                customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+                verifiedPayments={verifiedRegPayments}
+                accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+                asRole={asParam || (isSM ? 'sm' : 'so')}
+              />
+            </>
+          )}
+          <FulfilmentTabs initialTab={defaultTab} overviewCards={overviewCards} tabs={tabs} />
+        </div>
+      )}
+    </>
+  );
 }

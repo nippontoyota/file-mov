@@ -5,6 +5,7 @@ import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
+import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 
 export async function recordAccessoriesWork(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
@@ -43,7 +44,18 @@ export async function recordAccessoriesWork(_: ActionState, form: FormData): Pro
 
   revalidatePath('/bookings');
   revalidatePath('/accessories');
+  revalidatePath(`/accessories/${id}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/finance');
+  revalidatePath(`/finance/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(
+    CACHE_TAGS.queues.accessories,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.finance,
+    CACHE_TAGS.queues.bookings,
+  );
   return { success: 'Accessories fitment and stock checklist updated.' };
 }
 
@@ -140,7 +152,18 @@ export async function recordAccessoriesBill(_: ActionState, form: FormData): Pro
 
   revalidatePath('/bookings');
   revalidatePath('/accessories');
+  revalidatePath(`/accessories/${id}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/finance');
+  revalidatePath(`/finance/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(
+    CACHE_TAGS.queues.accessories,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.finance,
+    CACHE_TAGS.queues.bookings,
+  );
   return { success: 'Accessory commercial bill and profit calculation recorded.' };
 }
 
@@ -164,8 +187,19 @@ export async function signAccessoriesMargin(_: ActionState, form: FormData): Pro
 
   revalidatePath('/bookings');
   revalidatePath('/accessories');
+  revalidatePath(`/accessories/${id}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/finance');
+  revalidatePath(`/finance/${id}`);
   revalidatePath(`/bookings/${id}`);
-  return { success: 'Accessory profit & loss margin signed off.' };
+  invalidateTags(
+    CACHE_TAGS.queues.accessories,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.finance,
+    CACHE_TAGS.queues.bookings,
+  );
+  return { success: 'Accessory profit & loss margin signed off — synced directly to Accounts & Finance.' };
 }
 
 export async function submitAccessoriesToBO(_: ActionState, form: FormData): Promise<ActionState> {
@@ -190,6 +224,7 @@ export async function submitAccessoriesToBO(_: ActionState, form: FormData): Pro
   revalidatePath('/accessories');
   revalidatePath('/back-office');
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.bookings);
   return { success: 'Accessory bill collected and handed over to Back Office.' };
 }
 
@@ -216,6 +251,7 @@ export async function forwardAccessoriesToAccounts(_: ActionState, form: FormDat
   revalidatePath('/back-office');
   revalidatePath('/accounts');
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.bookings);
   return { success: 'Accessory bills forwarded to Accounts for final financial clearance.' };
 }
 
@@ -253,6 +289,7 @@ export async function recordRTORegistration(_: ActionState, form: FormData): Pro
   revalidatePath('/bookings');
   revalidatePath('/back-office');
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Official RTO Registration & HSRP status recorded.' };
 }
 
@@ -359,6 +396,7 @@ export async function fillDemoAccessories(_: ActionState, form: FormData): Promi
   revalidatePath('/back-office');
   revalidatePath('/accounts');
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.bookings);
   revalidatePath(`/back-office/${id}`);
   void returnTo;
   void asParam;

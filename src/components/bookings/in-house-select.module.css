@@ -4,6 +4,10 @@
   margin-top: 4px;
 }
 
+.wrapperCompact {
+  margin-top: 0;
+}
+
 .trigger {
   width: 100%;
   min-height: 44px;
@@ -20,6 +24,24 @@
   cursor: pointer;
   text-align: left;
   transition: border-color 150ms, box-shadow 150ms;
+}
+
+.triggerCompact {
+  min-height: 44px;
+  padding: 10px 13px;
+  border-color: #cbd5e1;
+  border-radius: 7px;
+  font-size: 15px;
+}
+
+.triggerSm {
+  min-height: 38px !important;
+  height: 38px;
+  padding: 0 10px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 13.5px;
+  box-sizing: border-box;
 }
 
 .trigger:hover {

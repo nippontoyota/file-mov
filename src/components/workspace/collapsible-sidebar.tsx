@@ -1,9 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import { signOut } from "@/modules/identity/actions";
 import { Icon, type IconName } from "./icon";
 import styles from "./workspace.module.css";
@@ -13,6 +12,7 @@ export interface SidebarNavItem {
   label: string;
   icon: IconName;
   active?: boolean;
+  accentColor?: string;
 }
 
 export interface SidebarNavSection {
@@ -31,13 +31,6 @@ export interface SidebarProps {
 
 const STORAGE_KEY = "filesdigi.sidebar.collapsed";
 const TOGGLE_EVENT = "filesdigi-sidebar-toggle";
-
-const SPRING = {
-  type: "spring" as const,
-  stiffness: 380,
-  damping: 34,
-  mass: 0.8,
-};
 
 function subscribeSidebar(callback: () => void) {
   window.addEventListener("storage", callback);
@@ -71,32 +64,24 @@ export function SidebarBrand({
     <Link
       href={brandHref}
       className={styles.brand}
+      data-collapsed={collapsed ? "true" : "false"}
       aria-label="FilesDigi home"
-      title={collapsed ? "Nippon Toyota · FilesDigi" : undefined}
+      title={collapsed ? "Nippon Toyota" : undefined}
     >
       <span className={styles.brandLogoWrap}>
         <Image
           src="/toyota-black.png"
           alt="Toyota"
-          width={38}
-          height={32}
+          width={32}
+          height={26}
           priority
           className={styles.brandLogo}
         />
       </span>
-      <motion.span
-        className={styles.brandText}
-        initial={false}
-        animate={{
-          opacity: collapsed ? 0 : 1,
-          width: collapsed ? 0 : "auto",
-          x: collapsed ? -6 : 0,
-        }}
-        transition={SPRING}
-      >
+      <span className={styles.brandText}>
         NIPPON <b>TOYOTA</b>
         <small>FilesDigi</small>
-      </motion.span>
+      </span>
     </Link>
   );
 }
@@ -109,74 +94,122 @@ export function SidebarNavContent({
   avatarColor,
   rolesLabel,
   collapsed = false,
-  pillLayoutId = "sidebarActivePill",
-}: SidebarProps & { collapsed?: boolean; pillLayoutId?: string }) {
+  onToggleCollapse,
+}: SidebarProps & { collapsed?: boolean; onToggleCollapse?: () => void }) {
+  const navRef = useRef<HTMLElement | null>(null);
+  const serverActiveHref =
+    sections.flatMap((section) => section.items).find((item) => item.active)?.href ?? null;
+  const [prevServerHref, setPrevServerHref] = useState(serverActiveHref);
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  if (prevServerHref !== serverActiveHref) {
+    setPrevServerHref(serverActiveHref);
+    setPendingHref(null);
+  }
+
+  const effectiveActiveHref = pendingHref ?? serverActiveHref;
+  const [pill, setPill] = useState<{
+    top: number;
+    height: number;
+    accent: string;
+    ready: boolean;
+  }>({
+    top: 0,
+    height: 40,
+    accent: avatarColor || "#2563eb",
+    ready: false,
+  });
+
+  useLayoutEffect(() => {
+    const navEl = navRef.current;
+    if (!navEl) return;
+    const activeEl = navEl.querySelector<HTMLElement>('[data-nav-active="true"]');
+    if (!activeEl) {
+      setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+      return;
+    }
+    const accent =
+      activeEl.style.getPropertyValue("--item-accent").trim() || avatarColor || "#2563eb";
+    setPill({
+      top: activeEl.offsetTop,
+      height: activeEl.offsetHeight,
+      accent,
+      ready: true,
+    });
+  }, [effectiveActiveHref, collapsed, avatarColor, sections]);
+
   return (
     <>
-      <SidebarBrand brandHref={brandHref} collapsed={collapsed} />
+      <div className={styles.brandRow}>
+        <SidebarBrand brandHref={brandHref} collapsed={collapsed} />
+        {onToggleCollapse && (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            className={styles.collapseButton}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <span className={styles.collapseChevron}>
+              <Icon name="chevron" />
+            </span>
+          </button>
+        )}
+      </div>
 
-      <nav aria-label="Workspace" className={styles.navigation}>
+      <nav
+        ref={navRef}
+        aria-label="Workspace"
+        className={styles.navigation}
+        data-pill-ready={pill.ready ? "true" : "false"}
+      >
+        <span
+          className={styles.navActivePill}
+          aria-hidden="true"
+          style={
+            {
+              transform: `translateY(${pill.top}px)`,
+              height: `${pill.height}px`,
+              opacity: pill.ready ? 1 : 0,
+              "--pill-accent": pill.accent,
+            } as CSSProperties
+          }
+        />
+
         {sections.map((section) => (
           <div key={section.title} className={styles.navSection}>
             <div className={styles.navLabelWrap}>
-              <AnimatePresence mode="wait" initial={false}>
-                {collapsed ? (
-                  <motion.span
-                    key="divider"
-                    className={styles.navDivider}
-                    aria-hidden="true"
-                    initial={{ opacity: 0, scaleX: 0.4 }}
-                    animate={{ opacity: 1, scaleX: 1 }}
-                    exit={{ opacity: 0, scaleX: 0.4 }}
-                    transition={{ duration: 0.15 }}
-                  />
-                ) : (
-                  <motion.p
-                    key="label"
-                    className={styles.navLabel}
-                    initial={{ opacity: 0, x: -4 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -4 }}
-                    transition={{ duration: 0.15 }}
-                  >
-                    {section.title}
-                  </motion.p>
-                )}
-              </AnimatePresence>
+              <span className={styles.navDivider} aria-hidden="true" />
+              <p className={styles.navLabel}>{section.title}</p>
             </div>
 
-            {section.items.map((item) => (
-              <Link
-                key={`${section.title}-${item.href}`}
-                href={item.href}
-                aria-current={item.active ? "page" : undefined}
-                title={collapsed ? item.label : undefined}
-                className={styles.navLink}
-              >
-                {item.active && (
-                  <motion.span
-                    layoutId={pillLayoutId}
-                    className={styles.activePill}
-                    transition={SPRING}
-                  />
-                )}
-                <span className={styles.navIcon}>
-                  <Icon name={item.icon} />
-                </span>
-                <motion.span
-                  className={styles.navText}
-                  initial={false}
-                  animate={{
-                    opacity: collapsed ? 0 : 1,
-                    width: collapsed ? 0 : "auto",
-                    x: collapsed ? -4 : 0,
+            {section.items.map((item) => {
+              const accent = item.accentColor || avatarColor || "#2563eb";
+              const isSelected = effectiveActiveHref === item.href;
+              return (
+                <Link
+                  key={`${section.title}-${item.href}`}
+                  href={item.href}
+                  prefetch={true}
+                  aria-current={item.active ? "page" : undefined}
+                  data-nav-active={isSelected ? "true" : undefined}
+                  title={collapsed ? item.label : undefined}
+                  className={styles.navLink}
+                  style={{ "--item-accent": accent } as CSSProperties}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      setPendingHref(item.href);
+                    }
                   }}
-                  transition={SPRING}
                 >
-                  {item.label}
-                </motion.span>
-              </Link>
-            ))}
+                  <span className={styles.navIcon}>
+                    <Icon name={item.icon} />
+                  </span>
+                  <span className={styles.navText}>{item.label}</span>
+                </Link>
+              );
+            })}
           </div>
         ))}
       </nav>
@@ -184,7 +217,7 @@ export function SidebarNavContent({
       <div className={styles.sidebarBottom}>
         <div
           className={styles.identity}
-          title={collapsed ? `${displayName} (${rolesLabel})` : undefined}
+          title={collapsed ? `${displayName} · ${rolesLabel}` : undefined}
         >
           <span
             className={styles.avatar}
@@ -192,19 +225,10 @@ export function SidebarNavContent({
           >
             {initials}
           </span>
-          <motion.span
-            className={styles.identityText}
-            initial={false}
-            animate={{
-              opacity: collapsed ? 0 : 1,
-              width: collapsed ? 0 : "auto",
-              x: collapsed ? -4 : 0,
-            }}
-            transition={SPRING}
-          >
+          <span className={styles.identityText}>
             <strong>{displayName}</strong>
             <small>{rolesLabel}</small>
-          </motion.span>
+          </span>
         </div>
 
         <form action={signOut}>
@@ -217,18 +241,7 @@ export function SidebarNavContent({
             <span className={styles.navIcon}>
               <Icon name="logout" />
             </span>
-            <motion.span
-              className={styles.navText}
-              initial={false}
-              animate={{
-                opacity: collapsed ? 0 : 1,
-                width: collapsed ? 0 : "auto",
-                x: collapsed ? -4 : 0,
-              }}
-              transition={SPRING}
-            >
-              Sign out
-            </motion.span>
+            <span className={styles.navText}>Sign out</span>
           </button>
         </form>
       </div>
@@ -254,37 +267,17 @@ export function CollapsibleSidebar(props: SidebarProps) {
   }
 
   return (
-    <MotionConfig reducedMotion="user">
-      <motion.aside
-        className={styles.sidebar}
-        initial={false}
-        animate={{ width: collapsed ? 72 : 260 }}
-        transition={SPRING}
-      >
-        <motion.button
-          type="button"
-          onClick={toggleCollapsed}
-          className={styles.collapseButton}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          whileHover={{ scale: 1.06 }}
-          whileTap={{ scale: 0.94 }}
-        >
-          <motion.span
-            initial={false}
-            animate={{ rotate: collapsed ? 0 : 180 }}
-            transition={SPRING}
-            style={{ display: "grid", placeItems: "center" }}
-          >
-            <Icon name="chevron" />
-          </motion.span>
-        </motion.button>
-
-        <div className={styles.sidebarInner}>
-          <SidebarNavContent {...props} collapsed={collapsed} />
-        </div>
-      </motion.aside>
-    </MotionConfig>
+    <aside
+      className={styles.sidebar}
+      data-collapsed={collapsed ? "true" : "false"}
+    >
+      <div className={styles.sidebarInner}>
+        <SidebarNavContent
+          {...props}
+          collapsed={collapsed}
+          onToggleCollapse={toggleCollapsed}
+        />
+      </div>
+    </aside>
   );
 }

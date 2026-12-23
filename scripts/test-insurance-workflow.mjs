@@ -86,20 +86,38 @@ try {
     p_operation: randomUUID(), p_booking: id, p_amount: 25000, p_method: 'upi', p_reference: 'ADV-001', p_payment_type: 'booking_advance', p_proof_document: advPayDocId,
   }));
   const cashier = await login('cashier8@example.test');
+  const advRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'adv_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(advRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: advRcptDocId, p_revision: revision, p_attestation: proof(advRcptDocId) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: advPayId, p_receipt_no: 'RCP-ADV-001',
+    p_operation: randomUUID(), p_payment_id: advPayId, p_receipt_no: 'RCP-ADV-001', p_proof_document: advRcptDocId,
   }));
 
   // SO sends to TL
   ok(await so.rpc('send_booking_to_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
 
-  // TL receives and approves
+  // TL receives, verifies basic checks, and approves
   ok(await tl.rpc('receive_sales_file', { p_booking: id, p_revision: revision }));
+  ok(await tl.rpc('save_tl_counter_check', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_data: {},
+    p_address_status: 'right', p_aadhaar_status: 'right', p_pan_status: 'right',
+  }));
+  revision++;
   ok(await tl.rpc('approve_booking_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
 
-  // SM allocates vehicle
+  // SM verifies discount and allocates vehicle
+  ok(await sm.rpc('verify_discount_sm', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_approved_discount: 0, p_existing_customer: false,
+  }));
+  revision++;
   ok(await sm.rpc('allocate_vehicle_sm', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_allocation_ref: 'MBJ11ZX202699889',
   }));
@@ -124,8 +142,16 @@ try {
   const balPayId = ok(await so.rpc('record_booking_payment', {
     p_operation: randomUUID(), p_booking: id, p_amount: 1850000, p_method: 'upi', p_reference: 'RTGS-002', p_payment_type: 'balance_payment', p_proof_document: balPayDocId,
   }));
+  const balRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'bal_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(balRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: balRcptDocId, p_revision: revision, p_attestation: proof(balRcptDocId) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'RCP-BAL-002',
+    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'RCP-BAL-002', p_proof_document: balRcptDocId,
   }));
 
   // SM hands over to Back Office
@@ -174,88 +200,176 @@ try {
   check(crossBranch.length === 0, 'Cross-branch staff cannot view booking');
 
   // 5. Insurance Policy Validation Checks
-  // Missing company name fails
-  const noCompany = await ins.rpc('record_insurance_policy', {
+  // Missing policy number fails
+  const noPolicyNo = await ins.rpc('record_insurance_policy', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
-    p_company_name: '', p_policy_number: 'POL-001', p_policy_type: 'comprehensive_1_3',
-    p_idv: 1850000, p_premium: 46000,
+    p_policy_number: '',
   });
-  check(noCompany.error?.code === '22023', 'Missing company name rejected');
+  check(noPolicyNo.error?.code === '22023', 'Missing policy number rejected');
 
-  // Non-positive IDV fails
+  // Non-positive IDV fails when explicitly supplied
   const badIdv = await ins.rpc('record_insurance_policy', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
-    p_company_name: 'ICICI Lombard', p_policy_number: 'POL-001', p_policy_type: 'comprehensive_1_3',
-    p_idv: 0, p_premium: 46000,
+    p_policy_number: 'POL-001', p_idv: 0, p_premium: 46000,
   });
-  check(badIdv.error?.code === '22023', 'Zero IDV rejected');
+  check(badIdv.error?.code === '22023', 'Zero IDV rejected when supplied');
 
   // 6. Insurance uploads policy document
   const polDocId = ok(await ins.rpc('reserve_booking_document', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
-    p_kind: 'insurance_policy', p_filename: 'icici_motor_policy.pdf', p_mime: 'application/pdf',
+    p_kind: 'insurance_policy', p_filename: 'tib_motor_policy.pdf', p_mime: 'application/pdf',
     p_size: pdf.length, p_sha256: hash,
   }));
   await ins.storage.from('booking-documents').upload(polDocId, pdf, { contentType: 'application/pdf' });
   ok(await ins.rpc('finalize_booking_document', { p_document: polDocId, p_revision: revision, p_attestation: proof(polDocId) }));
   revision++;
 
-  // 7. Successful Policy Recording
-  const insOp = randomUUID();
-  const issuedId = ok(await ins.rpc('record_insurance_policy', {
-    p_operation: insOp, p_booking: id, p_revision: revision,
-    p_company_name: 'ICICI Lombard General Insurance',
-    p_policy_number: 'POL-ICICI-2026-99881',
-    p_policy_type: 'comprehensive_1_3',
-    p_idv: 1850000,
-    p_premium: 46250,
-    p_start_date: '2026-11-24',
-    p_end_date: '2027-11-23',
-    p_nominee_name: 'Anitha S.',
-    p_nominee_relation: 'Spouse',
-    p_nominee_age: 38,
-    p_hypothecation_bank: 'HDFC Bank Ltd (Auto Loan Division)',
-    p_add_ons: ['zero_dep', 'engine_protect', 'return_to_invoice', 'rsa'],
+  // 7. Split Flow: Save Policy without completing (p_complete = false)
+  const saveOp = randomUUID();
+  const savedId = ok(await ins.rpc('record_insurance_policy', {
+    p_operation: saveOp, p_booking: id, p_revision: revision,
+    p_policy_number: 'TIB-2026-99881',
     p_document_id: polDocId,
+    p_complete: false,
   }));
-  check(issuedId === id, 'Policy recording returned booking ID');
+  check(savedId === id, 'Add Policy (save only) returned booking ID');
   revision++;
 
-  // Verify insurance_policies table
+  const pendingRow = ok(await ins.from('insurance_policies').select('*').eq('booking_id', id).single());
+  check(pendingRow.status === 'pending', 'Saved policy stays pending until explicitly sent to BO');
+  check(pendingRow.policy_number === 'TIB-2026-99881', 'Policy number recorded');
+  check(pendingRow.company_name === 'Toyota Insurance Broker', 'Default fixed tie-up partner recorded');
+  check(pendingRow.idv_amount === null, 'IDV omitted cleanly for minimal tie-up handoff');
+  check(pendingRow.premium_amount === null, 'Premium omitted cleanly for minimal tie-up handoff');
+  check(pendingRow.document_id === polDocId, 'Policy document linked');
+
+  const preReturnPrep = ok(await ins.from('bo_preparations').select('*').eq('booking_id', id).single());
+  check(preReturnPrep.insurance_completed_at === null, 'BO return timestamp stays null until Send to Back Office');
+
+  // BO cannot dispatch Accounts while Insurance only saved draft (not yet returned to BO)
+  const blockedAccPreReturn = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
+  });
+  check(
+    blockedAccPreReturn.error?.code === '22023' &&
+      blockedAccPreReturn.error?.message?.includes('insurance_must_precede_invoicing'),
+    'BO cannot proceed to Accounts while Insurance draft is not returned to BO'
+  );
+
+  // Non-Insurance role cannot return insurance file to BO
+  const nonInsReturn = await so.rpc('return_insurance_to_bo', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+  });
+  check(nonInsReturn.error?.code === '42501', 'SO cannot send insurance file to BO');
+
+  // 8. Explicit Send to Back Office via return_insurance_to_bo
+  const returnOp = randomUUID();
+  const returnedId = ok(await ins.rpc('return_insurance_to_bo', {
+    p_operation: returnOp, p_booking: id, p_revision: revision,
+  }));
+  check(returnedId === id, 'return_insurance_to_bo returned booking ID');
+  revision++;
+
   const policyRow = ok(await ins.from('insurance_policies').select('*').eq('booking_id', id).single());
-  check(policyRow.status === 'issued', 'Policy status is issued');
-  check(policyRow.policy_number === 'POL-ICICI-2026-99881', 'Policy number recorded');
-  check(policyRow.company_name === 'ICICI Lombard General Insurance', 'Underwriter recorded');
-  check(Number(policyRow.idv_amount) === 1850000, 'IDV recorded');
-  check(Number(policyRow.premium_amount) === 46250, 'Premium recorded');
-  check(policyRow.hypothecation_bank === 'HDFC Bank Ltd (Auto Loan Division)', 'Bank hypothecation recorded');
-  check(policyRow.nominee_name === 'Anitha S.', 'CPA nominee recorded');
-  check(policyRow.document_id === polDocId, 'Policy document linked');
+  check(policyRow.status === 'issued', 'Policy status becomes issued after Send to BO');
   check(policyRow.issued_by !== null, 'Issuing staff recorded');
 
-  // Verify bo_preparations completion timestamp
   const prepRow = ok(await ins.from('bo_preparations').select('*').eq('booking_id', id).single());
   check(prepRow.insurance_completed_at !== null, 'insurance_completed_at timestamp recorded in bo_preparations');
   check(prepRow.insurance_completed_by !== null, 'insurance_completed_by recorded');
 
-  // Idempotency: replay with same operation ID returns same result without error
-  const replay = ok(await ins.rpc('record_insurance_policy', {
-    p_operation: insOp, p_booking: id, p_revision: revision - 1,
-    p_company_name: 'ICICI Lombard General Insurance',
-    p_policy_number: 'POL-ICICI-2026-99881',
-    p_policy_type: 'comprehensive_1_3',
-    p_idv: 1850000,
-    p_premium: 46250,
+  // Idempotency: replay save & return operations return same ID without error
+  const saveReplay = ok(await ins.rpc('record_insurance_policy', {
+    p_operation: saveOp, p_booking: id, p_revision: revision - 2,
+    p_policy_number: 'TIB-2026-99881', p_document_id: polDocId, p_complete: false,
   }));
-  check(replay === id, 'Replay with same operation ID is idempotent');
+  check(saveReplay === id, 'Replay with same save operation ID is idempotent');
+
+  const returnReplay = ok(await ins.rpc('return_insurance_to_bo', {
+    p_operation: returnOp, p_booking: id, p_revision: revision - 1,
+  }));
+  check(returnReplay === id, 'Replay with same return_insurance_to_bo operation ID is idempotent');
 
   // Verify Audit Trail
   const audit = (await pool.query(
-    "select action, reason from public.audit_events where target_id=$1 and action='insurance.policy_issued'",
+    "select action, reason from public.audit_events where target_id=$1 and action in ('insurance.policy_saved','insurance.policy_issued')",
     [id]
   )).rows;
-  check(audit.length === 1, 'Audit event insurance.policy_issued logged');
-  check(audit[0].reason.includes('POL-ICICI-2026-99881'), 'Audit reason contains policy number');
+  check(audit.some(a => a.action === 'insurance.policy_saved'), 'Audit event insurance.policy_saved logged');
+  const issuedAudit = audit.find(a => a.action === 'insurance.policy_issued');
+  check(Boolean(issuedAudit) && issuedAudit.reason.includes('TIB-2026-99881'), 'Audit event insurance.policy_issued logged with policy number');
+
+  // 9. Extended fields: company, policy tenure, coverage type, margin -> finance_ledger_entries sync, PA cover
+  const extSaveId = ok(await ins.rpc('record_insurance_policy', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_policy_number: 'TIB-2026-99881-REV',
+    p_company_name: 'Toyota Insurance (TATA AIG)',
+    p_premium: 64200,
+    p_document_id: polDocId,
+    p_complete: true,
+    p_policy_tenure_type: '3_3',
+    p_coverage_type: 'bumper_to_bumper_rti',
+    p_margin: 9500,
+    p_pa_cover: '15L CPA Owner-Driver',
+  }));
+  check(extSaveId === id, 'Extended policy fields recorded');
+  revision++;
+
+  const extPolicy = ok(await ins.from('insurance_policies').select('*').eq('booking_id', id).single());
+  check(extPolicy.insurance_channel === 'in_house', 'Default insurance channel is in_house');
+  check(extPolicy.policy_tenure_type === '3_3', 'Policy tenure 3_3 saved');
+  check(extPolicy.coverage_type === 'bumper_to_bumper_rti', 'Coverage type bumper_to_bumper_rti saved');
+  check(Number(extPolicy.margin_amount) === 9500, 'Margin amount 9500 saved');
+  check(extPolicy.pa_cover === '15L CPA Owner-Driver', 'PA cover text saved');
+
+  const ledgerRows = (await pool.query(
+    'select insurance_commission from public.finance_ledger_entries where booking_id=$1',
+    [id]
+  )).rows;
+  check(ledgerRows.length === 1 && Number(ledgerRows[0].insurance_commission) === 9500, 'Margin synced to finance_ledger_entries.insurance_commission');
+
+  // 10. External insurance channel validation & persistence
+  const emptyReason = await ins.rpc('record_external_insurance', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_reason: '',
+  });
+  check(emptyReason.error?.code === '22023', 'External insurance rejects empty reason');
+
+  const nonInsExternal = await so.rpc('record_external_insurance', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_reason: 'lower_external_quote',
+  });
+  check(nonInsExternal.error?.code === '42501', 'SO cannot record external insurance');
+
+  const externalId = ok(await ins.rpc('record_external_insurance', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_reason: 'lower_external_quote',
+    p_notes: 'Matched 50% NCB outside quote',
+    p_company_name: 'ICICI Lombard Direct',
+    p_policy_number: 'EXT-9912',
+    p_complete: true,
+  }));
+  check(externalId === id, 'record_external_insurance recorded booking ID');
+  revision++;
+
+  const externalRow = ok(await ins.from('insurance_policies').select('*').eq('booking_id', id).single());
+  check(externalRow.insurance_channel === 'external', 'Insurance channel updated to external');
+  check(externalRow.external_reason === 'lower_external_quote', 'External reason stored for reporting');
+  check(Number(externalRow.margin_amount) === 0, 'External insurance resets margin to 0');
+
+  const ledgerAfterExt = (await pool.query(
+    'select insurance_commission from public.finance_ledger_entries where booking_id=$1',
+    [id]
+  )).rows;
+  check(Number(ledgerAfterExt[0].insurance_commission) === 0, 'External insurance zeroes finance_ledger_entries.insurance_commission');
 
   console.log(`Passed ${checks} Insurance underwriting, document binding, and policy issuance checks.`);
 } finally {

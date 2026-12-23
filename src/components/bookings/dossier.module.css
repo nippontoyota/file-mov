@@ -1,0 +1,637 @@
+.headerWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.backLink:hover {
+  color: var(--ink);
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.titleGroup h1 {
+  margin: 0;
+  font-size: clamp(26px, 2.5vw, 34px);
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  color: #111827;
+  line-height: 1.15;
+}
+
+.titleLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.subtitle {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.orderCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #111827;
+  background: #f3f4f6;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 12.5px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #f3f4f6;
+  color: #374151;
+  border: 1px solid #e5e7eb;
+}
+
+.statusPillGreen {
+  background: #ecfdf5;
+  color: #065f46;
+  border-color: #a7f3d0;
+}
+
+.statusPillBlue {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.statusPillAmber {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.primaryBenchBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 7px;
+  background: #111827;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.primaryBenchBtn:hover {
+  background: #1f2937;
+}
+
+/* Compact verified seal strip */
+.sealStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 0;
+  margin-bottom: 12px;
+}
+
+.sealLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sealStamp {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  transform: rotate(-4deg);
+  flex-shrink: 0;
+}
+
+.sealTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #14532d;
+}
+
+.sealMeta {
+  font-size: 12px;
+  color: #166534;
+  margin-top: 2px;
+}
+
+.sealVin {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #14532d;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+/* Unified Pipeline stepper */
+.pipelineStrip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  margin-bottom: 16px;
+}
+
+.stepItem {
+  padding: 10px 14px;
+  border-right: 1px solid #e5e7eb;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stepItem:last-child {
+  border-right: none;
+}
+
+.stepDone {
+  background: #f0fdf4;
+  box-shadow: inset 0 -2px 0 #86efac;
+}
+
+.stepCurrent {
+  background: #fef9c3;
+  box-shadow: inset 0 -2px 0 #eab308;
+}
+
+.stepPending {
+  background: #fefce8;
+  box-shadow: inset 0 -2px 0 #fde68a;
+}
+
+.stepSkipped {
+  background: #fef2f2;
+  box-shadow: inset 0 -2px 0 #fca5a5;
+}
+
+.stepLabel {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #6b7280;
+}
+
+.stepDone .stepLabel {
+  color: #15803d;
+}
+
+.stepCurrent .stepLabel {
+  color: #854d0e;
+}
+
+.stepPending .stepLabel {
+  color: #a16207;
+}
+
+.stepSkipped .stepLabel {
+  color: #b91c1c;
+}
+
+.stepState {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stepDone .stepState {
+  color: #166534;
+}
+
+.stepCurrent .stepState {
+  color: #713f12;
+}
+
+.stepPending .stepState {
+  color: #854d0e;
+}
+
+.stepSkipped .stepState {
+  color: #991b1b;
+}
+
+/* Unified Dossier Sheet (Summary + KYC + Payments without nested card soup) */
+.summaryCard {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+
+.summaryHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.summaryHead h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.summaryGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+
+.kvItem {
+  min-width: 0;
+}
+
+.kvLabel {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #6b7280;
+  margin-bottom: 3px;
+}
+
+.kvValue {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #111827;
+  word-break: break-word;
+}
+
+.kvMuted {
+  color: #9ca3af;
+  font-weight: 500;
+}
+
+.expandBtn {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+  cursor: pointer;
+}
+
+.expandBtn:hover {
+  background: #f9fafb;
+}
+
+.allFieldsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed #e5e7eb;
+}
+
+/* Flat 2-Column KYC & Payments Strip inside Unified Dossier */
+.dossierDualStrip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e5e7eb;
+  gap: 20px;
+}
+
+.dualPane {
+  min-width: 0;
+}
+
+.dualPane:first-child {
+  padding-right: 20px;
+  border-right: 1px solid #e5e7eb;
+}
+
+.compactCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.compactCardHead h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #475569;
+}
+
+.flatRows {
+  display: flex;
+  flex-direction: column;
+}
+
+.docRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 2px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.docRowTitle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #111827;
+}
+
+.docRowMeta {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 2px;
+  padding-left: 14px;
+}
+
+/* Fulfilment Tabs */
+.tabsContainer {
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 0;
+  overflow: hidden;
+  margin-top: 16px;
+}
+
+.tabBar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: #f8f9fb;
+  border-bottom: 1px solid #e5e7eb;
+  overflow-x: auto;
+}
+
+.tabActivePill {
+  position: absolute;
+  left: 0;
+  border-radius: 10px;
+  background: #e8effd;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.tabButton {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: #4b5563;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tabButton:hover:not(.tabButtonActive) {
+  color: #111827;
+  background: rgba(15, 23, 42, 0.05);
+}
+
+.tabButton:active {
+  transform: scale(0.98);
+}
+
+.tabBar[data-pill-ready="false"] .tabButtonActive {
+  background: #e8effd;
+}
+
+.tabButtonActive {
+  color: #1d4ed8;
+  font-weight: 650;
+}
+
+.tabDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #d1d5db;
+}
+
+.tabDotDone {
+  background: #16a34a;
+}
+
+.tabDotActive {
+  background: #2563eb;
+}
+
+@keyframes tabPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tabPanel {
+  padding: 20px;
+  animation: tabPanelIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tabPanel input[type="checkbox"] {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: #111827;
+}
+
+.tabPanel select {
+  min-height: 38px;
+  padding: 7px 10px;
+  line-height: 1.35;
+}
+
+/* Flat Department Status Table inside Overview Tab */
+.overviewTable {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.overviewTableHeader {
+  display: grid;
+  grid-template-columns: 1.25fr 0.9fr 1.6fr auto;
+  gap: 14px;
+  padding: 10px 20px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.overviewRow {
+  display: grid;
+  grid-template-columns: 1.25fr 0.9fr 1.6fr auto;
+  gap: 14px;
+  padding: 13px 20px;
+  border-bottom: 1px solid #f1f5f9;
+  align-items: center;
+  transition: background-color 0.14s ease;
+}
+
+.overviewRow:last-child {
+  border-bottom: none;
+}
+
+.overviewRow:hover {
+  background: #f8fafc;
+}
+
+.overviewDeptName {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #111827;
+}
+
+.overviewStatusCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.overviewMeta {
+  font-size: 12.5px;
+  color: #4b5563;
+  font-weight: 500;
+}
+
+.subtleLinkBtn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #111827;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.subtleLinkBtn:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 1024px) {
+  .pipelineStrip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stepItem {
+    border-bottom: 1px solid #e5e7eb;
+  }
+  .summaryGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .pipelineStrip,
+  .summaryGrid,
+  .allFieldsGrid,
+  .dossierDualStrip,
+  .overviewTableHeader,
+  .overviewRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dualPane:first-child {
+    padding-right: 0;
+    padding-bottom: 16px;
+    border-right: none;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  .overviewTableHeader {
+    display: none;
+  }
+  .tabPanel {
+    padding: 14px;
+  }
+}

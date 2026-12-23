@@ -1,24 +1,87 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { SearchSelect } from '@/components/search-select';
 import { bookingFields, bookingGroups, registrationCopies, type BookingData } from '@/modules/bookings/fields';
+import { DiscountBreakdownBox } from './discount-breakdown-box';
 import { requiredBookingFields } from '@/modules/bookings/documents';
-import { toyotaModels, modelColours, type BookingSuggestions } from '@/modules/bookings/options';
+import {
+  toyotaModels,
+  modelColours,
+  modelSuffixes,
+  modelInteriors,
+  financierSuggestions,
+  nomineeRelationOptions,
+  defaultColourChoices,
+  defaultSuffixChoices,
+  defaultInteriorChoices,
+  type BookingSuggestions,
+} from '@/modules/bookings/options';
 import styles from './booking.module.css';
 
 export type BookingGroupName = (typeof bookingGroups)[number];
+
+const SO_EXPECTED_FIELD_KEYS = new Set([
+  ...Object.keys(requiredBookingFields),
+  'mobile',
+  'tl_name',
+  'gst_billing',
+  'registration_type',
+  'purchase_mode',
+  'nominee_name',
+  'likely_delivery_date',
+]);
+
+const FIELD_SPANS: Record<string, { lg: number; md: number }> = {
+  booking_number: { lg: 4, md: 4 },
+  booking_date: { lg: 3, md: 4 },
+  enquiry_number: { lg: 4, md: 4 },
+  customer_code: { lg: 3, md: 4 },
+  tl_name: { lg: 4, md: 4 },
+  gst_billing: { lg: 3, md: 2 },
+  registration_type: { lg: 3, md: 2 },
+  customer_name: { lg: 6, md: 6 },
+  mobile: { lg: 4, md: 6 },
+  email: { lg: 6, md: 6 },
+  contact_person: { lg: 5, md: 4 },
+  pin: { lg: 3, md: 2 },
+  communication_address: { lg: 24, md: 12 },
+  model: { lg: 6, md: 6 },
+  suffix_1: { lg: 6, md: 6 },
+  colour_1: { lg: 7, md: 6 },
+  interior_colour: { lg: 5, md: 6 },
+  purchase_mode: { lg: 4, md: 6 },
+  financier_name: { lg: 5, md: 6 },
+  nominee_name: { lg: 5, md: 6 },
+  nominee_relation: { lg: 4, md: 6 },
+  requested_discount: { lg: 3, md: 6 },
+  existing_customer: { lg: 3, md: 6 },
+  likely_delivery_date: { lg: 4, md: 6 },
+  discount_notes: { lg: 24, md: 12 },
+  registration_name: { lg: 8, md: 6 },
+  registration_pin: { lg: 3, md: 6 },
+  registration_model: { lg: 5, md: 4 },
+  registration_suffix: { lg: 4, md: 4 },
+  registration_colour: { lg: 4, md: 4 },
+  registration_address: { lg: 24, md: 12 },
+};
 
 export function BookingFields({
   data,
   editable,
   suggestions,
   groups = bookingGroups,
+  highlightMissing = false,
+  vehicleActionSlot,
+  hideGroupHeading = false,
 }: {
   data: BookingData;
   editable: boolean;
   suggestions: BookingSuggestions;
   groups?: readonly BookingGroupName[];
+  highlightMissing?: boolean;
+  vehicleActionSlot?: ReactNode;
+  hideGroupHeading?: boolean;
 }) {
   const [values, setValues] = useState(data);
   const [same, setSame] = useState(data.registration_same === 'yes');
@@ -45,32 +108,64 @@ export function BookingFields({
     if (key === 'model' || key === 'registration_model') {
       return [...new Set([...toyotaModels, ...(suggestions.model || [])])];
     }
-    if (key.includes('colour') && key !== 'interior_colour') {
+    if (key === 'interior_colour') {
+      const selectedModel = effective.model || '';
+      const base = modelInteriors[selectedModel] || defaultInteriorChoices;
+      return [...new Set([...base, ...(suggestions.interior_colour || [])])];
+    }
+    if (key.includes('colour')) {
+      const selectedModel = effective[key === 'registration_colour' ? 'registration_model' : 'model'] || '';
+      const base = modelColours[selectedModel] || defaultColourChoices;
       return [
         ...new Set([
-          ...(modelColours[effective[key === 'registration_colour' ? 'registration_model' : 'model'] || ''] || []),
+          ...base,
           ...(suggestions[key] || []),
           ...(suggestions.colour_1 || []),
         ]),
       ];
     }
     if (key.includes('suffix')) {
-      return [...new Set([...(suggestions.suffix_1 || []), ...(suggestions.registration_suffix || [])])];
+      const selectedModel = effective[key === 'registration_suffix' ? 'registration_model' : 'model'] || '';
+      const base = modelSuffixes[selectedModel] || defaultSuffixChoices;
+      return [...new Set([...base, ...(suggestions.suffix_1 || []), ...(suggestions.registration_suffix || [])])];
+    }
+    if (key === 'financier_name') {
+      return [...new Set([...financierSuggestions, ...(suggestions.financier_name || [])])];
+    }
+    if (key === 'nominee_relation') {
+      return [...new Set([...nomineeRelationOptions, ...(suggestions.nominee_relation || [])])];
     }
     return suggestions[key] || [];
   }
 
   const includesRegistration = groups.includes('Registration details');
 
+  const isFieldMissing = (key: string, val: string) => {
+    if (!editable || !highlightMissing) return false;
+    if (SO_EXPECTED_FIELD_KEYS.has(key)) return !val.trim();
+    if (
+      key === 'financier_name' &&
+      (effective.purchase_mode === 'in_house_finance' || effective.purchase_mode === 'own_finance')
+    ) {
+      return !val.trim();
+    }
+    return false;
+  };
+
   return (
     <>
       {includesRegistration && <input type="hidden" name="registration_same" value={same ? 'yes' : 'no'} />}
       {groups.map(group => (
         <section key={group} className={styles.section}>
-          <h2>{group}</h2>
-          {group === 'File details' && <p>Customer ID identifies the customer across all branches. Order numbers can repeat between branches.</p>}
-          {group === 'Booking customer' && <p>The person making the booking. Registration owner details can be added later or verified by Back Office.</p>}
-          {group === 'Vehicle preferences' && <p>Search the suggestions or enter the value from the booking file.</p>}
+          {!hideGroupHeading && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+              <h2>{group}</h2>
+              {group === 'Vehicle preferences' && vehicleActionSlot}
+            </div>
+          )}
+          {group === 'File details' && <p>Order ID is the single unique identifier matching CTDMS and Stock Blocking across the branch.</p>}
+          {group === 'Booking customer' && <p>Auto-filled from CTDMS when linked by Order ID, or review before sending to TL.</p>}
+          {group === 'Vehicle preferences' && <p>Model, suffix, and colour synced from booking order. Chassis / VIN attaches from Stock Blocking.</p>}
           {group === 'Registration details' && (
             <>
               <label className={styles.confirm}>
@@ -86,37 +181,78 @@ export function BookingFields({
           )}
           <div className={styles.fields}>
             {bookingFields.filter(f => f.group === group).map(field => {
+              if (field.key === 'requested_discount') {
+                return (
+                  <div
+                    key={field.key}
+                    className={styles.fieldCell}
+                    style={{ '--span-lg': '24', '--span-md': '12' } as CSSProperties}
+                  >
+                    <DiscountBreakdownBox
+                      defaultValue={effective.discount_items}
+                      legacyTotal={effective.requested_discount}
+                      editable={editable}
+                      itemsInputName="discount_items"
+                      totalInputName="requested_discount"
+                      title="Discount Box (SO Requested Schemes)"
+                    />
+                  </div>
+                );
+              }
               const multiline = 'type' in field && field.type === 'textarea';
               const readOnly = !editable || (group === 'Registration details' && same);
               const options = 'options' in field
                 ? [{ value: '', label: 'Not recorded' }, ...field.options.map(([value, label]) => ({ value, label }))]
                 : choices(field.key).map(value => ({ value, label: value }));
-              const suggest = ['model', 'suffix_1', 'colour_1', 'interior_colour', 'tl_name', 'registration_model', 'registration_suffix', 'registration_colour'].includes(field.key);
+              const suggest = ['model', 'suffix_1', 'colour_1', 'interior_colour', 'tl_name', 'financier_name', 'nominee_relation', 'registration_model', 'registration_suffix', 'registration_colour'].includes(field.key);
               const value = effective[field.key] || '';
               const isRequiredField = Object.prototype.hasOwnProperty.call(requiredBookingFields, field.key);
+              const fieldPlaceholders: Record<string, string> = {
+                booking_number: 'e.g. ORD261001244',
+                enquiry_number: 'e.g. ENQ-NT-261001',
+                customer_code: 'e.g. 73642',
+                mobile: 'e.g. 9847013013',
+                email: 'e.g. customer@example.com',
+                nominee_name: 'e.g. Full name of nominee',
+              };
+              const span = FIELD_SPANS[field.key] || { lg: 8, md: 6 };
+              const missing = isFieldMissing(field.key, value);
 
               return (
-                <label key={field.key} className={multiline ? styles.wide : undefined}>
-                  <span>
-                    {field.label}
-                    {editable && isRequiredField && <strong className={styles.requiredStar} aria-hidden="true">*</strong>}
+                <label
+                  key={field.key}
+                  className={`${styles.fieldCell} ${multiline ? styles.wide : ''} ${missing ? styles.fieldCellMissing : ''}`}
+                  style={
+                    {
+                      '--span-lg': String(span.lg),
+                      '--span-md': String(span.md),
+                    } as CSSProperties
+                  }
+                >
+                  <span className={styles.fieldCellHead}>
+                    <span>
+                      {field.label}
+                      {editable && isRequiredField && <strong className={styles.requiredStar} aria-hidden="true">*</strong>}
+                    </span>
+                    {missing && <span className={styles.missedBadge}>Missed</span>}
                   </span>
                   {!readOnly && ('options' in field || suggest) ? (
-                    <SearchSelect name={field.key} label={field.label} options={options} allowCustom={!('options' in field)} value={value} onChange={v => update(field.key, v)} />
+                    <SearchSelect name={field.key} label={field.label} options={options} allowCustom={!('options' in field)} value={value} onChange={v => update(field.key, v)} missing={missing} />
                   ) : multiline ? (
-                    <textarea aria-label={field.label} name={field.key} value={value} onChange={event => update(field.key, event.target.value)} maxLength={2000} rows={3} readOnly={readOnly} disabled={!editable} />
+                    <textarea aria-label={field.label} name={field.key} value={value} onChange={event => update(field.key, event.target.value)} maxLength={2000} rows={2} readOnly={readOnly} disabled={!editable} />
                   ) : (
-                    <input
-                      aria-label={field.label}
-                      name={field.key}
-                      value={'options' in field && readOnly ? field.options.find(([v]) => v === value)?.[1] || 'Not recorded' : value}
-                      onChange={event => update(field.key, event.target.value)}
-                      type={'type' in field ? field.type : 'text'}
-                      maxLength={200}
-                      readOnly={readOnly}
-                      disabled={!editable}
-                      autoComplete="off"
-                    />
+                      <input
+                        aria-label={field.label}
+                        name={field.key}
+                        value={'options' in field && readOnly ? field.options.find(([v]) => v === value)?.[1] || 'Not recorded' : value}
+                        onChange={event => update(field.key, event.target.value)}
+                        type={'type' in field ? field.type : 'text'}
+                        placeholder={fieldPlaceholders[field.key]}
+                        maxLength={200}
+                        readOnly={readOnly}
+                        disabled={!editable}
+                        autoComplete="off"
+                      />
                   )}
                 </label>
               );

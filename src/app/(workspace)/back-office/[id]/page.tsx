@@ -26,10 +26,10 @@ export default async function BackOfficeWorkbenchPage({
     ? search.tab
     : undefined;
 
-  const [bookingRes, docsRes, paymentsRes, insuranceRes, accountsRes, accessoriesRes] = await Promise.all([
+  const [bookingRes, docsRes, paymentsRes, insuranceRes, accountsRes, accessoriesRes, deliveryRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name),bo_preparations(*)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(*)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -44,17 +44,22 @@ export default async function BackOfficeWorkbenchPage({
       .order('created_at', { ascending: false }),
     session.client
       .from('insurance_policies')
-      .select('id,status,policy_number,issued_at,company_name')
+      .select('id,status,policy_number,issued_at,company_name,premium_amount,insurance_channel,external_reason,policy_tenure_type,coverage_type,margin_amount,pa_cover')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
       .from('accounts_records')
-      .select('id,status,invoice_number,invoiced_at,fastag_tag_id,road_tax_receipt_no')
+      .select('id,status,invoice_number,invoice_date,invoiced_at,ex_showroom_amount,tcs_amount,fastag_tag_id,fastag_security_deposit,road_tax_receipt_no,road_tax_amount')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
       .from('accessories_records')
-      .select('id,status,bill_number,total_bill_amount,billed_at')
+      .select('id,status,bill_number,total_bill_amount,profit_loss_amount,billed_at')
+      .eq('booking_id', id)
+      .maybeSingle(),
+    session.client
+      .from('delivery_records')
+      .select('id,status,gate_pass_no,delivered_at,security_file_returned_at')
       .eq('booking_id', id)
       .maybeSingle(),
   ]);
@@ -89,6 +94,7 @@ export default async function BackOfficeWorkbenchPage({
       isBOReady={isBOReady}
       submission={sub}
       advancePayment={advancePayment}
+      payments={payments}
       aadhaarDoc={aadhaarDoc}
       panDoc={panDoc}
       prep={prep}
@@ -96,6 +102,7 @@ export default async function BackOfficeWorkbenchPage({
       insurancePolicy={insuranceRes.data}
       accountsRecord={accountsRes.data}
       accessoriesRecord={accessoriesRes.data}
+      deliveryRecord={deliveryRes.data}
       initialTab={initialTab}
     />
   );

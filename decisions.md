@@ -291,3 +291,133 @@ A request to adjust a label or fix an implementation bug within an agreed rule d
 - **Trace / dependencies:** R-08, R-09, R-10, R-11; D-16, D-17. Automated tests verify all sequential gate constraints at the database boundary.
 
 
+## 19. Minimal Fixed-Tie-Up Insurance Handoff: CHG-16
+
+- **Date / status:** 2026-12-15; confirmed by the user and implemented locally.
+- **Evidence / authority:** User confirmed that Nippon Toyota operates under a third-party fixed insurance tie-up (Toyota Insurance Broker / TIB), so Insurance staff perform policy underwriting externally and only need to submit a minimal handoff here: `Policy / Cover Note No.`, `Policy Copy (PDF / JPEG)`, and `Verified customer, nominee, bank hypothecation, and chassis in TIB` attestation, while defaulting the tie-up partner automatically (`Toyota Insurance Broker`).
+- **Before / after:**
+  - Migration `supabase/migrations/20261215000100_insurance_minimal_handoff.sql` updates `public.record_insurance_policy` so `p_policy_number` is required while `p_company_name` defaults to `'Toyota Insurance Broker'` and `p_idv` / `p_premium` / `p_policy_type` / `p_start_date` / `p_end_date` / `p_nominee_*` / `p_hypothecation_bank` / `p_add_ons` are optional (preserving existing `insurance_policies` columns and historical rows).
+  - Removed manual insurer selection chips, policy type, IDV, gross premium, validity dates, nominee inputs, hypothecation input, and add-on checkboxes from the Insurance desk workbench (`src/components/insurance/insurance-workbench.tsx`) and master booking Insurance view (`src/app/(workspace)/bookings/[id]/page.tsx`).
+  - Kept secondary customer/vehicle/nominee/hypothecation reference details in a closed-by-default collapsible `Details for Issuance` section on `/insurance/[id]` for copy-pasting into TIB when needed.
+  - Updated `src/app/(workspace)/insurance/page.tsx` queue rows and summary banners so missing IDV/premium values do not display `₹0`.
+- **Trace / dependencies:** R-09, R-20; D-16, D-19; SRC-I01–SRC-I10; Q-02, Q-07 remain open for final physical retention / Tally evidence confirmation.
+
+
+## 20. Separate Insurance Policy Save and Send to Back Office Confirmation Modal: CHG-17
+
+- **Date / status:** 2026-12-15; confirmed by the user and implemented locally.
+- **Evidence / authority:** User requested separating saving policy details (`Add Policy` / `Update Policy`) from returning the file to Back Office (`Send to Back Office`) with distinct button colours, and opening a clean confirmation modal on `Send to Back Office`.
+- **Before / after:**
+  - Migration `supabase/migrations/20261215000300_separate_insurance_save_and_return.sql` adds `p_complete boolean default true` to `public.record_insurance_policy` (saving `status = 'pending'` without setting `insurance_completed_at` when `false`) and adds `public.return_insurance_to_bo(p_operation, p_booking, p_revision)` to finalize `status = 'issued'` and `insurance_completed_at = now()` atomically for active branch `Insurance` staff.
+  - Added `saveInsurancePolicy` and `returnInsuranceToBo` in `src/modules/insurance/actions.ts`.
+  - Updated `src/components/insurance/insurance-workbench.tsx` with side-by-side `Add Policy` / `Update Policy` (`#0f172a`) and `Send to Back Office` (`#16a34a`, muted when policy is unsaved or has unsaved file preview) plus a confirmation/blocked modal before returning the file to BO.
+- **Trace / dependencies:** R-09; D-16; SRC-I07–SRC-I10.
+
+
+## 21. Back Office Multi-Form Selector and Accounts Queue Cleanup: CHG-18
+
+- **Date / status:** 2026-12-15; confirmed by the user and implemented locally.
+- **Evidence / authority:** User confirmed adding the 4 initial Back Office form templates from `public/templates/` (`form20_template.pdf`, `FORM-21.pdf`, `FORM-22.pdf`, `form34_template.pdf`) behind a **"What forms would you like to add?"** selector, plus cleaning up the `/accounts` queue page.
+- **Before / after:**
+  - Migration `supabase/migrations/20261215000400_bo_multi_forms.sql` adds `bo_preparations.added_forms text[]`, permits `'form21'`, `'form22'`, `'form34'` in `booking_documents.kind` and `private.lock_booking_for_document` / `private.document_object_insert`, and adds `public.set_bo_added_forms(p_booking, p_forms)` for active branch BO/SM/Admin staff after PDI passes.
+  - Added catalog `src/modules/back-office/forms-catalog.ts`, shared template preview/print/signed-upload component `src/components/back-office/bo-template-form-pane.tsx`, and updated `/api/booking-documents` whitelist.
+  - Updated `src/components/back-office/bo-workbench-split.tsx` and `bo-file-bundle-viewer.tsx` so untouched files show **"What forms would you like to add?"** inline, populated files show added forms + **`+ Add Form`** modal, and signed Form 21/22/34 copies appear in Split View.
+  - Simplified `src/app/(workspace)/accounts/page.tsx` and `accounts.module.css` to match `/back-office` and `/insurance` with `QueueAutoSearch` and spaced rows.
+- **Trace / dependencies:** R-08, R-10; D-19; SRC-B04; Q-02 remains open for remaining conditional forms and retention rules.
+
+
+## 22. Interactive Filling, Preview, and A4 Print Pipeline for Form 21, Form 22, and Form 34: CHG-19
+
+- **Date / status:** 2026-12-15; confirmed by the user and implemented locally.
+- **Evidence / authority:** User requested extending the interactive auto-prefill, editable fields, live mapped A4 sheet preview, A4 printing, and signed upload pipeline used by Form 20 to **Form 21**, **Form 22**, and **Form 34** before proceeding with Accounts cleanup.
+- **Before / after:**
+  - Migration `supabase/migrations/20261215000500_bo_extra_forms_data.sql` adds `bo_preparations.forms_data jsonb not null default '{}'::jsonb` and `public.save_bo_form_data(p_booking uuid, p_form_key text, p_data jsonb)` gated to active branch BO/SM/Admin after PDI passes.
+  - Added rendered A4 template images (`public/templates/form21-page-1..2.png`, `form22-page-1..2.png`, `form34-page-1.png`) and coordinate/prefill schema `src/modules/back-office/extra-forms.ts` plus server action `saveBoExtraFormData` in `src/modules/back-office/actions.ts`.
+  - Replaced `bo-template-form-pane.tsx` with `src/components/back-office/bo-extra-form-editor.tsx`, providing `Edit Details` (auto-prefilled from Booking/Form 20/Allotment with auto-save), `Preview Form 21/22/34` (mapped PNG sheets, zoom, ink colour, text size, Handwritten/Typed switch, drag-to-adjust field offsets), progressive **`Print A4`** -> **`Upload Signed`**, and Split View sheet rendering in `src/components/back-office/bo-file-bundle-viewer.tsx`.
+- **Trace / dependencies:** R-08; D-19; SRC-B04.
+
+
+## 23. Finance Officer Role, Receipt Forwarding to Accounts, Side 3 Commercial Ledger & Month-End Closing: CHG-20
+
+- **Date / status:** 2026-12-16; confirmed by the user and implemented locally.
+- **Evidence / authority:** User introduced a dedicated branch-scoped `Finance` Officer role to provide overall branch file tracking, forward both Cashier-verified customer receipts and Bank Loan DO / NEFT disbursement receipts to Accounts, manage Side 3 commercial calculations and `NETT` P&L (superseding CHG-05's interim BO assignment of Side 3 calculations), and sign off Month-End Closing with completed-file period locking.
+- **Before / after:**
+  - Migrations `supabase/migrations/20261216000100_add_finance_role.sql` and `20261216000200_finance_officer_workflow.sql`:
+    - Add `'Finance'` to `public.staff_role`, expand `booking_payments` to support `'loan_disbursement'` + `'finance_do'` / `'neft_rtgs'` + forwarding columns (`forwarded_to_accounts_at`, `forwarded_to_accounts_by`, `finance_batch_ref`, `finance_notes`).
+    - Add `public.finance_ledger_entries` (Side 3 commission, subvention, TKM support, department incentives, discounts, interest, `NETT`, per-file month lock) and `public.month_end_closings` (branch monthly cohort close/reopen audit registry), with branch-scoped RLS restricting Side 3 P&L visibility to `Finance`, `Accounts`, `SM`, and `Admin`.
+    - Add atomic RPCs: `forward_receipts_to_accounts`, `record_finance_disbursement_receipt`, `save_finance_ledger_entry`, `close_finance_month`, and `reopen_finance_month`.
+    - Seed branch demo login `fin@test.com` (`Demo Finance Officer`, Kalamassery).
+  - Added `/finance` (`src/components/finance/finance-control-tower.tsx`), `/finance/[id]` (`src/components/finance/finance-file-desk.tsx`), server actions (`src/modules/finance/actions.ts`), Side 3 physical ledger sync (`src/components/ledger/ledger-sides-3-4.tsx`), and **Finance Receipt Clearance** card in `/accounts/[id]`.
+- **Trace / dependencies:** R-02, R-10, R-15, R-19; supersedes CHG-05 for Side 3 calculations ownership.
+
+
+## 24. Sales Manager Discount Verification & Order-ID Stock Blocking Integration: CHG-21
+
+- **Date / status:** 2026-12-16; confirmed by the user and implemented locally.
+- **Evidence / authority:** User reported from dealership leadership meeting that the Sales Manager's primary responsibility is verifying & approving customer discounts / complimentary VAS rather than manual chassis typing, and that external Stock Blocking events should automatically match bookings by `(branch_id, Order ID = booking_number)` and reflect across the workflow and physical ledger.
+- **Before / after:**
+  - Migration `supabase/migrations/20261216000300_sm_discount_and_stock_blocking.sql`:
+    - Adds discount verification (`proposed_discount`, `approved_discount`, `discount_verified_at`, `discount_verified_by`, `discount_verifier_name`, `discount_remarks`) and stock blocking metadata (`stock_block_ref`, `stock_blocked_at`, `stock_block_source`, `engine_no`) to `public.sales_submissions`.
+    - Adds `public.stock_block_events` (`matched`, `unmatched_order_id`, `ambiguous_order_id`, `released`) with branch-scoped `SELECT` RLS for `SM`, `BO`, `Finance`, `Accounts`, and `Admin`.
+    - Adds atomic RPCs `public.verify_discount_sm`, `public.return_booking_sm`, `public.sync_stock_block_by_order`, `public.rematch_stock_block_event`, and `service_role`-only `public.ingest_stock_block_webhook`, advancing `sm_review` to `allocated` (or `bo_review` when verified balance/margin/loan payment exists) once both discount verification and stock blocking hold in either order, and syncing approved discount into `finance_ledger_entries.dealer_discount`.
+  - Added webhook endpoint `POST /api/integrations/stock-block` (`src/app/api/integrations/stock-block/route.ts`) authenticated by `x-stock-block-secret` and server actions (`src/modules/sales-manager/actions.ts`).
+  - Added optional Deal & discount request fields (`requested_discount`, `existing_customer`, `discount_notes`) in `src/modules/bookings/fields.ts` and `src/components/bookings/draft-editor.tsx`.
+  - Refactored `/sales-manager` (`src/app/(workspace)/sales-manager/page.tsx`) and `/sales-manager/[id]` (`src/components/sales-manager/sm-file-workbench.tsx`) with Discount Verification, Stock Blocking Sync & Simulator (`src/components/sales-manager/stock-block-sync-panel.tsx`), unmatched Order-ID re-linking, and collapsible manual VIN fallback.
+  - Bound matched `engine_no`, `stock_block_ref`, `approved_discount`, `existing_customer`, and `discount_remarks` into the Physical 4-Sided Ledger (`src/components/ledger/ledger-types.ts`, `src/components/ledger/ledger-sides-1-2.tsx`).
+- **Trace / dependencies:** R-05, R-07, R-14, R-18; D-18, D-19; supersedes CHG-03's manual-VIN-first SM focus while preserving manual override as fallback.
+
+
+## 25. Team Leader Counter-Check, Address Right/Wrong Verification, and Document Correction Workbench: CHG-22
+
+- **Date / status:** 2026-12-16; confirmed by the user and implemented locally.
+- **Evidence / authority:** User defined the Team Leader's primary responsibility as counter-checking documents and customer/registration addresses (marking Right or Wrong) and correcting mistakes directly before forwarding to the Sales Manager.
+- **Before / after:**
+  - Migration `supabase/migrations/20261216000700_tl_counter_check_and_corrections.sql`:
+    - Expands `public.sales_submissions` with `tl_address_status` (`right` / `corrected` / `wrong`), `tl_address_notes`, `tl_aadhaar_status` (`right` / `replaced` / `wrong`), `tl_pan_status` (`right` / `replaced` / `wrong`), `tl_correction_summary`, `tl_checked_at`, and `tl_checked_by`.
+    - Updates `private.lock_booking_for_document` and `private.document_object_insert` so active team `TL` (and `Admin`) can upload/replace `aadhaar` and `pan` scans during `tl_review`.
+    - Adds atomic RPC `public.save_tl_counter_check` so TL can correct customer/registration address fields directly in `tl_review` while keeping valid KYC `owner_snapshot` records synchronized, and gates `public.approve_booking_tl` on having both ready KYC documents and zero items marked `wrong`.
+  - Added dedicated `/team-leader` queue (`src/app/(workspace)/team-leader/page.tsx`) and split-screen Counter-Check Workbench (`/team-leader/[id]`, `src/components/team-leader/tl-counter-check-workbench.tsx`) with inline live Aadhaar/PAN/Payment document viewer on the left and Right/Wrong toggles, address correction editor, and document replacement uploader on the right.
+  - Updated `TL` login landing and persistent sidebar (`src/modules/identity/actions.ts`, `src/components/workspace/persistent-workspace-shell.tsx`, `src/components/workspace/roles.ts`).
+- **Trace / dependencies:** R-04, R-05; D-18.
+
+
+## 26. Rigid Pipeline Enforcement (SO → TL Basic Checks → SM Discount Verification): CHG-23
+
+- **Date / status:** 2026-12-16; confirmed by the user and enforced across database & UI.
+- **Evidence / authority:** User explicitly instructed enforcing the sequence `SO -> TL (verify basic checks) -> SM (verify & sign discounts)` rigidly without skip paths.
+- **Before / after:**
+  - Migration `supabase/migrations/20261216000800_enforce_rigid_so_tl_sm_pipeline.sql`:
+    - Restricts `save_tl_counter_check` and `approve_booking_tl` strictly to active team `TL`, and `verify_discount_sm`, `allocate_vehicle_sm`, and `handover_to_bo_sm` strictly to active branch `SM` (removing Admin inheritance).
+    - Requires explicit TL verification (`tl_checked_at is not null` and `tl_address_status`/`tl_aadhaar_status`/`tl_pan_status` valid and not `'wrong'`) plus latest ready Aadhaar/PAN snapshots before `approve_booking_tl` can move a file to `sm_review`.
+    - Requires TL approval (`tl_approved_at` and `tl_checked_at`) before `verify_discount_sm` can sign off discounts, and strictly requires `discount_verified_at` before `allocate_vehicle_sm`, `handover_to_bo_sm`, `apply_stock_block_internal`, or `rematch_stock_block_event` can advance a booking past `sm_review`.
+  - UI hardening:
+    - Removed legacy inline `approveTL` and `allocateVehicleSM` shortcut forms from `src/app/(workspace)/bookings/[id]/page.tsx`, routing TL/SM directly to `/team-leader/[id]` and `/sales-manager/[id]`.
+    - Required explicit selection of `Right`/`Corrected` on Address, Aadhaar, and PAN in `src/components/team-leader/tl-counter-check-workbench.tsx` (no pre-defaulted `'right'`).
+    - Gated the manual VIN fallback in `src/components/sales-manager/sm-file-workbench.tsx` on `isDiscountVerified`.
+- **Trace / dependencies:** R-04, R-05, R-07; D-18; supersedes CHG-21/CHG-22 fallback paths where discount verification could be bypassed.
+
+
+## 27. Single `Order ID` Standardization & Three-Platform Intake (`CTDMS` + `Stock Blocking` → Portal): CHG-24
+
+- **Date / status:** 2026-12-16; confirmed by the user and implemented locally.
+- **Evidence / authority:** User explained that booking first completes in CTDMS and Stock Blocking before the portal file starts, and requested standardizing on one unique primary identifier (**Order ID**) across all desks instead of showing multiple IDs (`Customer ID`, `Booking number`, `Enquiry number`) or making SO re-type CTDMS data.
+- **Before / after:**
+  - Migration `supabase/migrations/20261216000900_ctdms_order_sync_and_single_order_id.sql`:
+    - Adds `public.ctdms_orders` staging table keyed uniquely by `(branch_id, norm_order_id)`, with `upsert_ctdms_order` (branch `SO`/`TL`/`SM`/`BO`/`Admin`) and `service_role`-only `ingest_ctdms_order_webhook`.
+    - Enforces branch-level unique active `Order ID` on `public.bookings` (`bookings_branch_order_unique_idx` + `duplicate_order_id` guard in `save_booking_draft`).
+    - Auto-claims waiting `unmatched_order_id` Stock Blocking events (`private.claim_stock_block_for_booking`) the moment an SO opens/saves a matching `Order ID` draft, and preserves matched VIN/Engine across `send_booking_to_tl` and `return_booking_tl`.
+    - Removes `customer_code` and `enquiry_number` from mandatory `send_booking_to_tl` checks (`booking_number` / `Order ID` is sufficient).
+  - Added `POST /api/integrations/ctdms` (`src/app/api/integrations/ctdms/route.ts`), lookup/sync actions (`src/modules/integrations/actions.ts`), and the **Link by Order ID** bar + synced-order selector on `/bookings/new` (`src/components/bookings/order-intake-workbench.tsx`).
+  - Hidden redundant `CTDMS reference` fields (`customer_code`, `enquiry_number`) from the core draft UI (`src/modules/bookings/fields.ts`) while preserving them silently when synced, and standardized queue/header badges across `/bookings`, `/cashier`, `/back-office`, `/insurance`, `/accounts`, `/accessories`, and `/security` on `Order ID`.
+- **Trace / dependencies:** R-03, R-04, R-05, R-07; D-18.
+
+
+
+
+
+
+
+
+
+
+

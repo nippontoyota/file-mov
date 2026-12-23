@@ -30,7 +30,7 @@ export function AccountFields({ branches, teams }: { branches: Branch[]; teams: 
     </div>
     <p className={styles.fieldHint} id="password-hint">6 characters, without spaces. Share directly with the staff member.</p>
     <label>Branch<SearchSelect name="branch" label="Branch" required value={branch} onChange={setBranch} options={branches.map(b=>({value:b.id,label:b.name}))} /></label>
-    <label>Role<SearchSelect name="role" label="Role" required value={role} onChange={setRole} options={["SO", "TL", "SM", "BO", "Insurance", "Accounts", "Cashier", "Accessories", "Security"].map(r=>({value:r,label:roles[r]?.name || r}))} /></label>
+    <label>Role<SearchSelect name="role" label="Role" required value={role} onChange={setRole} options={["SO", "TL", "SM", "BO", "PDI", "Insurance", "Accounts", "Finance", "Cashier", "Accessories", "Security"].map(r=>({value:r,label:roles[r]?.name || r}))} /></label>
     {needsTeam && <label>Team<SearchSelect key={`${branch}-${role}`} name="team" label="Team" required options={available.map(t=>({value:t.id,label:t.name}))} /></label>}
     {needsTeam && !available.length && <p className="notice">This branch has no teams yet. Add the actual team below before creating a Sales Officer or Team Leader account.</p>}
   </div>;

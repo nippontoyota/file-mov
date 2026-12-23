@@ -5,6 +5,7 @@ import type { ActionState } from '@/modules/identity/actions';
 import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
+import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 
 export async function recordFinancialClosure(_: ActionState, form: FormData): Promise<ActionState> {
   const { client } = await requireStaff();
@@ -32,6 +33,7 @@ export async function recordFinancialClosure(_: ActionState, form: FormData): Pr
   revalidatePath(`/accounts/${id}`);
   revalidatePath('/security');
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Accounts financial closure completed; file routed to Security for gate release.' };
 }
 
@@ -121,7 +123,10 @@ export async function issueGatePass(_: ActionState, form: FormData): Promise<Act
 
   revalidatePath('/bookings');
   revalidatePath('/security');
+  revalidatePath(`/security/${id}`);
+  revalidatePath(`/accounts/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Official Security Gate Pass issued; vehicle cleared for exit.' };
 }
 
@@ -213,7 +218,10 @@ export async function recordVehicleDelivery(_: ActionState, form: FormData): Pro
 
   revalidatePath('/bookings');
   revalidatePath('/security');
+  revalidatePath(`/security/${id}`);
+  revalidatePath(`/accounts/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Vehicle customer delivery recorded; keys and delivery kit presented.' };
 }
 
@@ -237,8 +245,11 @@ export async function returnFileToAccounts(_: ActionState, form: FormData): Prom
 
   revalidatePath('/bookings');
   revalidatePath('/security');
+  revalidatePath(`/security/${id}`);
   revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.security, CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.bookings);
   return { success: 'Physical customer file returned to Accounts for final audit & archiving.' };
 }
 
@@ -279,6 +290,7 @@ export async function recordFinalArchive(_: ActionState, form: FormData): Promis
   revalidatePath('/accounts');
   revalidatePath(`/accounts/${id}`);
   revalidatePath(`/bookings/${id}`);
+  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Customer file physically audited and archived in showroom records storage.' };
 }
 
@@ -393,5 +405,6 @@ export async function fillDemoDeliveryAndArchive(_: ActionState, form: FormData)
   revalidatePath(`/bookings/${id}`);
   revalidatePath('/accounts');
   revalidatePath('/security');
+  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
   return { success: 'Customer file physically audited and archived.' };
 }

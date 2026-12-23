@@ -1,7 +1,7 @@
 .root {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 /* Sticky Clean Header Strip */
@@ -11,18 +11,23 @@
   z-index: 25;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 0 12px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(8px);
+  gap: 8px;
+  padding: 4px 0 10px;
+  background: #ffffff;
   border-bottom: 1px solid #e2e8f0;
 }
 
 .toolbarTopRow {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.toolbarTopRowCompact {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -30,7 +35,14 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  justify-self: start;
   flex-wrap: wrap;
+}
+
+.toolbarCenter {
+  display: flex;
+  justify-content: center;
+  justify-self: center;
 }
 
 .backBtn {
@@ -70,19 +82,19 @@
   padding: 4px;
   border-radius: 10px;
   background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  gap: 2px;
+  border: 1px solid #cbd5e1;
+  gap: 3px;
 }
 
 .viewTabBtn {
   position: relative;
   min-height: 0 !important;
-  padding: 6px 13px !important;
+  padding: 6px 14px !important;
   border: 0 !important;
   border-radius: 7px !important;
   background: transparent !important;
-  color: #64748b !important;
-  font-size: 12.5px;
+  color: #475569 !important;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   transition: color 0.16s ease;
@@ -94,16 +106,19 @@
 }
 
 .viewTabBtnActive {
-  color: #0f172a !important;
+  color: #ffffff !important;
+}
+
+.viewTabBtnActive:hover {
+  color: #ffffff !important;
 }
 
 .viewTabPill {
   position: absolute;
   inset: 0;
   border-radius: 7px;
-  background: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
   z-index: 0;
 }
 
@@ -118,8 +133,19 @@
 .toolbarActions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
+  justify-self: end;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+@media (max-width: 1120px) {
+  .toolbarTopRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
 }
 
 .autoSaveBadge {
@@ -158,24 +184,47 @@
   background: #dc2626;
 }
 
-.printBtn {
+.toolbarActionBtn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 16px;
-  min-height: 36px;
+  padding: 7px 14px;
+  min-height: 34px;
   border-radius: 7px;
-  background: #0f172a;
-  border: 1px solid #0f172a;
-  color: #ffffff;
   font-size: 13px;
   font-weight: 650;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.printBtn:hover {
-  background: #1e293b;
+.actionGreen {
+  background: #15803d;
+  border: 1px solid #15803d;
+  color: #ffffff;
+}
+
+.actionGreen:hover:not(:disabled) {
+  background: #166534;
+  border-color: #166534;
   filter: none;
+}
+
+.actionMuted {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+}
+
+.actionMuted:hover:not(:disabled) {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #475569;
+  filter: none;
+}
+
+.toolbarActionBtn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 /* Preview Sub-bar (shown only when Preview Form 20 tab is active) */
@@ -185,7 +234,7 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding-top: 8px;
+  padding-top: 6px;
   border-top: 1px dashed #e2e8f0;
 }
 
@@ -345,6 +394,7 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
+  contain: layout style;
 }
 
 .formSectionBlock {
@@ -368,21 +418,21 @@
 
 .sectionTitleRow h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17.5px;
   font-weight: 700;
   color: #0f172a;
   letter-spacing: -0.015em;
 }
 
 .sectionHint {
-  font-size: 12.5px;
+  font-size: 13px;
   color: #64748b;
 }
 
 .fieldGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 18px;
+  gap: 16px 20px;
 }
 
 .fieldSpan2 {
@@ -392,11 +442,22 @@
 .fieldLabel {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   margin: 0 !important;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   color: #334155;
+}
+
+.fieldLabelText {
+  display: inline-flex;
+  align-items: center;
+}
+
+.reqStar {
+  color: #dc2626;
+  font-weight: 700;
+  margin-left: 3px;
 }
 
 .labelHeaderRow {
@@ -429,14 +490,14 @@
 .selectControl,
 .textareaControl {
   width: 100%;
-  min-height: 40px !important;
+  min-height: 44px !important;
   margin: 0 !important;
-  padding: 8px 11px !important;
+  padding: 10px 13px !important;
   border: 1px solid #cbd5e1 !important;
   border-radius: 7px !important;
   background: #ffffff !important;
   color: #0f172a !important;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
@@ -454,8 +515,8 @@
 }
 
 .textareaControl {
-  min-height: 68px !important;
-  line-height: 1.4;
+  min-height: 78px !important;
+  line-height: 1.45;
 }
 
 .conditionGroup {
@@ -513,14 +574,7 @@
    Mapped 4-Page A4 Preview & Print Sheets
    ========================================================= */
 .sheetsStageHidden {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-  visibility: hidden;
+  display: none;
 }
 
 .sheetsStage {
@@ -542,13 +596,13 @@
 
 .pageArrowBtn {
   position: sticky;
-  top: 42vh;
+  top: 38%;
   flex-shrink: 0;
   width: 38px;
   height: 38px;
   min-height: 38px !important;
   padding: 0 !important;
-  margin-top: 80px;
+  margin-top: 24px;
   border-radius: 50% !important;
   background: #ffffff !important;
   border: 1px solid #cbd5e1 !important;
@@ -585,7 +639,7 @@
 .a4Page {
   position: relative;
   width: 100%;
-  max-width: 620px;
+  max-width: 720px;
   margin: 0 auto;
   aspect-ratio: 595.22 / 842;
   background: #ffffff;
@@ -712,65 +766,117 @@
   cursor: pointer;
 }
 
-/* Bottom Upload Signed Copy */
-.bottomUploadBar {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding-top: 8px;
+/* Step Guidance Modal Popup */
+.stepPopupBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
 }
 
-.uploadSignedBtn {
-  display: flex;
+.stepPopupCard {
+  width: 100%;
+  max-width: 380px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 22px 24px 20px;
+  box-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.2);
+}
+
+.stepPopupIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 14px 24px;
-  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+.stepPopupIconInfo {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #dbeafe;
+}
+
+.stepPopupIconDone {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.stepPopupTitle {
+  margin: 0 0 6px;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+}
+
+.stepPopupText {
+  margin: 0 0 18px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.stepPopupActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.stepPopupSecondary,
+.stepPopupPrimary,
+.stepPopupGreen {
+  min-height: 36px;
+  padding: 7px 14px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.stepPopupSecondary {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+}
+
+.stepPopupSecondary:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+  filter: none;
+}
+
+.stepPopupPrimary {
   background: #0f172a;
   border: 1px solid #0f172a;
   color: #ffffff;
-  font-size: 14.5px;
-  font-weight: 650;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
 }
 
-.uploadSignedBtn:hover:not(:disabled) {
+.stepPopupPrimary:hover {
   background: #1e293b;
   filter: none;
 }
 
-.uploadSignedBtn:disabled {
-  opacity: 0.6;
-  cursor: wait;
+.stepPopupGreen {
+  background: #15803d;
+  border: 1px solid #15803d;
+  color: #ffffff;
 }
 
-.signedAttached {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  flex-wrap: wrap;
-}
-
-.signedAttached .uploadSignedBtn {
-  width: auto;
-  flex: 1;
-  min-width: 220px;
-  background: #ffffff;
-  border-color: #cbd5e1;
-  color: #0f172a;
-}
-
-.signedAttached .uploadSignedBtn:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #94a3b8;
+.stepPopupGreen:hover {
+  background: #166534;
+  border-color: #166534;
+  filter: none;
 }
 
 @media print {
@@ -813,6 +919,13 @@
     display: block !important;
   }
 
+  .sheetsStage *,
+  .sheetsStageHidden *,
+  .a4Page *,
+  .a4PageHidden * {
+    visibility: visible !important;
+  }
+
   .pagerRow,
   .pageFrame {
     display: block !important;
@@ -846,7 +959,8 @@
     -webkit-print-color-adjust: exact;
   }
 
-  .a4Page:last-child {
+  .a4Page:last-child,
+  .a4PageHidden:last-child {
     page-break-after: auto !important;
     break-after: auto !important;
   }
@@ -858,6 +972,22 @@
     border-color: transparent !important;
     box-shadow: none !important;
     color: var(--f20-ink, #111827) !important;
+  }
+
+  .sheetInput {
+    font-size: calc(3.675mm * var(--f20-scale, 1)) !important;
+  }
+
+  .sheetInputCompact {
+    font-size: calc(3.15mm * var(--f20-scale, 1)) !important;
+  }
+
+  .sheetTextarea {
+    font-size: calc(2.9mm * var(--f20-scale, 1)) !important;
+  }
+
+  .conditionChip {
+    font-size: calc(3.25mm * var(--f20-scale, 1)) !important;
   }
 
   .sheetInput::placeholder,

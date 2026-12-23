@@ -1,28 +1,32 @@
 .deleteTrigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 6px;
+  border: 0;
   border-radius: 6px;
-  border: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #64748b;
-  font-size: 13px;
-  font-weight: 550;
+  background: transparent;
+  color: #dc2626;
   cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
+  transition: color 0.14s ease, transform 0.14s ease;
 }
 
 .deleteTrigger:hover {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #dc2626;
+  background: transparent;
+  color: #991b1b;
+  transform: scale(1.14);
+  filter: none;
+}
+
+.deleteTrigger:active {
+  transform: scale(0.95);
 }
 
 .deleteTrigger svg {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
 }
 
 .dialog {

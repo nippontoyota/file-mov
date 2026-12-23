@@ -15,6 +15,8 @@ const aliasMap: Record<string, string> = {
   tl: "tl@test.com",
   sm: "sm@test.com",
   bo: "bo@test.com",
+  pdi: "pdi@test.com",
+  "pdi@test.com": "pdi@test.com",
   ins: "ins@test.com",
   insurance: "ins@test.com",
   "insurance@test.com": "ins@test.com",
@@ -23,6 +25,9 @@ const aliasMap: Record<string, string> = {
   accounts: "acc@test.com",
   accoiunts: "acc@test.com",
   "accounts@test.com": "acc@test.com",
+  fin: "fin@test.com",
+  finance: "fin@test.com",
+  "finance@test.com": "fin@test.com",
   cashier: "cashier@test.com",
   accs: "accessories@test.com",
   accessories: "accessories@test.com",
@@ -33,11 +38,13 @@ const aliasMap: Record<string, string> = {
 
 const ROLE_LANDINGS: Record<string, string> = {
   "so@test.com": "/bookings?as=so",
-  "tl@test.com": "/bookings?as=tl",
+  "tl@test.com": "/team-leader?as=tl",
   "sm@test.com": "/sales-manager?as=sm",
   "bo@test.com": "/back-office?as=bo",
+  "pdi@test.com": "/pdi?as=pdi",
   "ins@test.com": "/insurance?as=ins",
   "acc@test.com": "/accounts?as=acc",
+  "fin@test.com": "/finance?as=fin",
   "cashier@test.com": "/cashier?as=cashier",
   "accessories@test.com": "/accessories?as=accessories",
   "security@test.com": "/security?as=security",
@@ -86,12 +93,14 @@ export async function signIn(_: ActionState, form: FormData): Promise<ActionStat
       const role = memberships?.[0]?.role;
       if (role === "Cashier") destination = "/cashier?as=cashier";
       else if (role === "Accounts") destination = "/accounts?as=acc";
+      else if (role === "Finance") destination = "/finance?as=fin";
       else if (role === "BO") destination = "/back-office?as=bo";
+      else if (role === "PDI") destination = "/pdi?as=pdi";
       else if (role === "Insurance") destination = "/insurance?as=ins";
       else if (role === "Accessories") destination = "/accessories?as=accessories";
       else if (role === "Security") destination = "/security?as=security";
       else if (role === "Admin") destination = "/staff?as=admin";
-      else if (role === "TL") destination = "/bookings?as=tl";
+      else if (role === "TL") destination = "/team-leader?as=tl";
       else if (role === "SM") destination = "/sales-manager?as=sm";
       else destination = "/bookings?as=so";
     }
@@ -134,7 +143,7 @@ export async function createInvitation(_: ActionState, form: FormData): Promise<
   const branch = textField(form, "branch", 36);
   const team = textField(form, "team", 36);
   const role = textField(form, "role", 20);
-  const roles = ["SO", "TL", "SM", "BO", "Insurance", "Accounts", "Cashier", "Accessories", "Security"];
+  const roles = ["SO", "TL", "SM", "BO", "PDI", "Insurance", "Accounts", "Finance", "Cashier", "Accessories", "Security"];
   if (!uuid.test(operation) || !uuid.test(branch) || (team && !uuid.test(team)) || !roles.includes(role)) return { error: "Select a valid branch, team and role." };
   const { data, error } = await client.rpc("create_staff_invitation", {
     p_operation: operation, p_branch: branch, p_team: team || undefined, p_role: role as Database["public"]["Enums"]["staff_role"],
@@ -198,7 +207,7 @@ export async function createStaffAccount(_: ActionState, form: FormData): Promis
   const role = textField(form, "role", 20);
   const email = textField(form, "email", 254).toLowerCase();
   const name = textField(form, "name", 100);
-  if (!uuid.test(operation) || !uuid.test(branch) || (team && !uuid.test(team)) || !["SO", "TL", "SM", "BO", "Insurance", "Accounts", "Cashier", "Accessories", "Security"].includes(role)) return { error: "Select a valid branch, team and role." };
+  if (!uuid.test(operation) || !uuid.test(branch) || (team && !uuid.test(team)) || !["SO", "TL", "SM", "BO", "PDI", "Insurance", "Accounts", "Finance", "Cashier", "Accessories", "Security"].includes(role)) return { error: "Select a valid branch, team and role." };
   // Reserve the request with the administrator's JWT before any Auth operation.
   // Passwords never enter application tables, audit history, action results or logs.
   const { data: request, error } = await client.rpc("create_staff_invitation", {

@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
 import { signOut } from "@/modules/identity/actions";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { MobileNavigation } from "./mobile-navigation";
 import { SectionNavigation } from "./section-navigation";
 import {
@@ -24,8 +24,10 @@ export type StaffRole =
   | "TL"
   | "SM"
   | "BO"
+  | "PDI"
   | "Insurance"
   | "Accounts"
+  | "Finance"
   | "Cashier"
   | "Accessories"
   | "Security";
@@ -36,11 +38,14 @@ export type WorkspacePage =
   | "bookings"
   | "cashier"
   | "back-office"
+  | "pdi"
   | "insurance"
   | "accounts"
+  | "finance"
   | "accessories"
   | "security"
-  | "sales-manager";
+  | "sales-manager"
+  | "team-leader";
 
 export interface ServerIdentity {
   displayName: string;
@@ -49,28 +54,49 @@ export interface ServerIdentity {
 }
 
 const DEMO_IDENTITIES: Record<string, { displayName: string; role: StaffRole; asKey: string }> = {
-  so: { displayName: "Demo Sales Officer", role: "SO", asKey: "so" },
-  tl: { displayName: "Demo Team Leader", role: "TL", asKey: "tl" },
-  sm: { displayName: "Demo Sales Manager", role: "SM", asKey: "sm" },
-  bo: { displayName: "Demo Back Office", role: "BO", asKey: "bo" },
-  ins: { displayName: "Demo Insurance", role: "Insurance", asKey: "ins" },
-  insurance: { displayName: "Demo Insurance", role: "Insurance", asKey: "ins" },
-  acc: { displayName: "Demo Accounts", role: "Accounts", asKey: "acc" },
-  accounts: { displayName: "Demo Accounts", role: "Accounts", asKey: "acc" },
-  cashier: { displayName: "Demo Cashier", role: "Cashier", asKey: "cashier" },
-  accs: { displayName: "Demo Accessories", role: "Accessories", asKey: "accessories" },
-  accessories: { displayName: "Demo Accessories", role: "Accessories", asKey: "accessories" },
-  sec: { displayName: "Demo Security", role: "Security", asKey: "security" },
-  security: { displayName: "Demo Security", role: "Security", asKey: "security" },
-  admin: { displayName: "Demo Administrator", role: "Admin", asKey: "admin" },
+  so: { displayName: "Sales Officer", role: "SO", asKey: "so" },
+  tl: { displayName: "Team Leader", role: "TL", asKey: "tl" },
+  sm: { displayName: "Sales Manager", role: "SM", asKey: "sm" },
+  bo: { displayName: "Back Office", role: "BO", asKey: "bo" },
+  pdi: { displayName: "PDI Officer", role: "PDI", asKey: "pdi" },
+  ins: { displayName: "Insurance", role: "Insurance", asKey: "ins" },
+  insurance: { displayName: "Insurance", role: "Insurance", asKey: "ins" },
+  acc: { displayName: "Accounts", role: "Accounts", asKey: "acc" },
+  accounts: { displayName: "Accounts", role: "Accounts", asKey: "acc" },
+  fin: { displayName: "Finance Officer", role: "Finance", asKey: "fin" },
+  finance: { displayName: "Finance Officer", role: "Finance", asKey: "fin" },
+  cashier: { displayName: "Cashier", role: "Cashier", asKey: "cashier" },
+  accs: { displayName: "Accessories", role: "Accessories", asKey: "accessories" },
+  accessories: { displayName: "Accessories", role: "Accessories", asKey: "accessories" },
+  sec: { displayName: "Security", role: "Security", asKey: "security" },
+  security: { displayName: "Security", role: "Security", asKey: "security" },
+  admin: { displayName: "Administrator", role: "Admin", asKey: "admin" },
+};
+
+const ROLE_TO_AS_KEY: Record<StaffRole, string> = {
+  Admin: "admin",
+  SO: "so",
+  TL: "tl",
+  SM: "sm",
+  BO: "bo",
+  PDI: "pdi",
+  Insurance: "ins",
+  Accounts: "acc",
+  Finance: "fin",
+  Cashier: "cashier",
+  Accessories: "accessories",
+  Security: "security",
 };
 
 function detectPage(pathname: string): WorkspacePage {
   if (pathname.startsWith("/cashier")) return "cashier";
   if (pathname.startsWith("/back-office")) return "back-office";
+  if (pathname.startsWith("/pdi")) return "pdi";
+  if (pathname.startsWith("/team-leader")) return "team-leader";
   if (pathname.startsWith("/sales-manager")) return "sales-manager";
   if (pathname.startsWith("/insurance")) return "insurance";
   if (pathname.startsWith("/accounts")) return "accounts";
+  if (pathname.startsWith("/finance")) return "finance";
   if (pathname.startsWith("/accessories")) return "accessories";
   if (pathname.startsWith("/security")) return "security";
   if (pathname.startsWith("/staff")) return "staff";
@@ -80,9 +106,12 @@ function detectPage(pathname: string): WorkspacePage {
 function detectPathRole(pathname: string): string | null {
   if (pathname.startsWith("/cashier")) return "cashier";
   if (pathname.startsWith("/back-office")) return "bo";
+  if (pathname.startsWith("/pdi")) return "pdi";
+  if (pathname.startsWith("/team-leader")) return "tl";
   if (pathname.startsWith("/sales-manager")) return "sm";
   if (pathname.startsWith("/insurance")) return "ins";
   if (pathname.startsWith("/accounts")) return "acc";
+  if (pathname.startsWith("/finance")) return "fin";
   if (pathname.startsWith("/accessories")) return "accessories";
   if (pathname.startsWith("/security")) return "security";
   if (pathname.startsWith("/staff")) return "admin";
@@ -121,26 +150,33 @@ export function PersistentWorkspaceShell({
     activeRoles = [demo.role];
     activeAsKey = demo.asKey;
   } else if (initialIdentity.isDemo) {
-    const matchesInitial = initialIdentity.roles.includes(DEMO_IDENTITIES.so.role);
-    displayName = matchesInitial ? initialIdentity.displayName : DEMO_IDENTITIES.so.displayName;
-    activeRoles = [DEMO_IDENTITIES.so.role];
-    activeAsKey = "so";
+    const primaryRole = initialIdentity.roles[0] || "SO";
+    const fallbackAsKey = ROLE_TO_AS_KEY[primaryRole] || "so";
+    const demo = DEMO_IDENTITIES[fallbackAsKey] || DEMO_IDENTITIES.so;
+    displayName = initialIdentity.displayName || demo.displayName;
+    activeRoles = initialIdentity.roles.length ? initialIdentity.roles : [demo.role];
+    activeAsKey = fallbackAsKey;
   }
 
   const canCreateBooking = activeRoles.includes("SO");
   const isCashier = activeRoles.includes("Cashier") || activeRoles.includes("Admin");
   const isBO = activeRoles.includes("BO") || activeRoles.includes("Admin");
+  const isPDI = activeRoles.includes("PDI") || activeRoles.includes("Admin");
+  const isTL = activeRoles.includes("TL") || activeRoles.includes("Admin");
   const isSM = activeRoles.includes("SM") || activeRoles.includes("Admin");
   const isInsurance = activeRoles.includes("Insurance") || activeRoles.includes("Admin");
   const isAccounts = activeRoles.includes("Accounts") || activeRoles.includes("Admin");
+  const isFinance = activeRoles.includes("Finance") || activeRoles.includes("Admin");
   const isAccessories = activeRoles.includes("Accessories") || activeRoles.includes("Admin");
   const isSecurity = activeRoles.includes("Security") || activeRoles.includes("Admin");
   const isAdmin = activeRoles.includes("Admin");
-  const hasDesks = isBO || isInsurance || isAccounts || isAccessories || isSecurity || isSM;
+  const hasDesks = isBO || isPDI || isInsurance || isAccounts || isFinance || isAccessories || isSecurity || isSM || isTL;
 
   const bookingLabel = activeRoles.includes("BO") ? "Back Office files" :
+    activeRoles.includes("PDI") ? "PDI vehicles" :
     activeRoles.includes("Insurance") ? "Insurance files" :
     activeRoles.includes("Accounts") ? "Accounts files" :
+    activeRoles.includes("Finance") ? "All branch files" :
     activeRoles.includes("Accessories") ? "Accessories files" :
     activeRoles.includes("Security") ? "Gate pass files" :
     activeRoles.includes("SM") ? "Branch bookings" :
@@ -153,20 +189,37 @@ export function PersistentWorkspaceShell({
   const avatarColor = primaryRoleMeta?.color;
 
   const isFrontlineRole =
-    activeRoles.every(role => ["SO", "TL", "Cashier"].includes(role)) &&
-    page !== "sales-manager" &&
+    activeRoles.every(role => ["SO", "Cashier", "SM", "PDI", "Insurance"].includes(role)) &&
+    page !== "team-leader" &&
     page !== "back-office";
   const hasSidebar =
     !isFrontlineRole &&
     page !== "cashier" &&
-    (isAdmin || hasDesks || page === "sales-manager" || page === "back-office");
+    page !== "sales-manager" &&
+    page !== "pdi" &&
+    page !== "insurance" &&
+    (isAdmin || hasDesks || page === "team-leader" || page === "back-office");
 
   if (!hasSidebar) {
     return (
       <div className={`${styles.topbarShell} ${fontClassName}`}>
         <header className={styles.topbarHeader}>
           <div className={styles.topbarInner}>
-            <SidebarBrand brandHref={activeAsKey ? `/bookings?as=${activeAsKey}` : "/bookings"} />
+            <SidebarBrand
+              brandHref={
+                page === "cashier"
+                  ? "/cashier?as=cashier"
+                  : page === "sales-manager"
+                  ? "/sales-manager?as=sm"
+                  : page === "pdi"
+                  ? "/pdi?as=pdi"
+                  : page === "insurance"
+                  ? "/insurance?as=ins"
+                  : activeAsKey
+                  ? `/bookings?as=${activeAsKey}`
+                  : "/bookings"
+              }
+            />
 
             <div className={styles.topbarRight}>
               <div className={styles.topbarIdentity}>
@@ -199,51 +252,99 @@ export function PersistentWorkspaceShell({
     );
   }
 
-  const brandHref = (page === "sales-manager" || (isSM && !isBO && !isAdmin))
-    ? "/sales-manager?as=sm"
-    : (page === "back-office" || (isBO && !isSM && !isAdmin))
+  const brandHref = page === "team-leader"
+    ? "/team-leader?as=tl"
+    : page === "back-office"
     ? "/back-office?as=bo"
+    : page === "accounts"
+    ? `/accounts${activeAsKey ? `?as=${activeAsKey}` : ""}`
+    : page === "finance"
+    ? `/finance${activeAsKey ? `?as=${activeAsKey}` : ""}`
+    : page === "accessories"
+    ? `/accessories${activeAsKey ? `?as=${activeAsKey}` : ""}`
+    : page === "security"
+    ? `/security${activeAsKey ? `?as=${activeAsKey}` : ""}`
+    : isSM && !isBO && !isAdmin
+    ? "/sales-manager?as=sm"
+    : isTL && !isSM && !isBO && !isAdmin
+    ? "/team-leader?as=tl"
+    : isBO && !isSM && !isAdmin
+    ? "/back-office?as=bo"
+    : isPDI && !isAdmin
+    ? "/pdi?as=pdi"
+    : isInsurance && !isAdmin
+    ? "/insurance?as=ins"
+    : isAccounts && !isAdmin
+    ? "/accounts?as=acc"
+    : isFinance && !isAdmin
+    ? "/finance?as=fin"
+    : isAccessories && !isAdmin
+    ? "/accessories?as=accessories"
+    : isSecurity && !isAdmin
+    ? "/security?as=security"
     : activeAsKey
     ? `/bookings?as=${activeAsKey}`
     : "/bookings";
 
   const sections: SidebarNavSection[] = [];
 
-  if (isSM && (page === "sales-manager" || (!isBO && !isAdmin))) {
+  const deskSidebars: Array<{
+    enabled: boolean;
+    rolePage: WorkspacePage;
+    title: string;
+    deskHref: string;
+    filesHref: string;
+    deskIcon: IconName;
+    accentColor: string;
+  }> = [
+    { enabled: isTL, rolePage: "team-leader", title: "Team Leader", deskHref: "/team-leader?as=tl", filesHref: "/bookings?as=tl", deskIcon: "approval", accentColor: roles.TL.color },
+    { enabled: isSM, rolePage: "sales-manager", title: "Sales Management", deskHref: "/sales-manager?as=sm", filesHref: "/bookings?as=sm", deskIcon: "car", accentColor: roles.SM.color },
+    { enabled: isBO, rolePage: "back-office", title: "Back Office", deskHref: "/back-office?as=bo", filesHref: "/bookings?as=bo", deskIcon: "tools", accentColor: roles.BO.color },
+    { enabled: isPDI, rolePage: "pdi", title: "PDI Inspection", deskHref: "/pdi?as=pdi", filesHref: "/pdi?as=pdi", deskIcon: "car", accentColor: roles.PDI.color },
+    { enabled: isInsurance, rolePage: "insurance", title: "Insurance", deskHref: "/insurance?as=ins", filesHref: "/bookings?as=ins", deskIcon: "shield", accentColor: roles.Insurance.color },
+    { enabled: isAccounts, rolePage: "accounts", title: "Accounts", deskHref: "/accounts?as=acc", filesHref: "/bookings?as=acc", deskIcon: "card", accentColor: roles.Accounts.color },
+    { enabled: isFinance, rolePage: "finance", title: "Finance Control", deskHref: "/finance?as=fin", filesHref: "/bookings?as=fin", deskIcon: "wallet", accentColor: roles.Finance.color },
+    { enabled: isAccessories, rolePage: "accessories", title: "Accessories", deskHref: "/accessories?as=accessories", filesHref: "/bookings?as=accessories", deskIcon: "tools", accentColor: roles.Accessories.color },
+    { enabled: isSecurity, rolePage: "security", title: "Security", deskHref: "/security?as=security", filesHref: "/bookings?as=security", deskIcon: "shield", accentColor: roles.Security.color },
+  ];
+
+  const singleDesk = !isAdmin
+    ? deskSidebars.find(d => d.enabled && page === d.rolePage) || deskSidebars.find(d => d.enabled)
+    : undefined;
+
+  if (singleDesk) {
+    const items: SidebarNavItem[] = [
+      { href: singleDesk.deskHref, label: "Desk", icon: singleDesk.deskIcon, active: page === singleDesk.rolePage, accentColor: singleDesk.accentColor },
+    ];
+    if (singleDesk.filesHref !== singleDesk.deskHref) {
+      items.push({ href: singleDesk.filesHref, label: "Files", icon: "folder", active: page === "bookings", accentColor: "#D97706" });
+    }
     sections.push({
-      title: "Sales Management",
-      items: [
-        { href: "/sales-manager?as=sm", label: "Desk", icon: "car", active: page === "sales-manager" },
-        { href: "/bookings?as=sm", label: "Files", icon: "folder", active: page === "bookings" },
-      ],
-    });
-  } else if (isBO && (page === "back-office" || (!isSM && !isAdmin))) {
-    sections.push({
-      title: "Back Office",
-      items: [
-        { href: "/back-office?as=bo", label: "Desk", icon: "tools", active: page === "back-office" },
-        { href: "/bookings?as=bo", label: "Files", icon: "folder", active: page === "bookings" },
-      ],
+      title: singleDesk.title,
+      items,
     });
   } else {
     const bookingsHref = activeAsKey ? `/bookings?as=${activeAsKey}` : "/bookings";
     const fileItems: SidebarNavItem[] = [
-      { href: bookingsHref, label: bookingLabel, icon: "folder", active: page === "bookings" },
+      { href: bookingsHref, label: bookingLabel, icon: "folder", active: page === "bookings", accentColor: "#D97706" },
     ];
     if (canCreateBooking) {
-      fileItems.push({ href: "/bookings/new", label: "New booking", icon: "document" });
+      fileItems.push({ href: "/bookings/new", label: "New booking", icon: "document", accentColor: "#C81E2B" });
     }
     sections.push({ title: "Customer Files", items: fileItems });
 
     if (hasDesks) {
       const deskItems: SidebarNavItem[] = [];
-      if (isSM) deskItems.push({ href: "/sales-manager?as=sm", label: "SM desk", icon: "car", active: page === "sales-manager" });
-      if (isCashier) deskItems.push({ href: "/cashier", label: "Cashier desk", icon: "wallet", active: (page as string) === "cashier" });
-      if (isBO) deskItems.push({ href: "/back-office", label: "Back Office desk", icon: "tools", active: page === "back-office" });
-      if (isInsurance) deskItems.push({ href: "/insurance", label: "Insurance desk", icon: "shield", active: page === "insurance" });
-      if (isAccounts) deskItems.push({ href: "/accounts", label: "Accounts desk", icon: "card", active: page === "accounts" });
-      if (isAccessories) deskItems.push({ href: "/accessories", label: "Accessories desk", icon: "tools", active: page === "accessories" });
-      if (isSecurity) deskItems.push({ href: "/security", label: "Security desk", icon: "shield", active: page === "security" });
+      if (isTL) deskItems.push({ href: "/team-leader?as=tl", label: "TL desk", icon: "approval", active: page === "team-leader", accentColor: roles.TL.color });
+      if (isSM) deskItems.push({ href: "/sales-manager?as=sm", label: "SM desk", icon: "car", active: (page as string) === "sales-manager", accentColor: roles.SM.color });
+      if (isCashier) deskItems.push({ href: "/cashier", label: "Cashier desk", icon: "wallet", active: (page as string) === "cashier", accentColor: roles.Cashier.color });
+      if (isBO) deskItems.push({ href: "/back-office?as=bo", label: "Back Office desk", icon: "tools", active: page === "back-office", accentColor: roles.BO.color });
+      if (isPDI) deskItems.push({ href: "/pdi?as=pdi", label: "PDI desk", icon: "car", active: (page as string) === "pdi", accentColor: roles.PDI.color });
+      if (isInsurance) deskItems.push({ href: "/insurance?as=ins", label: "Insurance desk", icon: "shield", active: (page as string) === "insurance", accentColor: roles.Insurance.color });
+      if (isAccounts) deskItems.push({ href: "/accounts?as=acc", label: "Accounts desk", icon: "card", active: page === "accounts", accentColor: roles.Accounts.color });
+      if (isFinance) deskItems.push({ href: "/finance?as=fin", label: "Finance desk", icon: "wallet", active: page === "finance", accentColor: roles.Finance.color });
+      if (isAccessories) deskItems.push({ href: "/accessories?as=accessories", label: "Accessories desk", icon: "tools", active: page === "accessories", accentColor: roles.Accessories.color });
+      if (isSecurity) deskItems.push({ href: "/security?as=security", label: "Security desk", icon: "shield", active: page === "security", accentColor: roles.Security.color });
       sections.push({ title: "Departmental Desks", items: deskItems });
     }
 
@@ -251,7 +352,7 @@ export function PersistentWorkspaceShell({
       sections.push({
         title: "Administration",
         items: [
-          { href: "/staff", label: "Staff access", icon: "users", active: page === "staff" },
+          { href: "/staff", label: "Staff access", icon: "users", active: page === "staff", accentColor: "#334155" },
         ],
       });
     }
@@ -267,19 +368,19 @@ export function PersistentWorkspaceShell({
   };
 
   return (
-    <div className={`${styles.shell} ${fontClassName}`}>
+    <div className={`${styles.shell} ${fontClassName}`} data-print-passthrough="true">
       <CollapsibleSidebar {...sidebarProps} />
-      <div className={styles.main}>
-        <div className={styles.mobileBar}>
+      <div className={styles.main} data-print-passthrough="true">
+        <div className={styles.mobileBar} data-no-print="true">
           <MobileNavigation>
-            <SidebarNavContent {...sidebarProps} pillLayoutId="mobileSidebarActivePill" />
+            <SidebarNavContent {...sidebarProps} />
           </MobileNavigation>
           <Link href={brandHref} className={styles.mobileBrandWrap} aria-label="FilesDigi home">
             <Image src="/toyota-black.png" alt="Toyota" width={28} height={24} className={styles.mobileBrandLogo} />
             <span className={styles.mobileBrand}>Nippon Toyota</span>
           </Link>
         </div>
-        <div className={styles.pageContent}>{children}</div>
+        <div className={styles.pageContent} data-print-passthrough="true">{children}</div>
         <SectionNavigation />
       </div>
     </div>

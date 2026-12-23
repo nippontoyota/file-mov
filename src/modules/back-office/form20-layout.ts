@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { Form20Data } from './form20-types';
+import { normalizeOwnershipType, type Form20Data } from './form20-types';
 
 export const FORM20_PAGE_W = 595.22;
 export const FORM20_PAGE_H = 842;
@@ -58,7 +58,7 @@ export const FORM20_OVERLAY_SPECS: Form20OverlaySpec[] = [
   { id: 'age', page: 1, x: 458, y: 508.0, w: 68, getValue: d => d.age },
   { id: 'permanent_address', page: 1, x: 222, y: 474.7, w: 240, compact: true, getValue: d => d.permanent_address },
   { id: 'temporary_address', page: 1, x: 368, y: 355.8, w: 145, compact: true, getValue: d => d.temporary_address },
-  { id: 'ownership_type', page: 1, x: 455, y: 322.5, w: 96, compact: true, getValue: d => d.ownership_type },
+  { id: 'ownership_type', page: 1, x: 455, y: 322.5, w: 96, compact: true, getValue: d => normalizeOwnershipType(d.ownership_type) },
 
   // Page 2
   { id: 'duration_of_stay', page: 2, x: 456, y: 749.6, w: 96, compact: true, getValue: d => d.duration_of_stay },

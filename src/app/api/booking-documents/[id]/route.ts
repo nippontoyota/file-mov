@@ -12,5 +12,6 @@ export async function GET(_:Request,{params}:{params:Promise<{id:string}>}) {
  if(file.error) return new Response('Document unavailable',{status:404});
  const audit=await client.rpc('record_document_download',{p_document:id});
  if(audit.error) return new Response('Document unavailable',{status:403});
- return new Response(file.data,{headers:{'Content-Type':d.mime_type,'Content-Disposition':`attachment; filename="document.${d.mime_type==='application/pdf'?'pdf':'jpg'}"; filename*=UTF-8''${encodeURIComponent(d.filename).replace(/['()*]/g,c=>`%${c.charCodeAt(0).toString(16)}`)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'"}});
+ const ext = d.mime_type === 'application/pdf' ? 'pdf' : d.mime_type === 'image/png' ? 'png' : 'jpg';
+ return new Response(file.data,{headers:{'Content-Type':d.mime_type,'Content-Disposition':`attachment; filename="document.${ext}"; filename*=UTF-8''${encodeURIComponent(d.filename).replace(/['()*]/g,c=>`%${c.charCodeAt(0).toString(16)}`)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'"}});
 }

@@ -1,15 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
-import { BoFileBundleViewer } from '@/components/back-office/bo-file-bundle-viewer';
+import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { InsuranceWorkbench, type InsurancePolicyRecord } from './insurance-workbench';
 import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { Json } from '@/lib/database.types';
-import wbStyles from '@/app/(workspace)/back-office/workbench.module.css';
 import splitStyles from '@/components/back-office/bo-split-workspace.module.css';
 
 interface PaymentSummary {
@@ -39,16 +37,30 @@ interface InsuranceSplitWorkspaceProps {
   colourName?: string | null;
   submission?: SubmissionInfo | null;
   advancePayment?: PaymentSummary | null;
-  aadhaarDoc?: { id: string } | null;
-  panDoc?: { id: string } | null;
-  form20Doc?: { id: string; version?: number } | null;
-  policyDoc?: { id: string; version?: number } | null;
+  payments?: Array<{
+    id: string;
+    amount: number | string;
+    payment_method: string;
+    payment_type: string;
+    reference_no: string;
+    status: string;
+    receipt_no: string | null;
+    created_at: string;
+  }>;
   prep: {
     insurance_dispatched_at?: string | null;
     insurance_completed_at?: string | null;
+    bo_stage1_finalised_at?: string | null;
+    bo_stage1_finalised_by_name?: string | null;
     form20_data?: Partial<Form20Data> | null;
   } | null;
   policy?: InsurancePolicyRecord | null;
+  docs: Array<{ id: string; kind: string; filename: string; status: string; version: number }>;
+  aadhaarDoc?: { id: string } | null;
+  panDoc?: { id: string } | null;
+  customerPhotoDoc?: { id: string } | null;
+  form20Doc?: { id: string; version?: number } | null;
+  policyDoc?: { id: string; version?: number } | null;
   asParam?: string;
 }
 
@@ -56,180 +68,119 @@ export function InsuranceSplitWorkspace({
   booking,
   customerName,
   bookingNumber,
-  modelName,
-  suffixName,
-  colourName,
   submission,
-  advancePayment,
-  aadhaarDoc,
-  panDoc,
-  form20Doc,
-  policyDoc,
   prep,
   policy,
+  docs,
+  aadhaarDoc,
+  panDoc,
+  customerPhotoDoc,
+  form20Doc,
+  policyDoc,
   asParam = '',
 }: InsuranceSplitWorkspaceProps) {
-  const [splitOpen, setSplitOpen] = useState(false);
-
-  useEffect(() => {
-    if (!splitOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSplitOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [splitOpen]);
-
   const backQueueHref = asParam ? `/insurance?as=${encodeURIComponent(asParam)}` : '/insurance';
 
   return (
-    <MotionConfig reducedMotion="user">
-      <div className={`${splitStyles.shell} ${splitOpen ? splitStyles.shellSplit : ''}`}>
-        <div className={splitStyles.workspaceRow}>
-          <div className={splitStyles.mainColumn}>
-            {splitOpen ? (
-              <div className={splitStyles.compactHeader}>
-                <div className={splitStyles.compactTitleRow}>
-                  <h1>{customerName || 'Customer Booking'}</h1>
-                  {submission?.allocation_ref && (
-                    <span className={splitStyles.compactMeta}>{submission.allocation_ref}</span>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  className={`${splitStyles.splitBtn} ${splitStyles.splitBtnActive}`}
-                  onClick={() => setSplitOpen(false)}
-                  aria-pressed={true}
-                  title="Close side-by-side split view (Esc)"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="16" rx="2" />
-                    <line x1="12" y1="4" x2="12" y2="20" />
-                  </svg>
-                  <span>Close Split View</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                <Link href={backQueueHref} className={wbStyles.backLink}>
-                  ← Back to Insurance Queue
+    <div className={splitStyles.shell}>
+      <div className={splitStyles.workspaceRow}>
+        <div className={splitStyles.mainColumn}>
+          <div className={splitStyles.topWorkspaceBar}>
+            <div className={splitStyles.topWorkspaceLeft}>
+              <div className={splitStyles.topTitleRow}>
+                <Link href={backQueueHref} className={splitStyles.topBackLink}>
+                  ← Queue
                 </Link>
+                <h1 className={splitStyles.topCustomerTitle}>{customerName || 'Customer Booking'}</h1>
+                <span className={splitStyles.topBookingMeta}>
+                  Order ID: {bookingNumber || booking.id.slice(0, 8)}
+                </span>
+                <SpecialRequestBadge
+                  active={Boolean(submission?.tl_special_request)}
+                  notes={submission?.tl_special_request_notes}
+                />
+              </div>
 
-                <div className={wbStyles.header}>
-                  <div>
-                    <h1 className={wbStyles.title}>{customerName || 'Customer Booking'}</h1>
-                    <p className={wbStyles.subtitle}>
-                      Customer ID: <strong>{booking.customer_id || 'Not entered'}</strong> · Booking: <strong>{bookingNumber || booking.id.slice(0, 8)}</strong> · {booking.branches?.name || 'Showroom'}
-                    </p>
-                  </div>
-
-                  <div className={wbStyles.headerActions}>
-                    <button
-                      type="button"
-                      className={splitStyles.splitBtn}
-                      onClick={() => setSplitOpen(true)}
-                      aria-pressed={false}
-                      title="Open customer file side by side"
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="3" y="4" width="18" height="16" rx="2" />
-                        <line x1="12" y1="4" x2="12" y2="20" />
-                      </svg>
-                      <span>Split View</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className={wbStyles.dossierSummary}>
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Vehicle</span>
-                    <span className={wbStyles.dossierValue}>{modelName || 'Toyota Model'}</span>
-                    <span className={wbStyles.dossierSub}>
-                      {suffixName || 'Std'} · {colourName || 'Std'}
-                    </span>
-                  </div>
-
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Chassis / VIN</span>
-                    <span className={wbStyles.dossierValue} style={{ fontFamily: 'monospace', color: '#1e40af' }}>
-                      {submission?.allocation_ref || 'Awaiting Allocation'}
-                    </span>
-                  </div>
-
-                  <div className={wbStyles.dossierItem}>
-                    <span className={wbStyles.dossierLabel}>Documents</span>
-                    <div style={{ display: 'flex', gap: '10px', marginTop: '2px', flexWrap: 'wrap', alignItems: 'center' }}>
-                      {aadhaarDoc ? (
-                        <DocumentPreviewModal
-                          documentId={aadhaarDoc.id}
-                          label="Aadhaar"
-                          title="Aadhaar Card"
-                          subtitle={customerName || 'Customer'}
-                        />
-                      ) : (
-                        <span style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 550 }}>Aadhaar Missing</span>
-                      )}
-                      {panDoc ? (
-                        <DocumentPreviewModal
-                          documentId={panDoc.id}
-                          label="PAN"
-                          title="PAN Card"
-                          subtitle={customerName || 'Customer'}
-                        />
-                      ) : (
-                        <span style={{ color: '#b91c1c', fontSize: '13px', fontWeight: 550 }}>PAN Missing</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div className={splitOpen ? splitStyles.mainColumnBodySplit : undefined}>
-              <InsuranceWorkbench
-                bookingId={booking.id}
-                revision={booking.revision}
-                bookingDataRaw={booking.data}
-                allocationRef={submission?.allocation_ref}
-                prep={prep}
-                policy={policy}
-                policyDoc={policyDoc}
-                asParam={asParam}
-                splitMode={splitOpen}
-              />
+              <div className={splitStyles.topDossierRow}>
+                <span className={splitStyles.topDossierChip}>
+                  <span className={splitStyles.topDossierKey}>Docs</span>
+                  {aadhaarDoc ? (
+                    <DocumentPreviewModal
+                      documentId={aadhaarDoc.id}
+                      label="Aadhaar"
+                      title="Aadhaar Card"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ) : (
+                    <span className={splitStyles.topMissingBadge}>Aadhaar Missing</span>
+                  )}
+                  {panDoc ? (
+                    <DocumentPreviewModal
+                      documentId={panDoc.id}
+                      label="PAN"
+                      title="PAN Card"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ) : (
+                    <span className={splitStyles.topMissingBadge}>PAN Missing</span>
+                  )}
+                  {Array.from(
+                    docs
+                      .filter(d => d.status === 'ready' && EXTRA_KYC_KIND_SET.has(d.kind))
+                      .reduce((acc, doc) => {
+                        if (!acc.has(doc.kind)) acc.set(doc.kind, doc);
+                        return acc;
+                      }, new Map<string, (typeof docs)[number]>())
+                      .values(),
+                  ).map((doc) => (
+                    <DocumentPreviewModal
+                      key={doc.id}
+                      documentId={doc.id}
+                      label={kycKindLabel(doc.kind)}
+                      title={kycKindLabel(doc.kind)}
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ))}
+                  {customerPhotoDoc ? (
+                    <DocumentPreviewModal
+                      documentId={customerPhotoDoc.id}
+                      label="Photo"
+                      title="Customer Photo"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ) : (
+                    <span className={splitStyles.topMissingBadge}>Photo Missing</span>
+                  )}
+                  {form20Doc && (
+                    <DocumentPreviewModal
+                      documentId={form20Doc.id}
+                      label="Form 20"
+                      title="Form 20"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  )}
+                </span>
+              </div>
             </div>
           </div>
 
-          <AnimatePresence initial={false}>
-            {splitOpen && (
-              <motion.aside
-                key="ins-split-pane"
-                className={splitStyles.splitPanel}
-                aria-label="Customer Digital File Split Reference"
-                initial={{ opacity: 0, width: 0, x: 24 }}
-                animate={{ opacity: 1, width: 'calc(50% - 10px)', x: 0 }}
-                exit={{ opacity: 0, width: 0, x: 24 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <div className={splitStyles.splitPanelBody}>
-                  <BoFileBundleViewer
-                    booking={booking}
-                    advancePayment={advancePayment}
-                    submission={submission}
-                    aadhaarDoc={aadhaarDoc}
-                    panDoc={panDoc}
-                    form20Doc={form20Doc}
-                    insurancePolicyDoc={policyDoc}
-                    savedForm20={prep?.form20_data ?? null}
-                    branchName={booking.branches?.name}
-                  />
-                </div>
-              </motion.aside>
-            )}
-          </AnimatePresence>
+          <InsuranceWorkbench
+            bookingId={booking.id}
+            revision={booking.revision}
+            bookingDataRaw={booking.data}
+            allocationRef={submission?.allocation_ref}
+            submission={submission}
+            prep={prep}
+            policy={policy}
+            policyDoc={policyDoc}
+            aadhaarDoc={aadhaarDoc}
+            panDoc={panDoc}
+            customerPhotoDoc={customerPhotoDoc}
+            form20Doc={form20Doc}
+            asParam={asParam}
+          />
         </div>
       </div>
-    </MotionConfig>
+    </div>
   );
 }

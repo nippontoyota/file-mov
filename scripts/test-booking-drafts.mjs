@@ -38,7 +38,7 @@ try {
  }
  await pool.query("insert into public.memberships(staff_id,branch_id,team_id,role) values('d3000000-0000-0000-0000-000000000011','d1000000-0000-0000-0000-000000000001','d2000000-0000-0000-0000-000000000001','SO')");
  check((await otherSo.from('bookings').select('id').eq('id',id)).data.length===0,'Even another SO in same team cannot read assigned booking');
- const sameRegistration={...fields,registration_same:'yes',registration_name:fields.customer_name,registration_address:fields.communication_address,registration_pin:'',registration_model:fields.model,registration_suffix:fields.suffix_1,registration_colour:fields.colour_1};
+ const sameRegistration={...fields,booking_number:`SYN-BOOK-REG-${randomUUID().slice(0,6)}`,registration_same:'yes',registration_name:fields.customer_name,registration_address:fields.communication_address,registration_pin:'',registration_model:fields.model,registration_suffix:fields.suffix_1,registration_colour:fields.colour_1};
  const registrationFile=await so.rpc('save_booking_draft',{...args,p_operation:randomUUID(),p_data:sameRegistration});assert.ifError(registrationFile.error);
  const registered=await so.from('bookings').select('form_version,data').eq('id',registrationFile.data).single();assert.ifError(registered.error);
  check(registered.data.form_version===2 && registered.data.data.registration_name===fields.customer_name,'Matching registration persisted with v2 form');
@@ -60,11 +60,12 @@ try {
  for(const c of [admin,bo,otherSo]) check((await c.from('customers').select('customer_id').eq('customer_id',customerId)).data.length===0,'Customer directory denies unrelated roles and assignments');
  check(Boolean((await so.from('customers').insert({customer_id:'UNAUTHORIZED'})).error),'No direct customer creation');
  const shared=`SHARED-${randomUUID()}`;
- const repeated=await Promise.all([so.rpc('save_booking_draft',{...args,p_operation:randomUUID(),p_data:{...fields,customer_code:shared}}),south.rpc('save_booking_draft',{...southArgs,p_operation:randomUUID(),p_data:{...fields,customer_code:shared}})]);
+ const shOrder=`SYN-BOOK-SH-${randomUUID().slice(0,6)}`;
+ const repeated=await Promise.all([so.rpc('save_booking_draft',{...args,p_operation:randomUUID(),p_data:{...fields,booking_number:shOrder,customer_code:shared}}),south.rpc('save_booking_draft',{...southArgs,p_operation:randomUUID(),p_data:{...fields,booking_number:`SYN-BOOK-STH-${randomUUID().slice(0,6)}`,customer_code:shared}})]);
  repeated.forEach(r=>assert.ifError(r.error));
  check((await pool.query('select count(*)::int n from public.customers where customer_id=$1',[shared])).rows[0].n===1,'Concurrent branch saves create one globally unique customer');
  const replacement=`CORRECTED-${randomUUID()}`;
- assert.ifError((await so.rpc('save_booking_draft',{...args,p_operation:randomUUID(),p_booking:repeated[0].data,p_revision:1,p_data:{...fields,customer_code:replacement}})).error);
+ assert.ifError((await so.rpc('save_booking_draft',{...args,p_operation:randomUUID(),p_booking:repeated[0].data,p_revision:1,p_data:{...fields,booking_number:shOrder,customer_code:replacement}})).error);
  check((await so.from('booking_versions').select('data').eq('booking_id',repeated[0].data).eq('revision',1).single()).data.data.customer_code===shared,'Draft ID correction preserves previous customer reference in history');
  check((await south.from('bookings').select('customer_id').eq('id',repeated[1].data).single()).data.customer_id===shared,'Correction never rekeys another branch booking');
  check((await south.from('customers').select('customer_id').eq('customer_id',replacement)).data.length===0,'Customer IDs existing only in another branch remain hidden');

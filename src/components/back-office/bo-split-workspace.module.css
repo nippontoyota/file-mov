@@ -1,5 +1,5 @@
 .shell {
-  max-width: 1240px;
+  max-width: 1320px;
   margin: 0 auto;
   padding-bottom: 60px;
   transition: max-width 0.25s ease;
@@ -18,6 +18,13 @@
 .mainColumn {
   flex: 1;
   min-width: 0;
+}
+
+.mainColumnBody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .mainColumnBodySplit {
@@ -48,6 +55,42 @@
 .mainColumnBodySplit::-webkit-scrollbar-track,
 .splitPanelBody::-webkit-scrollbar-track {
   background: transparent;
+}
+
+@media (min-width: 981px) {
+  :global(body):has(.shellFixed:not(.shellSplit)) {
+    height: 100svh;
+    overflow: hidden;
+  }
+
+  .shellFixed:not(.shellSplit) {
+    height: calc(100svh - 40px);
+    margin-top: -16px;
+    margin-bottom: -24px;
+    padding-bottom: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .shellFixed:not(.shellSplit) .workspaceRow {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    align-items: stretch;
+  }
+
+  .shellFixed:not(.shellSplit) .mainColumn {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .shellFixed:not(.shellSplit) .mainColumnBody {
+    overflow: hidden;
+  }
 }
 
 @media (min-width: 1081px) {
@@ -82,11 +125,128 @@
     overflow: hidden;
   }
 
+  .shellFixed.shellSplit .mainColumnBodySplit {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .shellSplit .splitPanel {
     position: static;
     height: 100%;
     max-height: 100%;
   }
+}
+
+.topWorkspaceBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 12px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.topWorkspaceLeft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topTitleRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topBackLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.topBackLink:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+.topCustomerTitle {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.topBookingMeta {
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.topDossierRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.topDossierChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.topDossierKey {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+
+.topDossierMuted {
+  color: var(--muted);
+}
+
+.topDossierDivider {
+  width: 1px;
+  height: 14px;
+  background: #e2e8f0;
+}
+
+.topVinCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1e40af;
+  background: #eff6ff;
+  border: 1px solid #dbeafe;
+  padding: 1px 7px;
+  border-radius: 5px;
+}
+
+.topMissingBadge {
+  color: #b91c1c;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .compactHeader {
@@ -195,17 +355,25 @@
 }
 
 @media print {
+  :global(body):has(.shell),
+  :global(body):has(.shellFixed:not(.shellSplit)),
   :global(body):has(.shellSplit) {
     height: auto !important;
     overflow: visible !important;
   }
 
+  .shell,
+  .shellFixed,
+  .shellFixed:not(.shellSplit),
   .shellSplit,
-  .shellSplit .workspaceRow,
-  .shellSplit .mainColumn,
+  .workspaceRow,
+  .mainColumn,
+  .mainColumnBody,
   .mainColumnBodySplit {
     height: auto !important;
     max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;

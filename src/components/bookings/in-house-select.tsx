@@ -9,31 +9,43 @@ export type SelectOption = {
 };
 
 export function InHouseSelect({
+  id,
   name,
   label,
   options,
   defaultValue = '',
   value,
   onChange,
+  placeholder,
   required = false,
   disabled = false,
+  compact = false,
+  size = 'default',
 }: {
+  id?: string;
   name: string;
   label: string;
   options: readonly SelectOption[];
   defaultValue?: string;
   value?: string;
   onChange?: (val: string) => void;
+  placeholder?: string;
   required?: boolean;
   disabled?: boolean;
+  compact?: boolean;
+  size?: 'default' | 'sm';
 }) {
-  const [internalValue, setInternalValue] = useState(defaultValue || (options[0]?.value ?? ''));
+  const [internalValue, setInternalValue] = useState(
+    defaultValue || (placeholder ? '' : (options[0]?.value ?? '')),
+  );
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
   const selectedValue = value !== undefined ? value : internalValue;
-  const currentOption = options.find((opt) => opt.value === selectedValue) || options[0];
+  const currentOption =
+    options.find((opt) => opt.value === selectedValue) ||
+    (placeholder ? undefined : options[0]);
 
   function handleSelect(val: string) {
     if (disabled) return;
@@ -57,13 +69,14 @@ export function InHouseSelect({
   }, [isOpen]);
 
   return (
-    <div className={styles.wrapper} ref={containerRef}>
+    <div className={`${styles.wrapper} ${compact || size === 'sm' ? styles.wrapperCompact : ''}`} ref={containerRef}>
       <input type="hidden" name={name} value={selectedValue} required={required} />
       <button
+        id={id}
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`${styles.trigger} ${isOpen ? styles.triggerOpen : ''} ${disabled ? styles.triggerDisabled : ''}`}
+        className={`${styles.trigger} ${compact ? styles.triggerCompact : ''} ${size === 'sm' ? styles.triggerSm : ''} ${isOpen ? styles.triggerOpen : ''} ${disabled ? styles.triggerDisabled : ''}`}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={menuId}
@@ -77,7 +90,12 @@ export function InHouseSelect({
           }
         }}
       >
-        <span className={styles.label}>{currentOption ? currentOption.label : 'Select an option'}</span>
+        <span
+          className={styles.label}
+          style={!currentOption ? { color: '#94a3b8', fontWeight: 500 } : undefined}
+        >
+          {currentOption ? currentOption.label : placeholder || 'Select an option'}
+        </span>
         <svg
           className={`${styles.chevron} ${isOpen ? styles.chevronOpen : ''}`}
           viewBox="0 0 24 24"
@@ -99,11 +117,9 @@ export function InHouseSelect({
           className={styles.menu}
           aria-label={label}
           onMouseDown={(e) => {
-            e.preventDefault();
             e.stopPropagation();
           }}
           onClick={(e) => {
-            e.preventDefault();
             e.stopPropagation();
           }}
         >

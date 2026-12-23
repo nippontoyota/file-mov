@@ -9,7 +9,7 @@ const ok=r=>{assert.ifError(r.error);return r.data;};
 async function login(email){const c=client();ok(await c.auth.signInWithPassword({email,password:'Local-demo-only-2026!'}));return c;}
 const scope='d4000000-0000-0000-0000-000000000002';
 try{
- const so=await login('so2@example.test'),tl=await login('tl3@example.test'),sm=await login('sm4@example.test'),other=await login('so13@example.test'),admin=await login('admin1@example.test'),bo=await login('bo5@example.test');
+ const so=await login('so2@example.test'),tl=await login('tl3@example.test'),sm=await login('sm4@example.test'),cashier=await login('cashier8@example.test'),other=await login('so13@example.test'),admin=await login('admin1@example.test'),bo=await login('bo5@example.test');
  const data={customer_code:`DOC-${randomUUID()}`,customer_name:'Synthetic booking person',booking_number:'DOC-TEST',booking_date:'2026-11-10',enquiry_number:'SYN-ENQ',communication_address:'Synthetic address',contact_person:'Synthetic contact',pin:'682001',model:'Innova HyCross',suffix_1:'Synthetic suffix',colour_1:'White',registration_same:'no',registration_name:'Separate synthetic owner',registration_address:'Synthetic owner address',registration_pin:'682002'};
  const save={p_operation:randomUUID(),p_membership:scope,p_data:data,p_confirmed:true};
  const id=ok(await so.rpc('save_booking_draft',save));
@@ -52,7 +52,15 @@ try{
   check((await sql.query('select revision from public.bookings where id=$1',[id])).rows[0].revision===revision,'Failed audit rolls back file revision');
  }finally{await sql.query('rollback');sql.release();}
  ok(await so.rpc('finalize_booking_document',{p_document:pan,p_revision:revision,p_attestation:proof(pan)}));revision++;
- for(const field of ['customer_code','booking_number','booking_date','enquiry_number','customer_name','communication_address','contact_person','pin','model','suffix_1','colour_1']){
+ const dl=ok(await so.rpc('reserve_booking_document',reserve('driving_licence')));ok(await so.storage.from('booking-documents').upload(dl,pdf,{contentType:'application/pdf'}));
+ ok(await so.rpc('finalize_booking_document',{p_document:dl,p_revision:revision,p_attestation:proof(dl)}));revision++;
+ // SO cannot send to TL without a Cashier-issued Advance Receipt even when KYC is attached
+ check((await so.rpc('send_booking_to_tl',send())).error?.code==='22023','Send blocked without Cashier advance receipt');
+ const advRcpt=ok(await cashier.rpc('reserve_booking_document',reserve('cashier_receipt')));
+ ok(await cashier.storage.from('booking-documents').upload(advRcpt,pdf,{contentType:'application/pdf'}));
+ ok(await cashier.rpc('finalize_booking_document',{p_document:advRcpt,p_revision:revision,p_attestation:proof(advRcpt)}));revision++;
+ ok(await cashier.rpc('issue_cashier_receipt',{p_operation:randomUUID(),p_booking:id,p_payment_type:'booking_advance',p_amount:50000,p_method:'upi',p_reference:'UTR-DOC-TEST',p_receipt_no:'VRA-DOC-01',p_receipt_document:advRcpt}));
+ for(const field of ['booking_number','booking_date','customer_name','communication_address','contact_person','pin','model','suffix_1','colour_1']){
   ok(await so.rpc('save_booking_draft',{...save,p_operation:randomUUID(),p_booking:id,p_revision:revision,p_data:{...data,[field]:''}}));revision++;
   check((await so.rpc('send_booking_to_tl',send())).error?.code==='22023',`${field} mandatory before send`);
  }
@@ -69,7 +77,7 @@ try{
  const command=send();const sent=await Promise.all([so.rpc('send_booking_to_tl',command),so.rpc('send_booking_to_tl',command)]);sent.forEach(ok);revision++;
  check(ok(await so.from('bookings').select('state').eq('id',id).single()).state==='tl_review','File reaches TL review');
  const snapshot=ok(await tl.from('booking_versions').select('data,document_ids').eq('booking_id',id).eq('revision',revision).single());
- check(snapshot.data.registration_name===data.registration_name && snapshot.document_ids.includes(aadhaar) && snapshot.document_ids.includes(pan) && !snapshot.document_ids.includes(pending),'TL receives exact filled data and ready copies, pending excluded');
+ check(snapshot.data.registration_name===data.registration_name && snapshot.document_ids.includes(aadhaar) && snapshot.document_ids.includes(pan) && snapshot.document_ids.includes(dl) && !snapshot.document_ids.includes(pending),'TL receives exact filled data and ready copies, pending excluded');
  check((await pool.query('select count(*)::int n from public.sales_submissions where booking_id=$1',[id])).rows[0].n===1,'Concurrent retry produces one handoff');
  check((await so.rpc('save_booking_draft',{...save,p_operation:randomUUID(),p_booking:id,p_revision:revision})).error?.code==='22023','Submitted file cannot be edited');
  check((await so.rpc('reserve_booking_document',reserve('pan'))).error?.code==='42501','Submitted file cannot accept replacements');

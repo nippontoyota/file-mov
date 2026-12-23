@@ -88,15 +88,33 @@ try {
   const payId = ok(await so.rpc('record_booking_payment', {
     p_operation: randomUUID(), p_booking: id, p_amount: 50000, p_method: 'upi', p_reference: 'UPI-ACCS-ADV-001', p_payment_type: 'booking_advance', p_proof_document: advPayDocId,
   }));
+  const advRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'adv_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(advRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: advRcptDocId, p_revision: revision, p_attestation: proof(advRcptDocId, hash) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'REC-ACCS-ADV-01',
+    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'REC-ACCS-ADV-01', p_proof_document: advRcptDocId,
   }));
 
   // Advance workflow to BO review
   ok(await so.rpc('send_booking_to_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
   ok(await tl.rpc('receive_sales_file', { p_booking: id, p_revision: revision }));
+  ok(await tl.rpc('save_tl_counter_check', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_data: {},
+    p_address_status: 'right', p_aadhaar_status: 'right', p_pan_status: 'right',
+  }));
+  revision++;
   ok(await tl.rpc('approve_booking_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
+  revision++;
+  ok(await sm.rpc('verify_discount_sm', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_approved_discount: 0, p_existing_customer: false,
+  }));
   revision++;
   ok(await sm.rpc('allocate_vehicle_sm', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
@@ -123,8 +141,16 @@ try {
   const balPayId = ok(await so.rpc('record_booking_payment', {
     p_operation: randomUUID(), p_booking: id, p_amount: 2200000, p_method: 'upi', p_reference: 'NEFT-ACCS-BAL-001', p_payment_type: 'balance_payment', p_proof_document: balPayDocId,
   }));
+  const balRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'bal_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(balRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: balRcptDocId, p_revision: revision, p_attestation: proof(balRcptDocId, hash) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'REC-ACCS-BAL-01',
+    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'REC-ACCS-BAL-01', p_proof_document: balRcptDocId,
   }));
 
   ok(await sm.rpc('handover_to_bo_sm', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));

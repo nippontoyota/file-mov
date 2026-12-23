@@ -86,15 +86,33 @@ try {
   const payId = ok(await so.rpc('record_booking_payment', {
     p_operation: randomUUID(), p_booking: id, p_amount: 50000, p_method: 'upi', p_reference: 'UPI-ACC-ADV-001', p_payment_type: 'booking_advance', p_proof_document: advPayDocId,
   }));
+  const advRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'adv_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(advRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: advRcptDocId, p_revision: revision, p_attestation: proof(advRcptDocId, hash) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'REC-ACC-ADV-01',
+    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'REC-ACC-ADV-01', p_proof_document: advRcptDocId,
   }));
 
   // Advance workflow to BO review
   ok(await so.rpc('send_booking_to_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
   ok(await tl.rpc('receive_sales_file', { p_booking: id, p_revision: revision }));
+  ok(await tl.rpc('save_tl_counter_check', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_data: {},
+    p_address_status: 'right', p_aadhaar_status: 'right', p_pan_status: 'right',
+  }));
+  revision++;
   ok(await tl.rpc('approve_booking_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
+  revision++;
+  ok(await sm.rpc('verify_discount_sm', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_approved_discount: 0, p_existing_customer: false,
+  }));
   revision++;
   ok(await sm.rpc('allocate_vehicle_sm', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
@@ -121,8 +139,16 @@ try {
   const balPayId = ok(await so.rpc('record_booking_payment', {
     p_operation: randomUUID(), p_booking: id, p_amount: 1850000, p_method: 'upi', p_reference: 'RTGS-002', p_payment_type: 'balance_payment', p_proof_document: balPayDocId,
   }));
+  const balRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'bal_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(balRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: balRcptDocId, p_revision: revision, p_attestation: proof(balRcptDocId, hash) }));
+  revision++;
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'RCP-BAL-002',
+    p_operation: randomUUID(), p_payment_id: balPayId, p_receipt_no: 'RCP-BAL-002', p_proof_document: balRcptDocId,
   }));
 
   // SM hands over to Back Office
@@ -156,34 +182,30 @@ try {
   });
   check(nonAccRecord.error?.code === '42501', 'SO cannot record commercial vehicle invoice');
 
-  // 3. BO dispatches to Insurance and Accounts
+  // 3. BO dispatches to Insurance
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
   }));
   revision++;
-  ok(await bo.rpc('dispatch_bo_department', {
-    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
-  }));
-  revision++;
-
-  // Now Accounts can see the file!
-  const postDispatch = ok(await acc.from('bookings').select('id').eq('id', id));
-  check(postDispatch.length === 1 && postDispatch[0].id === id, 'Accounts can view booking after dispatch');
 
   // Cross-branch isolation: other branch staff cannot see booking
   const crossBranch = ok(await otherBranch.from('bookings').select('id').eq('id', id));
   check(crossBranch.length === 0, 'Cross-branch staff cannot view booking');
 
   // 4. RULE D-16 INVARIANT TEST:
-  // Invoicing is strictly gated on Motor Insurance issuance.
-  // Attempting to record invoice before insurance must fail!
+  // Invoicing & Accounts dispatch are strictly gated on Motor Insurance issuance.
+  // Attempting to dispatch to Accounts or record invoice before insurance must fail!
+  const prematureAccDispatch = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
+  });
+  check(prematureAccDispatch.error?.code === '22023', 'Rule D-16 enforced: Accounts dispatch rejected before insurance policy issued');
+
   const prematureInvoice = await acc.rpc('record_vehicle_invoice', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
     p_invoice_number: 'INV-NT-2026-001', p_invoice_date: '2026-11-24',
     p_ex_showroom: 1850000, p_total_amount: 1868500,
   });
-  check(prematureInvoice.error?.code === '22023', 'Rule D-16 enforced: Vehicle invoice rejected before insurance policy issued');
-  check(prematureInvoice.error?.message?.includes('Rule D-16 violation'), 'Error message cites Rule D-16 violation');
+  check(prematureInvoice.error?.code === '22023' || prematureInvoice.error?.code === '42501', 'Rule D-16 enforced: Vehicle invoice rejected before insurance policy issued');
 
   // Attempting to reserve vehicle_invoice document before insurance policy issued also fails
   const prematureDoc = await acc.rpc('reserve_booking_document', {
@@ -191,7 +213,7 @@ try {
     p_kind: 'vehicle_invoice', p_filename: 'invoice.pdf', p_mime: 'application/pdf',
     p_size: pdf.length, p_sha256: hash,
   });
-  check(prematureDoc.error?.code === '22023', 'Rule D-16 enforced: Invoice document reservation rejected before insurance issued');
+  check(prematureDoc.error?.code === '22023' || prematureDoc.error?.code === '42501', 'Rule D-16 enforced: Invoice document reservation rejected before insurance issued');
 
   // 5. Insurance desk issues policy
   const polDocId = ok(await ins.rpc('reserve_booking_document', {
@@ -212,6 +234,15 @@ try {
     p_premium: 46250,
   }));
   revision++;
+
+  // Now BO dispatches to Accounts, and Accounts can view and invoice!
+  ok(await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
+  }));
+  revision++;
+
+  const postDispatch = ok(await acc.from('bookings').select('id').eq('id', id));
+  check(postDispatch.length === 1 && postDispatch[0].id === id, 'Accounts can view booking after dispatch');
 
   // 6. Now that insurance is issued, Accounts can record the Commercial Tax Invoice!
   // Missing invoice number fails

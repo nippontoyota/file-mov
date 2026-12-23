@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { Icon } from '@/components/workspace/icon';
+import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { bookingData } from '@/modules/bookings/fields';
+import { cachedQuery, CACHE_TAGS } from '@/lib/cache-tags';
 import styles from './security.module.css';
 
 export const metadata: Metadata = { title: 'Security' };
@@ -27,49 +29,60 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
   const branchName = securityMembership.branches?.name || 'Showroom';
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
+  const asQuery = asParam ? `?as=${asParam}` : '';
 
-  const { data: bookingsData, error } = await session.client
-    .from('bookings')
-    .select(`
-      id,
-      customer_id,
-      state,
-      revision,
-      updated_at,
-      so_name,
-      data,
-      bo_preparations (
-        rto_registration_no,
-        rto_location,
-        hsrp_status
-      ),
-      sales_submissions (
-        allocation_ref,
-        allocated_at
-      ),
-      delivery_records (
-        id,
-        financial_closure_at,
-        financial_closure_notes,
-        gate_pass_no,
-        gate_pass_issued_at,
-        security_officer_name,
-        odometer_reading,
-        delivered_at,
-        recipient_name,
-        keys_handed_over,
-        security_file_returned_at,
-        archived_at,
-        archive_location,
-        status,
-        updated_at
-      )
-    `)
-    .eq('branch_id', branchId)
-    .is('deleted_at', null)
-    .order('updated_at', { ascending: false });
-
-  if (error) throw new Error('Security queue unavailable');
+  const bookingsData = await cachedQuery(
+    ['security-queue', branchId, session.user.id, securityMembership.role],
+    [CACHE_TAGS.queues.security],
+    30,
+    async () => {
+      const { data, error } = await session.client
+        .from('bookings')
+        .select(`
+          id,
+          customer_id,
+          state,
+          revision,
+          updated_at,
+          so_name,
+          data,
+          bo_preparations (
+            rto_registration_no,
+            rto_location,
+            hsrp_status
+          ),
+          sales_submissions (
+            allocation_ref,
+            allocated_at,
+            tl_special_request,
+            tl_special_request_notes
+          ),
+          delivery_records (
+            id,
+            financial_closure_at,
+            financial_closure_notes,
+            gate_pass_no,
+            gate_pass_issued_at,
+            security_officer_name,
+            odometer_reading,
+            delivered_at,
+            recipient_name,
+            keys_handed_over,
+            security_file_returned_at,
+            archived_at,
+            archive_location,
+            status,
+            updated_at
+          )
+        `)
+        .eq('branch_id', branchId)
+        .is('deleted_at', null)
+        .in('state', ['bo_review', 'allocated', 'delivered', 'archived'])
+        .order('updated_at', { ascending: false });
+      if (error) throw new Error('Security queue unavailable');
+      return data || [];
+    },
+  );
 
   const allCleared = (bookingsData || []).map(b => {
     const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
@@ -221,11 +234,11 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                 <div key={b.id} className={styles.card}>
                   <div className={styles.cardTop}>
                     <div className={styles.bookingInfo}>
-                      <Link href={`/bookings/${b.id}`} className={styles.orderNumber}>
-                        {b.data.booking_number || 'Booking File'}
+                      <Link href={`/security/${b.id}${asQuery}`} className={styles.orderNumber}>
+                        Order {b.data.booking_number || 'File'}
                       </Link>
                       <span className={styles.customerMeta}>
-                        Customer: {b.data.customer_name || 'Customer'} (ID: {b.customer_id}) | SO: {b.so_name || 'Sales Officer'}
+                        {b.data.customer_name || 'Customer'}
                       </span>
                       <span className={styles.vehicleSpec}>
                         {b.data.model || 'Model'} {b.data.suffix_1 || ''} - {b.data.colour_1 || 'Colour'}
@@ -234,6 +247,9 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                     </div>
 
                     <div className={styles.statusBadges}>
+                      {b.sub?.tl_special_request && (
+                        <SpecialRequestBadge active notes={b.sub.tl_special_request_notes} compact />
+                      )}
                       {hasPass ? (
                         <span className={`${styles.badge} ${styles.badgeSuccess}`}>Gate Pass Issued</span>
                       ) : (
@@ -317,8 +333,8 @@ export default async function SecurityPage({ searchParams }: { searchParams: Pro
                           Print Pass (QR)
                         </Link>
                       )}
-                      <Link href={`/bookings/${b.id}`} className={styles.actionButton}>
-                        Open File <Icon name="arrow" />
+                      <Link href={`/security/${b.id}${asQuery}`} className={styles.actionButton}>
+                        Open Gate Desk <Icon name="arrow" />
                       </Link>
                     </div>
                   </div>

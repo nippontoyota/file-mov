@@ -28,6 +28,12 @@ try {
   const acc = await login('accounts7@example.test');
   const accs = await login('accessories9@example.test');
   const otherBranch = await login('so13@example.test');
+  const pdiCrossBranch = client();
+  ok(await pdiCrossBranch.auth.signInWithPassword({ email: 'pdi@test.com', password: 'test' }));
+  await pool.query(
+    "insert into public.memberships(staff_id,branch_id,team_id,role,active) values('d3000000-0000-0000-0000-000000000011','d1000000-0000-0000-0000-000000000001',null,'PDI',true) on conflict do nothing",
+  );
+  const pdi = await login('so11@example.test');
 
   // 1. Create a booking and advance it all the way through SO -> TL -> SM -> bo_review
   const data = {
@@ -74,16 +80,43 @@ try {
     revision++;
   }
 
+  const cashier = await login('cashier8@example.test');
+  const advRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'adv_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(advRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', {
+    p_document: advRcptDocId, p_revision: revision, p_attestation: proof(advRcptDocId),
+  }));
+  revision++;
+  ok(await cashier.rpc('issue_cashier_receipt', {
+    p_operation: randomUUID(), p_booking: id, p_payment_type: 'booking_advance',
+    p_amount: 50000, p_method: 'upi', p_reference: 'ADV-BO-01',
+    p_receipt_no: 'VRA-BO-ADV-01', p_receipt_document: advRcptDocId,
+  }));
+
   // SO sends to TL
   ok(await so.rpc('send_booking_to_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
 
-  // TL receives and approves
+  // TL receives, verifies basic checks, and approves
   ok(await tl.rpc('receive_sales_file', { p_booking: id, p_revision: revision }));
+  ok(await tl.rpc('save_tl_counter_check', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_data: {},
+    p_address_status: 'right', p_aadhaar_status: 'right', p_pan_status: 'right',
+  }));
+  revision++;
   ok(await tl.rpc('approve_booking_tl', { p_operation: randomUUID(), p_booking: id, p_revision: revision }));
   revision++;
 
-  // SM allocates vehicle
+  // SM verifies discount and allocates vehicle
+  ok(await sm.rpc('verify_discount_sm', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_approved_discount: 0, p_existing_customer: false,
+  }));
+  revision++;
   ok(await sm.rpc('allocate_vehicle_sm', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_allocation_ref: 'MBJ11ZX202699881',
   }));
@@ -109,9 +142,18 @@ try {
     p_operation: randomUUID(), p_booking: id, p_amount: 1800000, p_method: 'upi', p_reference: 'RTGS-001', p_payment_type: 'balance_payment', p_proof_document: payDocId,
   }));
 
-  const cashier = await login('cashier8@example.test');
+  // Cashier uploads official receipt and verifies balance payment
+  const balRcptDocId = ok(await cashier.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'cashier_receipt', p_filename: 'bal_cashier_receipt.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await cashier.storage.from('booking-documents').upload(balRcptDocId, pdf, { contentType: 'application/pdf' });
+  ok(await cashier.rpc('finalize_booking_document', { p_document: balRcptDocId, p_revision: revision, p_attestation: proof(balRcptDocId) }));
+  revision++;
+
   ok(await cashier.rpc('verify_booking_payment', {
-    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'RCP-BAL-001',
+    p_operation: randomUUID(), p_payment_id: payId, p_receipt_no: 'RCP-BAL-001', p_proof_document: balRcptDocId,
   }));
 
   // SM hands over to Back Office
@@ -144,6 +186,118 @@ try {
     p_status: 'passed', p_inspector: 'Inspector Saju', p_notes: 'All checks passed',
   });
   check(otherBranchPdi.error?.code === '42501', 'Cross-branch staff cannot record PDI');
+
+  // 2B. BO Stage 1 Finalisation & PDI Account Scoping Gate Tests
+  const prePdiRead = ok(await pdi.from('bookings').select('id').eq('id', id));
+  check(prePdiRead.length === 0, 'PDI account cannot view booking before PDI dispatch');
+
+  const prematurePdiDispatch = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'pdi',
+  });
+  check(
+    Boolean(prematurePdiDispatch.error && prematurePdiDispatch.error.message.includes('bo_stage1_finalisation_required')),
+    'PDI dispatch blocked until Back Office finalises Stage 1 details',
+  );
+
+  const soFinaliseAttempt = await so.rpc('bo_finalise_stage1', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_payload: {
+      customer_name: 'Unauth', rto_name: 'ERNAKULAM',
+      permanent_address: 'Addr', permanent_pin: '682033',
+      mobile_aadhaar: '9847013013', pan_no: 'AAGFK6328P',
+    },
+  });
+  check(soFinaliseAttempt.error?.code === '42501', 'SO rejected from bo_finalise_stage1');
+
+  const missingCtdmsInv = await bo.rpc('bo_finalise_stage1', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_payload: {
+      customer_name: 'BackOffice Prep Customer',
+      rto_name: 'ERNAKULAM',
+      permanent_address: 'Kalamassery Showroom Test Address',
+      permanent_pin: '682024',
+      mobile_aadhaar: '9847013013',
+      pan_no: 'AAGFK6328P',
+    },
+  });
+  check(
+    Boolean(missingCtdmsInv.error && missingCtdmsInv.error.message.includes('ctdms_invoice_no_required')),
+    'bo_finalise_stage1 rejects submission without CTDMS Invoice No.',
+  );
+
+  ok(await bo.rpc('bo_finalise_stage1', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_payload: {
+      customer_name: 'BackOffice Prep Customer',
+      relation_designation: 'S/o Rajan',
+      rto_name: 'ERNAKULAM',
+      permanent_address: 'Kalamassery Showroom Test Address',
+      permanent_pin: '682024',
+      temporary_same_as_permanent: true,
+      model: 'Innova HyCross',
+      suffix: 'ZX',
+      colour: 'Blackish Ageha',
+      mobile_aadhaar: '9847013013',
+      mobile_fastag: '9847013013',
+      email: 'bo@test.com',
+      pan_no: 'AAGFK6328P',
+      finance_source: 'customer',
+      hypothecation: 'Cash Purchase',
+      insurance_provider: 'nippon',
+      insurance_usage: 'private',
+      insurance_ncb: 'no',
+      nominee_name: 'Nominee One',
+      nominee_relation: 'Spouse',
+      delivery_date: '2027-02-10',
+      delivery_time: '11:00 AM',
+      discount_details: 'Nil',
+      ctdms_invoice_no: 'CTDMS-INV-2026-001',
+    },
+  }));
+  revision++;
+
+  const { rows: afterBoFin } = await pool.query(
+    'select ctdms_invoice_no from public.sales_submissions where booking_id = $1',
+    [id],
+  );
+  check(afterBoFin[0]?.ctdms_invoice_no === 'CTDMS-INV-2026-001', 'bo_finalise_stage1 persists CTDMS Invoice No.');
+
+  ok(await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'pdi',
+  }));
+  revision++;
+
+  const postPdiRead = ok(await pdi.from('bookings').select('id').eq('id', id));
+  check(postPdiRead.length === 1 && postPdiRead[0].id === id, 'PDI account can view booking after BO Stage 1 finalise & PDI dispatch');
+
+  const crossBranchPdiRead = ok(await pdiCrossBranch.from('bookings').select('id').eq('id', id));
+  check(crossBranchPdiRead.length === 0, 'Cross-branch PDI account remains blocked from reading another branch booking');
+
+  const soPdiAttempt = await so.rpc('record_pdi_inspection', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_status: 'passed', p_inspector: 'Unauth', p_notes: 'No',
+  });
+  check(soPdiAttempt.error?.code === '42501', 'SO rejected from record_pdi_inspection');
+
+  ok(await pdi.rpc('record_pdi_inspection', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_status: 'rework', p_inspector: 'PDI Yard Officer', p_notes: 'Minor polish + updated delivery readiness',
+    p_likely_delivery_date: '2027-02-15',
+  }));
+  revision++;
+
+  const { rows: afterPdiRows } = await pool.query(
+    `select b.data->>'likely_delivery_date' as del_date, s.tl_confirmed_delivery_date::text as sub_date
+     from public.bookings b left join public.sales_submissions s on s.booking_id = b.id where b.id = $1`,
+    [id],
+  );
+  check(afterPdiRows[0].del_date === '2027-02-15', 'PDI editable delivery date synced to booking dossier');
 
   // 3. PDI Verification Tests
   // Invalid PDI status fails
@@ -228,7 +382,24 @@ try {
   const stillNoAcc = ok(await acc.from('bookings').select('id').eq('id', id));
   check(stillNoAcc.length === 0, 'Accounts still cannot view booking');
 
-  // BO dispatches to Accounts
+  // BO cannot dispatch to Accounts before Insurance policy is issued (Rule D-16)
+  const prematureAcc = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
+  });
+  check(prematureAcc.error?.code === '22023', 'Rule D-16 enforced: Accounts dispatch blocked before insurance');
+
+  // Insurance desk issues policy first
+  ok(await ins.rpc('record_insurance_policy', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_company_name: 'ICICI Lombard General Insurance',
+    p_policy_number: 'POL-BO-PREP-01',
+    p_policy_type: 'comprehensive_1_3',
+    p_idv: 1850000,
+    p_premium: 46250,
+  }));
+  revision++;
+
+  // BO dispatches to Accounts now that Insurance is issued
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'accounts',
   }));
@@ -285,5 +456,8 @@ try {
 
   console.log(`Passed ${checks} Back Office preparation, PDI, VAHAN, statutory signatures, and dispatch checks.`);
 } finally {
+  await pool.query(
+    "delete from public.memberships where staff_id='d3000000-0000-0000-0000-000000000011' and branch_id='d1000000-0000-0000-0000-000000000001' and role='PDI'",
+  ).catch(() => {});
   await pool.end();
 }

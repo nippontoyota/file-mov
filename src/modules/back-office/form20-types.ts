@@ -1,5 +1,30 @@
 import type { BookingData } from '@/modules/bookings/fields';
 
+export const FORM20_OWNERSHIP_OPTIONS = [
+  'INDIVIDUAL',
+  'FIRM',
+  'MULTIPLE OWNER',
+  'EDUCATIONAL INSTITUTE',
+  'GOVERNMENT UNDERTAKING',
+  'STATE GOVERNMENT',
+  'CENTRAL GOVERNMENT',
+  'LOCAL AUTHORITY',
+  'AUTONOMOUS BODY',
+  'CHARITABLE TRUST',
+  'DRIVING TRAINING SCHOOL',
+  'DIVYANGJAN',
+  'POLICE DEPARTMENT',
+  'STATE TRANSPORT CORP',
+  'OTHERS',
+] as const;
+
+export function normalizeOwnershipType(value?: string | null): string {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return 'INDIVIDUAL';
+  const stripped = trimmed.replace(/^\d+\s*(?:\([a-z0-9]+\))?\s*[.)\-:]\s*/i, '').trim();
+  return stripped || 'INDIVIDUAL';
+}
+
 export interface Form20Data {
   // Page 1
   licensing_authority: string;
@@ -8,7 +33,7 @@ export interface Form20Data {
   age: string;
   permanent_address: string;
   temporary_address: string;
-  ownership_type: string; // 1 to 15 (e.g. "9. INDIVIDUAL")
+  ownership_type: string; // e.g. "INDIVIDUAL"
 
   // Page 2
   duration_of_stay: string;
@@ -224,7 +249,7 @@ export function getDefaultForm20Data(
     age: '38',
     permanent_address: fullAddress,
     temporary_address: '',
-    ownership_type: '9. INDIVIDUAL',
+    ownership_type: 'INDIVIDUAL',
 
     duration_of_stay: '12 Years',
     mobile_number: data.contact_person || '',
@@ -289,6 +314,7 @@ export function getDefaultForm20Data(
   return {
     ...base,
     ...savedForm20,
+    ownership_type: normalizeOwnershipType(savedForm20.ownership_type ?? base.ownership_type),
     vehicle_condition: {
       ...base.vehicle_condition,
       ...(savedForm20.vehicle_condition || {}),
