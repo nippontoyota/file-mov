@@ -8,6 +8,7 @@ import { safeError, textField, uuid } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 import { EXTERNAL_INSURANCE_REASONS } from './constants';
+import { notifyAssignedSoStage } from '@/modules/notifications/so-whatsapp';
 
 const VALID_EXTERNAL_REASONS = new Set<string>(EXTERNAL_INSURANCE_REASONS.map(r => r.value));
 
@@ -116,6 +117,8 @@ export async function recordExternalInsuranceAction(
     }
     return { error: safeError(result.error) };
   }
+
+  await notifyAssignedSoStage({ client, bookingId: id, stage: 'insurance_done' });
 
   revalidatePath('/insurance');
   revalidatePath(`/insurance/${id}`);

@@ -8,6 +8,7 @@ import { requiredBookingFields } from '@/modules/bookings/documents';
 import { BookingFields, type BookingGroupName } from './booking-fields';
 import { ChangeVehicleModal } from './change-vehicle-modal';
 import type { BookingSuggestions } from '@/modules/bookings/options';
+import type { SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
 import styles from './booking.module.css';
 
 type Scope = { id: string; label: string };
@@ -53,6 +54,7 @@ export function DraftEditor({
   canRequestVehicleChange = false,
   hasPendingVehicleChange = false,
   obfPreviewSlot,
+  discountMatrices,
 }: {
   data?: BookingData;
   id?: string;
@@ -65,6 +67,7 @@ export function DraftEditor({
   canRequestVehicleChange?: boolean;
   hasPendingVehicleChange?: boolean;
   obfPreviewSlot?: ReactNode;
+  discountMatrices?: readonly SmMonthlyMatrixRow[];
 }) {
   const hasMissingRequired = Boolean(
     id &&
@@ -95,6 +98,7 @@ export function DraftEditor({
             suggestions={suggestions}
             groups={BOOKING_DETAILS_GROUPS}
             highlightMissing={highlightMissing}
+            discountMatrices={discountMatrices}
           />
         </ActionForm>
       </div>
@@ -152,6 +156,7 @@ export function DraftEditor({
           editable={false}
           suggestions={suggestions}
           groups={BOOKING_DETAILS_GROUPS}
+          discountMatrices={discountMatrices}
         />
       ) : (
         <ActionForm action={saveBooking} label="Save Booking Details" centerSubmit>
@@ -192,6 +197,7 @@ export function DealDiscountEditor({
   scopes,
   editable = true,
   suggestions = {},
+  discountMatrices,
 }: {
   data?: BookingData;
   id: string;
@@ -199,6 +205,7 @@ export function DealDiscountEditor({
   scopes: Scope[];
   editable?: boolean;
   suggestions?: BookingSuggestions;
+  discountMatrices?: readonly SmMonthlyMatrixRow[];
 }) {
   const hasDealValues = Boolean(
     data.purchase_mode ||
@@ -272,6 +279,7 @@ export function DealDiscountEditor({
           suggestions={suggestions}
           groups={DEAL_DISCOUNT_GROUPS}
           hideGroupHeading
+          discountMatrices={discountMatrices}
         />
       ) : (
         <ActionForm action={saveBooking} label="Save Deal & Discount" centerSubmit>
@@ -286,6 +294,7 @@ export function DealDiscountEditor({
             suggestions={suggestions}
             groups={DEAL_DISCOUNT_GROUPS}
             hideGroupHeading
+            discountMatrices={discountMatrices}
           />
         </ActionForm>
       )}

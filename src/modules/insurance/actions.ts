@@ -7,6 +7,7 @@ import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 import { FIXED_INSURANCE_COMPANY } from './constants';
+import { notifyAssignedSoStage } from '@/modules/notifications/so-whatsapp';
 
 function revalidateInsuranceScopes(bookingId: string) {
   revalidatePath('/bookings');
@@ -162,6 +163,10 @@ async function submitInsurancePolicy(form: FormData, complete: boolean): Promise
 
   if (result.error) return { error: safeError(result.error) };
 
+  if (complete) {
+    await notifyAssignedSoStage({ client, bookingId: id, stage: 'insurance_done' });
+  }
+
   revalidateInsuranceScopes(id);
   return {
     success: complete
@@ -199,6 +204,8 @@ export async function returnInsuranceToBo(input: {
   if (result.error) {
     return { ok: false, error: safeError(result.error) };
   }
+
+  await notifyAssignedSoStage({ client, bookingId, stage: 'insurance_done' });
 
   revalidateInsuranceScopes(bookingId);
   return { ok: true, message: 'Policy issued and file returned to Back Office.' };

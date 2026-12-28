@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { ActionForm } from '@/components/action-form';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
@@ -9,17 +9,14 @@ import {
   recordVehicleInvoice,
   recordFastagIssuance,
   recordRoadTaxPayment,
+  returnAccountsTallyFastagToBo,
   completeAccountsClearance,
 } from '@/modules/accounts/actions';
 import { recordFinancialClosure, recordFinalArchive } from '@/modules/delivery/actions';
 import type { Form20Data } from '@/modules/back-office/form20-types';
+import type { RegistrationStage2Data } from '@/modules/bookings/registration';
 import type { Json } from '@/lib/database.types';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
-import {
-  computeInvoiceAmounts,
-  INVOICE_TREATMENT_META,
-  normalizeInvoiceTreatment,
-} from '@/modules/bookings/discounts';
 import styles from './accounts-workbench.module.css';
 
 const FASTAG_BANK_PRESETS = [
@@ -28,6 +25,7 @@ const FASTAG_BANK_PRESETS = [
   'IDFC First Bank FASTag',
   'Kotak Mahindra Bank',
   'SBI FASTag',
+  'Axis Bank FASTag',
 ];
 
 const ARCHIVE_CHECK_ITEMS = [
@@ -48,10 +46,17 @@ export interface AccountsRecordData {
   tcs_amount?: number | string | null;
   total_invoice_amount?: number | string | null;
   invoice_document_id?: string | null;
+  tally_voucher_no?: string | null;
+  tally_entry_date?: string | null;
+  tally_narration?: string | null;
   fastag_tag_id?: string | null;
   fastag_bank?: string | null;
   fastag_security_deposit?: number | string | null;
   fastag_wallet_balance?: number | string | null;
+  fastag_mobile?: string | null;
+  fastag_portal_ref?: string | null;
+  fastag_remarks?: string | null;
+  fastag_document_id?: string | null;
   road_tax_receipt_no?: string | null;
   road_tax_amount?: number | string | null;
   road_tax_payment_mode?: string | null;
@@ -89,7 +94,12 @@ interface AccountsWorkbenchProps {
   submission?: SubmissionInfo | null;
   prep: {
     accounts_dispatched_at?: string | null;
+    accounts_returned_at?: string | null;
+    vahan_docs_verified_at?: string | null;
+    road_tax_dispatched_at?: string | null;
     accounts_completed_at?: string | null;
+    vahan_app_no?: string | null;
+    vahan_entered_at?: string | null;
     form20_data?: Partial<Form20Data> | null;
   } | null;
   policy?: {
@@ -98,6 +108,7 @@ interface AccountsWorkbenchProps {
     policy_number?: string | null;
     policy_start_date?: string | null;
     policy_end_date?: string | null;
+    tally_ref?: string | null;
   } | null;
   accounts?: AccountsRecordData | null;
   accessories?: AccessoriesSummary | null;
@@ -108,9 +119,16 @@ interface AccountsWorkbenchProps {
     reference_no?: string;
     receipt_no?: string | null;
   } | null;
-  invoiceDoc?: { id: string; version?: number } | null;
-  roadTaxDoc?: { id: string; version?: number } | null;
+  invoiceDoc?: { id: string; version?: number; filename?: string } | null;
+  fastagDoc?: { id: string; version?: number; filename?: string } | null;
+  roadTaxDoc?: { id: string; version?: number; filename?: string } | null;
   policyDoc?: { id: string; version?: number } | null;
+  saleLetterDoc?: { id: string; version?: number } | null;
+  disclaimerDoc?: { id: string; version?: number } | null;
+  vahanAckDoc?: { id: string; version?: number } | null;
+  form20Doc?: { id: string; version?: number } | null;
+  aadhaarDoc?: { id: string } | null;
+  panDoc?: { id: string } | null;
   asParam?: string;
   splitMode?: boolean;
 }
@@ -136,7 +154,81 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-type StepKey = 'verify' | 'invoice' | 'fastag' | 'tax' | 'closure';
+function FileUploadButtonField({
+  inputName,
+  title,
+  emptyHint,
+  selectedFileName,
+  onFileChange,
+  existingDoc,
+  previewLabel,
+  previewTitle,
+  previewSubtitle,
+}: {
+  inputName: string;
+  title: string;
+  emptyHint: string;
+  selectedFileName: string;
+  onFileChange: (fileName: string) => void;
+  existingDoc?: { id: string; version?: number; filename?: string } | null;
+  previewLabel: string;
+  previewTitle: string;
+  previewSubtitle: string;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const hasFile = Boolean(selectedFileName || existingDoc?.id);
+
+  return (
+    <div className={`${styles.uploadSlot} ${hasFile ? styles.uploadSlotDone : ''}`}>
+      <input
+        ref={inputRef}
+        name={inputName}
+        type="file"
+        accept=".pdf,image/jpeg,.jpg,.jpeg"
+        aria-label={title}
+        style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files?.[0];
+          onFileChange(f ? f.name : '');
+        }}
+      />
+      <div className={styles.uploadSlotInfo}>
+        <span className={styles.uploadSlotTitle}>{title}</span>
+        <span className={styles.uploadSlotMeta}>
+          {selectedFileName
+            ? `Selected: ${selectedFileName} (ready to upload on save)`
+            : existingDoc?.id
+            ? `Uploaded: ${existingDoc.filename || 'Document'}${existingDoc.version ? ` · v${existingDoc.version}` : ''}`
+            : emptyHint}
+        </span>
+      </div>
+      <div className={styles.uploadSlotActions}>
+        {existingDoc && (
+          <DocumentPreviewModal
+            documentId={existingDoc.id}
+            label={previewLabel}
+            title={previewTitle}
+            subtitle={previewSubtitle}
+          />
+        )}
+        <button
+          type="button"
+          className={`${styles.uploadBtn} ${hasFile ? styles.uploadBtnDone : ''}`}
+          onClick={() => inputRef.current?.click()}
+        >
+          {selectedFileName
+            ? 'Change File'
+            : existingDoc?.id
+            ? 'Replace (PDF / JPEG)'
+            : 'Upload File (PDF / JPEG)'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type Stage1StepKey = 'invoice' | 'fastag';
+type PostBoStepKey = 'tax' | 'closure';
 
 export function AccountsWorkbench({
   bookingId,
@@ -150,62 +242,104 @@ export function AccountsWorkbench({
   accounts,
   accessories,
   delivery,
-  advancePayment,
   invoiceDoc,
+  fastagDoc,
   roadTaxDoc,
-  policyDoc,
   asParam = '',
-  splitMode = false,
 }: AccountsWorkbenchProps) {
   const parsed = bookingData(bookingDataRaw);
   const f20 = (prep?.form20_data ?? null) as Partial<Form20Data> | null;
+  const s2 = (submission?.registration_stage2_data ?? null) as Partial<RegistrationStage2Data> | null;
 
   const hasInsurance = policy?.status === 'issued';
+  const hasTallyNumber = Boolean(accounts?.tally_voucher_no?.trim());
+  const hasTallyInvoice = Boolean(accounts?.invoice_number?.trim());
+  const hasTallyForm = Boolean(invoiceDoc?.id);
+  const hasTallyFlow = hasTallyNumber && hasTallyInvoice && hasTallyForm;
+
+  const hasFastagCompany = Boolean(accounts?.fastag_bank?.trim());
+  const hasFastagNo = Boolean(accounts?.fastag_tag_id?.trim());
+  const hasFastagReceipt = Boolean(fastagDoc?.id);
+  const hasFastagFlow = hasFastagCompany && hasFastagNo && hasFastagReceipt;
+
   const hasInvoice = Boolean(accounts?.invoice_number);
   const hasFastag = Boolean(accounts?.fastag_tag_id);
   const hasRoadTax = Boolean(accounts?.road_tax_receipt_no);
+  const isReturnedToBo = Boolean(prep?.accounts_returned_at);
+  const isRoadTaxUnlocked = Boolean(prep?.road_tax_dispatched_at || prep?.vahan_docs_verified_at || hasRoadTax);
+  const readyToReturnToBo = hasTallyFlow && hasFastagFlow;
   const isCleared = Boolean(prep?.accounts_completed_at || accounts?.status === 'cleared');
   const isFinancialClosed = Boolean(delivery?.financial_closure_at);
   const isReturnedBySecurity = Boolean(delivery?.security_file_returned_at);
   const isArchived = Boolean(delivery?.archived_at || bookingState === 'archived');
+  const showPostBoStage = Boolean(
+    isRoadTaxUnlocked || isCleared || isArchived || isReturnedBySecurity || isFinancialClosed
+  );
 
-  const [step, setStep] = useState<StepKey>(() => {
-    if (isCleared && (isReturnedBySecurity || accessories?.status === 'forwarded_bo' || isFinancialClosed)) {
-      return 'closure';
-    }
-    if (isCleared) return 'tax';
-    if (hasRoadTax) return 'tax';
-    if (hasFastag) return 'tax';
-    if (hasInvoice) return 'fastag';
-    return 'verify';
-  });
+  const [step, setStep] = useState<Stage1StepKey>(() => (hasTallyFlow ? 'fastag' : 'invoice'));
+  const [postStep, setPostStep] = useState<PostBoStepKey>(() =>
+    isCleared && (isReturnedBySecurity || accessories?.status === 'forwarded_bo' || isFinancialClosed)
+      ? 'closure'
+      : 'tax'
+  );
+  const [stage1Open, setStage1Open] = useState(() => !showPostBoStage);
+  const [prevShowPostBo, setPrevShowPostBo] = useState(showPostBoStage);
+  const postBoSectionRef = useRef<HTMLDivElement | null>(null);
+
+  if (showPostBoStage && !prevShowPostBo) {
+    setPrevShowPostBo(true);
+    setStage1Open(false);
+  } else if (!showPostBoStage && prevShowPostBo) {
+    setPrevShowPostBo(false);
+  }
+
+  useEffect(() => {
+    if (!showPostBoStage) return;
+    const timer = window.setTimeout(() => {
+      postBoSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 140);
+    return () => window.clearTimeout(timer);
+  }, [showPostBoStage]);
 
   const [prevRevision, setPrevRevision] = useState(revision);
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
+  const [selectedInvoiceFile, setSelectedInvoiceFile] = useState('');
+  const [selectedFastagFile, setSelectedFastagFile] = useState('');
+  const [selectedRoadTaxFile, setSelectedRoadTaxFile] = useState('');
+  const [refBarExpanded, setRefBarExpanded] = useState(false);
+  const [tallyDetailsOpen, setTallyDetailsOpen] = useState(false);
+  const [fastagDetailsOpen, setFastagDetailsOpen] = useState(false);
 
   if (revision !== prevRevision) {
     setPrevRevision(revision);
     setOperationId(crypto.randomUUID());
+    setSelectedInvoiceFile('');
+    setSelectedFastagFile('');
+    setSelectedRoadTaxFile('');
   }
 
-  const [checks, setChecks] = useState({
-    received: Boolean(prep?.accounts_dispatched_at || isCleared),
-    customerVehicle: Boolean(hasInvoice || isCleared),
-    insuranceVerified: Boolean(hasInsurance),
-  });
-
   const [fastagBank, setFastagBank] = useState(
-    () => accounts?.fastag_bank || 'ICICI Bank (NETC FASTag)'
+    () => accounts?.fastag_bank || ''
   );
+  const defaultExShowroom = accounts?.ex_showroom_amount
+    ? Number(accounts.ex_showroom_amount)
+    : s2?.ex_showroom && Number(s2.ex_showroom) > 0
+    ? Number(s2.ex_showroom)
+    : 0;
+  const defaultTcs = accounts?.tcs_amount != null
+    ? Number(accounts.tcs_amount)
+    : s2?.tcs != null && Number(s2.tcs) >= 0
+    ? Number(s2.tcs)
+    : 0;
   const [exShowroomVal, setExShowroomVal] = useState(
-    () => (accounts?.ex_showroom_amount ? String(accounts.ex_showroom_amount) : '')
+    () => (defaultExShowroom > 0 ? String(defaultExShowroom) : '')
   );
-  const [tcsVal, setTcsVal] = useState(
-    () => (accounts?.tcs_amount != null ? String(accounts.tcs_amount) : '0')
-  );
-  const [totalInvoiceVal, setTotalInvoiceVal] = useState(
-    () => (accounts?.total_invoice_amount ? String(accounts.total_invoice_amount) : '')
-  );
+  const [tcsVal, setTcsVal] = useState(() => String(defaultTcs));
+  const [totalInvoiceVal, setTotalInvoiceVal] = useState(() => {
+    if (accounts?.total_invoice_amount) return String(accounts.total_invoice_amount);
+    if (defaultExShowroom > 0) return String(defaultExShowroom + defaultTcs);
+    return '';
+  });
 
   const [archiveChecks, setArchiveChecks] = useState<Record<string, boolean>>({
     obf_signed: true,
@@ -219,97 +353,251 @@ export function AccountsWorkbench({
   const todayIso = new Date().toISOString().split('T')[0];
   const returnTo = `/accounts/${bookingId}?toast=clearance${asParam ? `&as=${encodeURIComponent(asParam)}` : ''}`;
 
+  const s1 = (submission?.registration_stage1_data ?? null) as Partial<{
+    customer_name: string;
+    mobile_aadhaar: string;
+    mobile_fastag: string;
+    rto_name: string;
+    pan_no: string;
+    permanent_address: string;
+    permanent_pin: string;
+    hypothecation: string;
+  }> | null;
   const chassisNo = f20?.chassis_no || allocationRef || '';
-  const engineNo = f20?.engine_no || '';
-  const fullName = f20?.full_name || parsed.customer_name || '';
-  const mobile = f20?.mobile_number || parsed.contact_person || '';
-  const panNumber = f20?.pan_number || '';
-  const address = f20?.permanent_address || parsed.communication_address || '';
-  const financier = f20?.agreement_type && f20.agreement_type !== 'none' ? (f20.financier_name || '') : '';
+  const engineNo = f20?.engine_no || submission?.engine_no || '';
+  const fullName = s1?.customer_name || f20?.full_name || parsed.customer_name || '';
+  const mobile = s1?.mobile_aadhaar || f20?.mobile_number || parsed.mobile || parsed.contact_person || '';
+  const fastagMobileDefault = accounts?.fastag_mobile || s1?.mobile_fastag || mobile;
+  const panNumber = s1?.pan_no || f20?.pan_number || '';
+  const address =
+    (s1?.permanent_address
+      ? [s1.permanent_address, s1.permanent_pin ? `PIN ${s1.permanent_pin}` : ''].filter(Boolean).join(', ')
+      : '') ||
+    f20?.permanent_address ||
+    parsed.communication_address ||
+    '';
+  const financier =
+    s1?.hypothecation ||
+    (f20?.agreement_type && f20.agreement_type !== 'none' ? (f20.financier_name || '') : '') ||
+    submission?.outer_finance_bank ||
+    '';
 
-  const allStep1Verified = checks.received && checks.customerVehicle && checks.insuranceVerified;
   const readyForClearance = hasInvoice && hasFastag && hasRoadTax;
   const accessoriesMarginMissing = Boolean(accessories?.bill_number && !accessories?.margin_signed);
 
-  const tabs: Array<{ key: StepKey; num: string; label: string; done: boolean }> = [
-    { key: 'verify', num: '01', label: 'Verify', done: allStep1Verified },
-    { key: 'invoice', num: '02', label: 'Invoice', done: hasInvoice },
-    { key: 'fastag', num: '03', label: 'FASTag', done: hasFastag },
-    { key: 'tax', num: '04', label: 'Road Tax & Clear', done: isCleared },
-    { key: 'closure', num: '05', label: 'Closure & Archive', done: isArchived },
+  const stage1Tabs: Array<{ key: Stage1StepKey; num: string; label: string; done: boolean; toneClass: string }> = [
+    { key: 'invoice', num: '01', label: 'Tally', done: hasTallyFlow, toneClass: styles.toneIndigo },
+    { key: 'fastag', num: '02', label: 'FASTag', done: hasFastagFlow, toneClass: styles.toneTeal },
   ];
+
+  const postBoTabs: Array<{ key: PostBoStepKey; num: string; label: string; done: boolean; toneClass: string }> = [
+    { key: 'tax', num: '03', label: 'Road Tax', done: isCleared, toneClass: styles.toneAmber },
+    { key: 'closure', num: '04', label: 'Registration', done: isArchived, toneClass: styles.toneViolet },
+  ];
+
+  const renderToggleBar = <T extends string>(
+    items: Array<{ key: T; num: string; label: string; done: boolean; toneClass: string }>,
+    activeKey: T,
+    onSelect: (k: T) => void,
+    layoutPrefix: string,
+    ariaLabel: string,
+  ) => (
+    <div className={styles.stepTabs} role="tablist" aria-label={ariaLabel}>
+      {items.map(t => (
+        <button
+          key={t.key}
+          type="button"
+          role="tab"
+          aria-selected={activeKey === t.key}
+          className={`${styles.stepTabBtn} ${t.toneClass} ${activeKey === t.key ? styles.stepTabBtnActive : ''}`}
+          onClick={() => onSelect(t.key)}
+        >
+          {activeKey === t.key && (
+            <motion.span
+              layoutId={`${layoutPrefix}-${bookingId}`}
+              className={styles.stepTabPill}
+              transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.68 }}
+              aria-hidden="true"
+            />
+          )}
+          <span className={styles.stepTabLabel}>
+            <span className={`${styles.stepNum} ${t.done ? styles.stepNumDone : ''}`}>{t.num}</span>
+            <span>{t.label}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const primaryCopyRefs = [
+    { label: 'Customer', value: fullName },
+    { label: 'VIN', value: chassisNo },
+    { label: 'VAHAN App', value: prep?.vahan_app_no || '' },
+    { label: 'CTDMS Inv', value: submission?.ctdms_invoice_no || '' },
+    { label: 'Policy', value: policy?.policy_number || '' },
+  ].filter(item => Boolean(item.value && item.value.trim()));
+
+  const extendedCopyRefs = [
+    { label: 'Engine', value: engineNo },
+    { label: 'FASTag Mob', value: fastagMobileDefault },
+    { label: 'PAN', value: panNumber },
+    { label: 'Financier', value: financier },
+    { label: 'RTO', value: s1?.rto_name || '' },
+    { label: 'Tally No.', value: accounts?.tally_voucher_no || '' },
+    { label: 'Address', value: address },
+  ].filter(item => Boolean(item.value && item.value.trim()));
+
+  const returnChecklist = [
+    { done: hasTallyNumber, text: '1. Tally No.' },
+    { done: hasTallyInvoice, text: '2. Tally Inv' },
+    { done: hasTallyForm, text: '3. Tally Form' },
+    { done: hasFastagCompany, text: '4. FASTag Co.' },
+    { done: hasFastagNo, text: '5. FASTag No.' },
+    { done: hasFastagReceipt, text: '6. FASTag Slip' },
+  ];
+
+  const renderReturnToBoCard = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px', padding: '2px 0' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+        <h3 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, color: '#0f172a' }}>
+          Send Tally Form &amp; FASTag Receipt Back to BO
+        </h3>
+        {isReturnedToBo && <span className={styles.cardHint}>Returned to Back Office</span>}
+      </div>
+
+      <div className={styles.refCopyChips} style={{ justifyContent: 'center' }}>
+        {returnChecklist.map(item => (
+          <span
+            key={item.text}
+            className={`${styles.stepNum} ${item.done ? styles.stepNumDone : ''}`}
+            style={{ padding: '4px 10px', height: 'auto' }}
+          >
+            {item.done ? `✓ ${item.text}` : item.text}
+          </span>
+        ))}
+      </div>
+
+      {isReturnedToBo ? (
+        <div className={styles.issuedSummaryBanner} style={{ width: '100%' }}>
+          <div className={styles.issuedSummaryText}>
+            <strong>Returned to Back Office ✓</strong>
+            <small>
+              {showPostBoStage
+                ? 'BO VAHAN verification completed — proceed to Road Tax below.'
+                : 'Tally form and FASTag slip sent to BO. Road Tax will appear below once BO completes VAHAN verification.'}
+            </small>
+          </div>
+        </div>
+      ) : (
+        <div className={styles.formSubmitWrap} style={{ width: '100%' }}>
+          <ActionForm
+            action={returnAccountsTallyFastagToBo}
+            label="Send Back to BO ✓"
+            centerSubmit
+            disabled={!readyToReturnToBo}
+            disabledReason="Complete all 6 items above first."
+          >
+            <input type="hidden" name="operation" value={operationId} />
+            <input type="hidden" name="booking" value={bookingId} />
+            <input type="hidden" name="revision" value={revision} />
+            <input type="hidden" name="as_role" value={asParam} />
+          </ActionForm>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={`${styles.wrap} ${splitMode ? styles.wrapSplit : ''}`}>
-        {/* Top Segmented Stepper + Status */}
-        <div className={styles.stepHeader}>
-          <div className={styles.stepTabs} role="tablist" aria-label="Accounts Workflow Steps">
-            {tabs.map(t => (
-              <button
-                key={t.key}
-                type="button"
-                role="tab"
-                aria-selected={step === t.key}
-                className={`${styles.stepTabBtn} ${step === t.key ? styles.stepTabBtnActive : ''}`}
-                onClick={() => setStep(t.key)}
-              >
-                {step === t.key && (
-                  <motion.span
-                    layoutId={`acc-step-pill-${bookingId}`}
-                    className={styles.stepTabPill}
-                    transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.68 }}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className={styles.stepTabLabel}>
-                  <span className={`${styles.stepNum} ${t.done ? styles.stepNumDone : ''}`}>{t.num}</span>
-                  <span>{t.label}</span>
-                </span>
-              </button>
-            ))}
+      <div className={styles.wrap}>
+        {/* Copy-Paste Reference Bar (shared across all stages) */}
+        {(primaryCopyRefs.length > 0 || extendedCopyRefs.length > 0) && (
+          <div className={styles.copyRefStrip}>
+            <div className={styles.copyRefTop}>
+              <div className={styles.refCopyChips}>
+                {primaryCopyRefs.map(item => (
+                  <span key={item.label} className={styles.refCopyChip}>
+                    <span className={styles.refCopyChipLabel}>{item.label}:</span>
+                    <span className={styles.refCopyChipVal}>{item.value}</span>
+                    <CopyButton value={item.value} label={item.label} />
+                  </span>
+                ))}
+              </div>
+              {extendedCopyRefs.length > 0 && (
+                <button
+                  type="button"
+                  className={styles.copyRefToggleBtn}
+                  aria-expanded={refBarExpanded}
+                  onClick={() => setRefBarExpanded(v => !v)}
+                >
+                  {refBarExpanded ? 'Hide Copy Refs ▲' : `All Copy Refs (${extendedCopyRefs.length}) ▼`}
+                </button>
+              )}
+            </div>
+            {refBarExpanded && extendedCopyRefs.length > 0 && (
+              <div className={styles.refCopyChips}>
+                {extendedCopyRefs.map(item => (
+                  <span key={item.label} className={styles.refCopyChip}>
+                    <span className={styles.refCopyChipLabel}>{item.label}:</span>
+                    <span className={styles.refCopyChipVal}>{item.value}</span>
+                    <CopyButton value={item.value} label={item.label} />
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
+        )}
 
-          {isArchived ? (
-            <span className={styles.statusBadgeIssued}>Archived</span>
-          ) : isCleared ? (
-            <span className={styles.statusBadgeIssued}>Accounts Cleared · Returned to BO</span>
-          ) : (
-            <span className={styles.statusBadgePending}>Pending Clearance</span>
-          )}
-        </div>
+        {/* Stage 1 Summary Bar when BO VAHAN Back-Flow is Complete */}
+        {showPostBoStage && (
+          <div className={styles.stageBar}>
+            <div className={styles.stageBarMeta}>
+              <strong>Stage 1 · Tally &amp; FASTag Completed ✓</strong>
+              <small>
+                {accounts?.tally_voucher_no ? `Tally #${accounts.tally_voucher_no}` : 'Tally saved'}
+                {accounts?.invoice_number ? ` · Inv #${accounts.invoice_number}` : ''}
+                {accounts?.fastag_tag_id ? ` · FASTag ${accounts.fastag_tag_id}` : ''}
+              </small>
+            </div>
+            <button
+              type="button"
+              className={styles.copyRefToggleBtn}
+              aria-expanded={stage1Open}
+              onClick={() => setStage1Open(v => !v)}
+            >
+              {stage1Open ? 'Collapse Tally & FASTag ▲' : 'Edit / View Tally & FASTag ▼'}
+            </button>
+          </div>
+        )}
 
-        <AnimatePresence mode="wait" initial={false}>
-          {/* STEP 01: Verify Customer, Vehicle & Insurance (D-16) */}
-          {step === 'verify' && (
+        {stage1Open && (
+          <>
+            {renderReturnToBoCard()}
+
+            {/* Stage 1 Segmented Stepper (Tally & FASTag) */}
+            <div className={styles.stepHeader}>
+              {renderToggleBar(stage1Tabs, step, setStep, 'acc-step-pill', 'Accounts Stage 1 Steps')}
+
+              {!showPostBoStage && isReturnedToBo && (
+                <span className={styles.statusBadgeIssued}>Tally &amp; FASTag Returned to BO · Awaiting VAHAN</span>
+              )}
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+          {/* STEP 01: Job 1 — Tally Entry & Commercial Vehicle Tax Invoice */}
+          {step === 'invoice' && (
             <motion.div
-              key="step-verify"
+              key="step-invoice"
               className={styles.sectionStack}
-              initial={{ opacity: 0, x: -12 }}
+              initial={{ opacity: 0, x: 12 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -10 }}
+              exit={{ opacity: 0, x: 10 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             >
-              {/* Rule D-16 Insurance Status Banner */}
-              {hasInsurance ? (
-                <div className={styles.issuedSummaryBanner}>
-                  <div className={styles.issuedSummaryText}>
-                    <strong>Insurance Verified · Policy #{policy?.policy_number}</strong>
-                    <small>{policy?.company_name} (Invoicing unlocked)</small>
-                  </div>
-                  {policyDoc && (
-                    <DocumentPreviewModal
-                      documentId={policyDoc.id}
-                      label="View Policy"
-                      title="Motor Insurance Policy Certificate"
-                      subtitle={`Policy #${policy?.policy_number || ''}`}
-                    />
-                  )}
-                </div>
-              ) : (
+              {!hasInsurance && (
                 <div
                   style={{
-                    padding: '12px 16px',
+                    padding: '10px 14px',
                     background: '#fef2f2',
                     border: '1px solid #fecaca',
                     borderRadius: '10px',
@@ -321,137 +609,14 @@ export function AccountsWorkbench({
                 </div>
               )}
 
-              <div className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <h3>Customer, Vehicle &amp; Payment Summary</h3>
-                  {!splitMode && <span className={styles.cardHint}>Copy values for external billing, FASTag &amp; Kerala e-Treasury</span>}
-                </div>
-
-                <div className={styles.kvGrid}>
-                  <div className={styles.kvBox}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>Customer Name</span>
-                      <CopyButton value={fullName} label="Customer Name" />
-                    </div>
-                    <span className={styles.kvValue}>{fullName || 'Not entered'}</span>
-                  </div>
-
-                  <div className={styles.kvBox}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>Chassis / VIN</span>
-                      <CopyButton value={chassisNo} label="Chassis No" />
-                    </div>
-                    <span className={`${styles.kvValue} ${styles.kvValueMono}`}>{chassisNo || 'Not entered'}</span>
-                  </div>
-
-                  <div className={styles.kvBox}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>Engine No.</span>
-                      <CopyButton value={engineNo} label="Engine No" />
-                    </div>
-                    <span className={`${styles.kvValue} ${styles.kvValueMono}`}>{engineNo || 'Not entered'}</span>
-                  </div>
-
-                  <div className={styles.kvBox}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>PAN / Mobile</span>
-                      <CopyButton value={panNumber || mobile} label="PAN / Mobile" />
-                    </div>
-                    <span className={styles.kvValue}>
-                      {panNumber || 'No PAN'}{mobile ? ` · ${mobile}` : ''}
-                    </span>
-                  </div>
-
-                  <div className={`${styles.kvBox} ${styles.kvSpan2}`}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>Billing Address</span>
-                      <CopyButton value={address} label="Address" />
-                    </div>
-                    <span className={styles.kvValue}>{address || 'Not entered'}</span>
-                  </div>
-
-                  <div className={styles.kvBox}>
-                    <div className={styles.kvTop}>
-                      <span className={styles.kvLabel}>Finance / Hypothecation</span>
-                      <CopyButton value={financier} label="Financier" />
-                    </div>
-                    <span className={styles.kvValue}>
-                      {financier || (f20?.agreement_type === 'none' ? 'Direct / Cash' : 'Not entered')}
-                    </span>
-                  </div>
-
-                  <div className={styles.kvBox}>
-                    <span className={styles.kvLabel}>Booking Advance Paid</span>
-                    <span className={styles.kvValue}>
-                      {advancePayment
-                        ? `Rs. ${Number(advancePayment.amount || 0).toLocaleString('en-IN')}${advancePayment.receipt_no ? ` · #${advancePayment.receipt_no}` : ''}`
-                        : 'No advance payment recorded'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <h3>Receipt &amp; Pre-Billing Verification</h3>
-                </div>
-
-                <div className={styles.checkList}>
-                  <label className={`${styles.checkRow} ${checks.received ? styles.checkRowChecked : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={checks.received}
-                      onChange={e => setChecks(c => ({ ...c, received: e.target.checked }))}
-                    />
-                    <span>1. Received physical customer file from Back Office</span>
-                  </label>
-
-                  <label className={`${styles.checkRow} ${checks.customerVehicle ? styles.checkRowChecked : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={checks.customerVehicle}
-                      onChange={e => setChecks(c => ({ ...c, customerVehicle: e.target.checked }))}
-                    />
-                    <span>2. Verified finalized customer, chassis, and booking details</span>
-                  </label>
-
-                  <label className={`${styles.checkRow} ${checks.insuranceVerified ? styles.checkRowChecked : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={checks.insuranceVerified}
-                      onChange={e => setChecks(c => ({ ...c, insuranceVerified: e.target.checked }))}
-                    />
-                    <span>3. Confirmed issued motor insurance policy</span>
-                  </label>
-                </div>
-
-                <div className={styles.nextStepRow}>
-                  <button
-                    type="button"
-                    className={styles.primaryActionBtn}
-                    onClick={() => setStep('invoice')}
-                  >
-                    Proceed to Vehicle Invoice →
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {/* STEP 02: Commercial Vehicle Tax Invoice */}
-          {step === 'invoice' && (
-            <motion.div
-              key="step-invoice"
-              className={styles.sectionStack}
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 10 }}
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            >
               {hasInvoice && (
                 <div className={styles.issuedSummaryBanner}>
                   <div className={styles.issuedSummaryText}>
-                    <strong>Invoice #{accounts?.invoice_number}</strong>
+                    <strong>
+                      {accounts?.tally_voucher_no
+                        ? `Tally #${accounts.tally_voucher_no} · Invoice #${accounts?.invoice_number}`
+                        : `Invoice #${accounts?.invoice_number}`}
+                    </strong>
                     <small>
                       Ex-Showroom Rs. {Number(accounts?.ex_showroom_amount || 0).toLocaleString('en-IN')} · Total Rs.{' '}
                       {Number(accounts?.total_invoice_amount || 0).toLocaleString('en-IN')}
@@ -460,8 +625,8 @@ export function AccountsWorkbench({
                   {invoiceDoc && (
                     <DocumentPreviewModal
                       documentId={invoiceDoc.id}
-                      label={`View Invoice PDF${invoiceDoc.version ? ` (v${invoiceDoc.version})` : ''}`}
-                      title="Commercial Vehicle Tax Invoice"
+                      label={`View Tally / Invoice${invoiceDoc.version ? ` (v${invoiceDoc.version})` : ''}`}
+                      title="Tally Voucher / Commercial Tax Invoice"
                       subtitle={`Invoice #${accounts?.invoice_number || ''}`}
                     />
                   )}
@@ -470,58 +635,16 @@ export function AccountsWorkbench({
 
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3>Commercial Vehicle Invoice</h3>
-                  {!splitMode && <span className={styles.cardHint}>Requires active Insurance policy</span>}
+                  <h3>Job 1 · Tally &amp; Commercial Vehicle Invoice</h3>
                 </div>
-
-                {submission?.discount_verified_at && (() => {
-                  const smTot = Number(submission.approved_discount || 0);
-                  const treat = normalizeInvoiceTreatment(submission.discount_invoice_treatment);
-                  const inv = computeInvoiceAmounts(
-                    smTot,
-                    treat,
-                    submission.discount_invoice_deduction ?? undefined,
-                  );
-                  return (
-                    <div
-                      style={{
-                        marginBottom: '12px',
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        background: '#f8fafc',
-                        border: '1px solid #cbd5e1',
-                        fontSize: '12.5px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        gap: '10px',
-                        flexWrap: 'wrap',
-                        color: '#0f172a',
-                      }}
-                    >
-                      <span>
-                        <strong>SM Discount Directive:</strong>{' '}
-                        {INVOICE_TREATMENT_META[treat].label} — Deduct{' '}
-                        <strong style={{ color: '#047857' }}>
-                          Rs. {Math.round(inv.invoiceDeduction).toLocaleString('en-IN')}
-                        </strong>{' '}
-                        on Tax Invoice
-                        {inv.offInvoice > 0
-                          ? ` (Off-Invoice: Rs. ${Math.round(inv.offInvoice).toLocaleString('en-IN')})`
-                          : ''}
-                      </span>
-                      <span style={{ color: '#475569' }}>
-                        Approved Total: Rs. {Math.round(smTot).toLocaleString('en-IN')} (TKM Rs.{' '}
-                        {Math.round(Number(submission.sm_tkm_share || 0)).toLocaleString('en-IN')} · Nippon Rs.{' '}
-                        {Math.round(Number(submission.sm_nippon_share ?? smTot)).toLocaleString('en-IN')})
-                      </span>
-                    </div>
-                  );
-                })()}
 
                 <div className={styles.formSubmitWrap}>
                   <ActionForm
                     action={recordVehicleInvoice}
-                    label={hasInvoice ? 'Update Vehicle Invoice' : 'Save Vehicle Invoice'}
+                    label="Save Tally & Invoice"
+                    centerSubmit
+                    hideInlineSuccess
+                    hideSubmit={hasTallyFlow && !selectedInvoiceFile}
                     disabled={!hasInsurance}
                     disabledReason="Issue Insurance Policy before invoicing."
                   >
@@ -529,10 +652,22 @@ export function AccountsWorkbench({
                     <input type="hidden" name="booking" value={bookingId} />
                     <input type="hidden" name="revision" value={revision} />
                     <input type="hidden" name="return_to" value={returnTo} />
+                    <input type="hidden" name="as_role" value={asParam} />
 
                     <div className={styles.formGrid}>
                       <label className={styles.fieldLabel}>
-                        Commercial Invoice Number {submission?.ctdms_invoice_no ? `(CTDMS: ${submission.ctdms_invoice_no})` : ''}
+                        Tally Number *
+                        <input
+                          name="tally_voucher_no"
+                          required
+                          defaultValue={accounts?.tally_voucher_no || policy?.tally_ref || ''}
+                          placeholder="e.g. TLY-SALES-2026-0412"
+                          className={styles.inputControl}
+                        />
+                      </label>
+
+                      <label className={styles.fieldLabel}>
+                        Tally Invoice No. *
                         <input
                           name="invoice_number"
                           required
@@ -542,87 +677,123 @@ export function AccountsWorkbench({
                         />
                       </label>
 
-                      <label className={styles.fieldLabel}>
-                        Invoice Date
-                        <input
-                          name="invoice_date"
-                          type="date"
-                          required
-                          defaultValue={accounts?.invoice_date || todayIso}
-                          className={styles.inputControl}
-                        />
-                      </label>
+                      <FileUploadButtonField
+                        inputName="invoice_file"
+                        title="Tally Form (PDF or JPEG) *"
+                        emptyHint="PDF or JPEG up to 10 MB"
+                        selectedFileName={selectedInvoiceFile}
+                        onFileChange={setSelectedInvoiceFile}
+                        existingDoc={invoiceDoc}
+                        previewLabel="Preview"
+                        previewTitle="Tally Form / Commercial Tax Invoice"
+                        previewSubtitle={`Tally #${accounts?.tally_voucher_no || ''} · Inv #${accounts?.invoice_number || fullName || ''}`}
+                      />
 
-                      <label className={styles.fieldLabel}>
-                        Ex-Showroom Price (Rs.)
-                        <input
-                          name="ex_showroom_amount"
-                          type="number"
-                          min="1"
-                          step="1"
-                          required
-                          value={exShowroomVal}
-                          onChange={e => {
-                            const ex = e.target.value;
-                            setExShowroomVal(ex);
-                            const exN = Number(ex) || 0;
-                            const tcsN = Number(tcsVal) || 0;
-                            if (exN > 0) setTotalInvoiceVal(String(exN + tcsN));
-                          }}
-                          placeholder="e.g. 1850000"
-                          className={styles.inputControl}
-                        />
-                      </label>
+                      <div className={styles.collapseToggleRow}>
+                        <span className={styles.collapseToggleMeta}>
+                          Invoice Amounts &amp; Dates (Auto-filled)
+                          {totalInvoiceVal ? ` · Total Rs. ${Number(totalInvoiceVal).toLocaleString('en-IN')}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.copyRefToggleBtn}
+                          aria-expanded={tallyDetailsOpen}
+                          onClick={() => setTallyDetailsOpen(v => !v)}
+                        >
+                          {tallyDetailsOpen ? 'Hide ▲' : 'Edit Dates / Amounts ▼'}
+                        </button>
+                      </div>
 
-                      <label className={styles.fieldLabel}>
-                        TCS (Rs.)
-                        <input
-                          name="tcs_amount"
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={tcsVal}
-                          onChange={e => {
-                            const tcs = e.target.value;
-                            setTcsVal(tcs);
-                            const exN = Number(exShowroomVal) || 0;
-                            const tcsN = Number(tcs) || 0;
-                            if (exN > 0) setTotalInvoiceVal(String(exN + tcsN));
-                          }}
-                          placeholder="e.g. 18500"
-                          className={styles.inputControl}
-                        />
-                      </label>
+                      <div className={styles.subGrid} style={{ display: tallyDetailsOpen ? 'grid' : 'none' }}>
+                        <label className={styles.fieldLabel}>
+                          Tally Entry Date
+                          <input
+                            name="tally_entry_date"
+                            type="date"
+                            defaultValue={accounts?.tally_entry_date || accounts?.invoice_date || todayIso}
+                            className={styles.inputControl}
+                          />
+                        </label>
 
-                      <label className={styles.fieldLabel}>
-                        Total Invoice Amount (Rs.)
-                        <input
-                          name="total_invoice_amount"
-                          type="number"
-                          min="1"
-                          step="1"
-                          required
-                          value={totalInvoiceVal}
-                          onChange={e => setTotalInvoiceVal(e.target.value)}
-                          placeholder="e.g. 1868500"
-                          className={styles.inputControl}
-                        />
-                      </label>
+                        <label className={styles.fieldLabel}>
+                          Invoice Date
+                          <input
+                            name="invoice_date"
+                            type="date"
+                            defaultValue={accounts?.invoice_date || todayIso}
+                            className={styles.inputControl}
+                          />
+                        </label>
 
-                      <label className={styles.fieldLabel}>
-                        Upload Invoice PDF / JPEG
-                        <input
-                          name="invoice_file"
-                          type="file"
-                          accept=".pdf,image/jpeg"
-                          className={styles.fileInputControl}
-                        />
-                      </label>
+                        <label className={styles.fieldLabel}>
+                          Ex-Showroom Price (Rs.)
+                          <input
+                            name="ex_showroom_amount"
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={exShowroomVal}
+                            onChange={e => {
+                              const ex = e.target.value;
+                              setExShowroomVal(ex);
+                              const exN = Number(ex) || 0;
+                              const tcsN = Number(tcsVal) || 0;
+                              if (exN > 0) setTotalInvoiceVal(String(exN + tcsN));
+                            }}
+                            placeholder="e.g. 1850000"
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          TCS (Rs.)
+                          <input
+                            name="tcs_amount"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={tcsVal}
+                            onChange={e => {
+                              const tcs = e.target.value;
+                              setTcsVal(tcs);
+                              const exN = Number(exShowroomVal) || 0;
+                              const tcsN = Number(tcs) || 0;
+                              if (exN > 0) setTotalInvoiceVal(String(exN + tcsN));
+                            }}
+                            placeholder="e.g. 18500"
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          Total Invoice Amount (Rs.)
+                          <input
+                            name="total_invoice_amount"
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={totalInvoiceVal}
+                            onChange={e => setTotalInvoiceVal(e.target.value)}
+                            placeholder="e.g. 1868500"
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          Tally Narration / Notes (Optional)
+                          <input
+                            name="tally_narration"
+                            defaultValue={accounts?.tally_narration || ''}
+                            placeholder="e.g. Vehicle sales voucher posted"
+                            className={styles.inputControl}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </ActionForm>
                 </div>
 
-                {hasInvoice && (
+                {hasTallyFlow && (
                   <div className={styles.nextStepRow}>
                     <button
                       type="button"
@@ -637,7 +808,7 @@ export function AccountsWorkbench({
             </motion.div>
           )}
 
-          {/* STEP 03: FASTag Issuance (No Cashier dependency) */}
+          {/* STEP 03: Job 2 — FASTag Issuance (No Cashier dependency) */}
           {step === 'fastag' && (
             <motion.div
               key="step-fastag"
@@ -652,43 +823,50 @@ export function AccountsWorkbench({
                   <div className={styles.issuedSummaryText}>
                     <strong>FASTag Issued · {accounts?.fastag_tag_id}</strong>
                     <small>
-                      {accounts?.fastag_bank} · Deposit Rs. {Number(accounts?.fastag_security_deposit || 0)} · Wallet Rs.{' '}
+                      {accounts?.fastag_bank}
+                      {accounts?.fastag_mobile ? ` · Mob: ${accounts.fastag_mobile}` : ''} · Deposit Rs.{' '}
+                      {Number(accounts?.fastag_security_deposit || 0)} · Wallet Rs.{' '}
                       {Number(accounts?.fastag_wallet_balance || 0)}
                     </small>
                   </div>
+                  {fastagDoc && (
+                    <DocumentPreviewModal
+                      documentId={fastagDoc.id}
+                      label={`View FASTag Slip${fastagDoc.version ? ` (v${fastagDoc.version})` : ''}`}
+                      title="FASTag Issuance Slip / Receipt"
+                      subtitle={`Tag ${accounts?.fastag_tag_id || ''}`}
+                    />
+                  )}
                 </div>
               )}
 
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3>FASTag Issuance</h3>
-                  {!splitMode && <span className={styles.cardHint}>Assign NETC RFID tag ID and issuing bank</span>}
+                  <h3>Job 2 · FASTag Issuance</h3>
+                  {s2?.fastag && Number(s2.fastag) > 0 && (
+                    <span className={styles.cardHint}>
+                      Ledger Fee: Rs. {Number(s2.fastag).toLocaleString('en-IN')}
+                    </span>
+                  )}
                 </div>
 
                 <div className={styles.formSubmitWrap}>
                   <ActionForm
                     action={recordFastagIssuance}
-                    label={hasFastag ? 'Update FASTag Issuance' : 'Save FASTag Issuance'}
+                    label="Save FASTag Issuance"
+                    centerSubmit
+                    hideInlineSuccess
+                    hideSubmit={hasFastagFlow && !selectedFastagFile}
                   >
                     <input type="hidden" name="operation" value={operationId} />
                     <input type="hidden" name="booking" value={bookingId} />
                     <input type="hidden" name="revision" value={revision} />
                     <input type="hidden" name="return_to" value={returnTo} />
+                    <input type="hidden" name="as_role" value={asParam} />
 
                     <div className={styles.formGrid}>
-                      <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
-                        FASTag RFID Tag ID / Barcode
-                        <input
-                          name="fastag_tag_id"
-                          required
-                          defaultValue={accounts?.fastag_tag_id || ''}
-                          placeholder="e.g. 607417-TAG-849201"
-                          className={styles.inputControl}
-                        />
-                      </label>
-
                       <div className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
-                        <span>Issuing Bank</span>
+                        <span>FASTag Company *</span>
                         <div className={styles.insurerChips}>
                           {FASTAG_BANK_PRESETS.map(bank => (
                             <button
@@ -706,55 +884,136 @@ export function AccountsWorkbench({
                           required
                           value={fastagBank}
                           onChange={e => setFastagBank(e.target.value)}
-                          placeholder="Enter issuing bank"
+                          placeholder="Select company above or enter FASTag company name"
                           className={styles.inputControl}
                         />
                       </div>
 
-                      <label className={styles.fieldLabel}>
-                        Security Deposit (Rs.)
+                      <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
+                        FASTag No. *
                         <input
-                          name="fastag_security_deposit"
-                          type="number"
-                          min="0"
-                          step="1"
-                          defaultValue={accounts?.fastag_security_deposit != null ? Number(accounts.fastag_security_deposit) : 200}
+                          name="fastag_tag_id"
+                          required
+                          defaultValue={accounts?.fastag_tag_id || ''}
+                          placeholder="e.g. 607417-TAG-849201"
                           className={styles.inputControl}
                         />
                       </label>
 
-                      <label className={styles.fieldLabel}>
-                        Initial Wallet Balance (Rs.)
-                        <input
-                          name="fastag_wallet_balance"
-                          type="number"
-                          min="0"
-                          step="1"
-                          defaultValue={accounts?.fastag_wallet_balance != null ? Number(accounts.fastag_wallet_balance) : 300}
-                          className={styles.inputControl}
-                        />
-                      </label>
+                      <FileUploadButtonField
+                        inputName="fastag_file"
+                        title="FASTag Receipt (PDF or JPEG) *"
+                        emptyHint="PDF or JPEG up to 10 MB"
+                        selectedFileName={selectedFastagFile}
+                        onFileChange={setSelectedFastagFile}
+                        existingDoc={fastagDoc}
+                        previewLabel="Preview"
+                        previewTitle="FASTag Receipt"
+                        previewSubtitle={`Tag ${accounts?.fastag_tag_id || fullName || ''}`}
+                      />
+
+                      <div className={styles.collapseToggleRow}>
+                        <span className={styles.collapseToggleMeta}>
+                          Optional FASTag Details (Mobile, Deposit Rs. 200, Wallet Rs. 300)
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.copyRefToggleBtn}
+                          aria-expanded={fastagDetailsOpen}
+                          onClick={() => setFastagDetailsOpen(v => !v)}
+                        >
+                          {fastagDetailsOpen ? 'Hide ▲' : 'Edit Optional Details ▼'}
+                        </button>
+                      </div>
+
+                      <div className={styles.subGrid} style={{ display: fastagDetailsOpen ? 'grid' : 'none' }}>
+                        <label className={styles.fieldLabel}>
+                          Linked Customer Mobile (Optional)
+                          <input
+                            name="fastag_mobile"
+                            type="tel"
+                            defaultValue={fastagMobileDefault}
+                            placeholder="e.g. 9847013013"
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          Security Deposit (Rs.)
+                          <input
+                            name="fastag_security_deposit"
+                            type="number"
+                            min="0"
+                            step="1"
+                            defaultValue={accounts?.fastag_security_deposit != null ? Number(accounts.fastag_security_deposit) : 200}
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          Initial Wallet Balance (Rs.)
+                          <input
+                            name="fastag_wallet_balance"
+                            type="number"
+                            min="0"
+                            step="1"
+                            defaultValue={accounts?.fastag_wallet_balance != null ? Number(accounts.fastag_wallet_balance) : 300}
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={styles.fieldLabel}>
+                          Portal / Issuance Ref No. (Optional)
+                          <input
+                            name="fastag_portal_ref"
+                            defaultValue={accounts?.fastag_portal_ref || ''}
+                            placeholder="e.g. ICICI-FT-2609141"
+                            className={styles.inputControl}
+                          />
+                        </label>
+
+                        <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
+                          FASTag Remarks (Optional)
+                          <input
+                            name="fastag_remarks"
+                            defaultValue={accounts?.fastag_remarks || ''}
+                            placeholder="e.g. KYC matched & windshield tag activated"
+                            className={styles.inputControl}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </ActionForm>
                 </div>
 
-                {hasFastag && (
-                  <div className={styles.nextStepRow}>
-                    <button
-                      type="button"
-                      className={styles.primaryActionBtn}
-                      onClick={() => setStep('tax')}
-                    >
-                      Proceed to Road Tax &amp; Clearance →
-                    </button>
-                  </div>
-                )}
               </div>
             </motion.div>
           )}
+            </AnimatePresence>
+          </>
+        )}
 
-          {/* STEP 04: Road Tax Payment & Complete Accounts Clearance to BO */}
-          {step === 'tax' && (
+        {/* STAGE 2: Road Tax & Closure Toggle Set (Only after BO VAHAN Back-Flow completes; auto-scrolled here) */}
+        {showPostBoStage && (
+          <div ref={postBoSectionRef} className={styles.postBoSection}>
+            <div className={styles.postBoLabelRow}>
+              <span className={styles.postBoEyebrow}>Post-VAHAN Stage · Road Tax &amp; Registration</span>
+              {isArchived ? (
+                <span className={styles.statusBadgeIssued}>Archived</span>
+              ) : isCleared ? (
+                <span className={styles.statusBadgeIssued}>Accounts Cleared · Returned to BO</span>
+              ) : (
+                <span className={styles.statusBadgePending}>BO VAHAN Verified · Road Tax Due</span>
+              )}
+            </div>
+
+            <div className={styles.stepHeader}>
+              {renderToggleBar(postBoTabs, postStep, setPostStep, 'acc-post-pill', 'Road Tax and Registration Steps')}
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              {/* STEP 01: Road Tax Payment & Complete Accounts Clearance to BO */}
+              {postStep === 'tax' && (
             <motion.div
               key="step-tax"
               className={styles.sectionStack}
@@ -783,25 +1042,46 @@ export function AccountsWorkbench({
                 </div>
               )}
 
+              {!isRoadTaxUnlocked && (
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    background: '#fffbeb',
+                    border: '1px solid #fde68a',
+                    borderRadius: '10px',
+                    color: '#92400e',
+                    fontSize: '13px',
+                  }}
+                >
+                  <strong>Waiting on Back Office VAHAN Verification:</strong>{' '}
+                  {isReturnedToBo
+                    ? 'Tally & FASTag were returned to BO. Once BO checks the documents & values in the VAHAN portal and ticks the verification checkbox, Road Tax unlocks here.'
+                    : 'Upload Tally & FASTag and send back to BO first. BO will then verify VAHAN details and trigger Road Tax.'}
+                </div>
+              )}
+
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3>Kerala Road Tax Payment</h3>
-                  {!splitMode && <span className={styles.cardHint}>Record e-Treasury / VAHAN challan before returning file to BO</span>}
+                  <h3>VAHAN Road Tax Payment</h3>
                 </div>
 
                 <div className={styles.formSubmitWrap}>
                   <ActionForm
                     action={recordRoadTaxPayment}
-                    label={hasRoadTax ? 'Update Road Tax Receipt' : 'Save Road Tax Payment'}
+                    label={hasRoadTax ? 'Update Road Tax Reference & Receipt' : 'Save Road Tax Reference & Receipt'}
+                    centerSubmit
+                    disabled={!isRoadTaxUnlocked}
+                    disabledReason="Waiting for Back Office to tick the VAHAN verification checkbox."
                   >
                     <input type="hidden" name="operation" value={operationId} />
                     <input type="hidden" name="booking" value={bookingId} />
                     <input type="hidden" name="revision" value={revision} />
                     <input type="hidden" name="return_to" value={returnTo} />
+                    <input type="hidden" name="as_role" value={asParam} />
 
                     <div className={styles.formGrid}>
                       <label className={styles.fieldLabel}>
-                        e-Treasury / Receipt Number
+                        VAHAN / e-Treasury Road Tax Reference ID *
                         <input
                           name="road_tax_receipt_no"
                           required
@@ -812,14 +1092,20 @@ export function AccountsWorkbench({
                       </label>
 
                       <label className={styles.fieldLabel}>
-                        Road Tax Amount (Rs.)
+                        Road Tax Amount (Rs.) *
                         <input
                           name="road_tax_amount"
                           type="number"
                           min="1"
                           step="1"
                           required
-                          defaultValue={accounts?.road_tax_amount ? Number(accounts.road_tax_amount) : ''}
+                          defaultValue={
+                            accounts?.road_tax_amount
+                              ? Number(accounts.road_tax_amount)
+                              : s2?.road_tax && Number(s2.road_tax) > 0
+                              ? Number(s2.road_tax)
+                              : ''
+                          }
                           placeholder="e.g. 277500"
                           className={styles.inputControl}
                         />
@@ -833,14 +1119,16 @@ export function AccountsWorkbench({
                           className={styles.selectControl}
                         >
                           <option value="e_treasury_netbanking">e-Treasury Netbanking</option>
+                          <option value="vahan_challan">VAHAN e-Challan</option>
                           <option value="upi">UPI / QR</option>
                           <option value="rtgs_neft">RTGS / NEFT</option>
                           <option value="challan_cash">Bank Challan / Cash</option>
+                          <option value="dd">Demand Draft (DD)</option>
                         </select>
                       </label>
 
                       <label className={styles.fieldLabel}>
-                        Payment Date
+                        Payment Date *
                         <input
                           name="road_tax_paid_date"
                           type="date"
@@ -850,15 +1138,17 @@ export function AccountsWorkbench({
                         />
                       </label>
 
-                      <label className={`${styles.fieldLabel} ${styles.fieldSpan2}`}>
-                        Upload Road Tax Receipt (PDF / JPEG)
-                        <input
-                          name="road_tax_file"
-                          type="file"
-                          accept=".pdf,image/jpeg"
-                          className={styles.fileInputControl}
-                        />
-                      </label>
+                      <FileUploadButtonField
+                        inputName="road_tax_file"
+                        title="Road Tax Payment Receipt / Challan (PDF or JPEG) *"
+                        emptyHint="PDF or JPEG up to 10 MB"
+                        selectedFileName={selectedRoadTaxFile}
+                        onFileChange={setSelectedRoadTaxFile}
+                        existingDoc={roadTaxDoc}
+                        previewLabel="Preview"
+                        previewTitle="Kerala e-Treasury Road Tax Receipt"
+                        previewSubtitle={`Ref #${accounts?.road_tax_receipt_no || fullName || ''}`}
+                      />
                     </div>
                   </ActionForm>
                 </div>
@@ -887,6 +1177,7 @@ export function AccountsWorkbench({
                     <ActionForm
                       action={completeAccountsClearance}
                       label="Complete Accounts Clearance & Return to BO"
+                      centerSubmit
                       disabled={!readyForClearance}
                       disabledReason="Save Commercial Invoice, FASTag Issuance, and Road Tax first."
                     >
@@ -894,6 +1185,7 @@ export function AccountsWorkbench({
                       <input type="hidden" name="booking" value={bookingId} />
                       <input type="hidden" name="revision" value={revision} />
                       <input type="hidden" name="return_to" value={returnTo} />
+                      <input type="hidden" name="as_role" value={asParam} />
                     </ActionForm>
                   </div>
                 )}
@@ -901,8 +1193,8 @@ export function AccountsWorkbench({
             </motion.div>
           )}
 
-          {/* STEP 05: Post-Delivery Accessories Financial Closure & Final Archive */}
-          {step === 'closure' && (
+          {/* STEP 02: Post-Delivery Accessories Financial Closure & Final Archive */}
+          {postStep === 'closure' && (
             <motion.div
               key="step-closure"
               className={styles.sectionStack}
@@ -915,7 +1207,6 @@ export function AccountsWorkbench({
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <h3>Accessories Verification &amp; Financial Closure</h3>
-                  {!splitMode && <span className={styles.cardHint}>Verifies bills and routes file to Security for gate pass</span>}
                 </div>
 
                 {accessories && (
@@ -946,6 +1237,7 @@ export function AccountsWorkbench({
                     <ActionForm
                       action={recordFinancialClosure}
                       label="Complete Financial Closure & Send to Security"
+                      centerSubmit
                       disabled={!isCleared || accessoriesMarginMissing}
                       disabledReason={
                         !isCleared
@@ -973,7 +1265,6 @@ export function AccountsWorkbench({
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
                   <h3>Final Physical File Archive</h3>
-                  {!splitMode && <span className={styles.cardHint}>Records physical originals audit and archive rack location after Security return</span>}
                 </div>
 
                 {isArchived ? (
@@ -1005,6 +1296,7 @@ export function AccountsWorkbench({
                       <ActionForm
                         action={recordFinalArchive}
                         label="Confirm Physical Return & Archive File"
+                        centerSubmit
                         disabled={!isReturnedBySecurity}
                         disabledReason="Awaiting physical file return from Security post-delivery."
                       >
@@ -1028,7 +1320,9 @@ export function AccountsWorkbench({
               </div>
             </motion.div>
           )}
-        </AnimatePresence>
+            </AnimatePresence>
+          </div>
+        )}
       </div>
     </MotionConfig>
   );

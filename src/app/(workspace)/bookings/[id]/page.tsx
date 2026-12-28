@@ -31,6 +31,7 @@ import {
 import { requiredBookingFields } from '@/modules/bookings/documents';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { requireSales, bookingSuggestions } from '@/modules/bookings/session';
+import { fetchBranchDiscountCatalog } from '@/modules/bookings/discount-catalog.server';
 import { bookingData } from '@/modules/bookings/fields';
 import { uuid } from '@/lib/errors';
 import { DraftEditor, DealDiscountEditor } from '@/components/bookings/draft-editor';
@@ -45,6 +46,8 @@ import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import { VersionHistoryModal } from '@/components/bookings/version-history-modal';
 import { AdvancePaymentSection } from '@/components/bookings/advance-payment-section';
 import { SendToTLConfirm } from '@/components/bookings/send-to-tl-confirm';
+import { retrySoWhatsappAction } from '@/modules/notifications/actions';
+import { SO_WHATSAPP_STAGE_META } from '@/modules/notifications/templates';
 import { BookingSummaryCard } from '@/components/bookings/booking-summary-card';
 import { ChangeVehicleModal } from '@/components/bookings/change-vehicle-modal';
 import { HierarchicalPaymentTracker } from '@/components/bookings/hierarchical-payment-tracker';
@@ -107,6 +110,7 @@ export default async function Booking({
     payResult,
     returnAuditResult,
     vehicleChangesResult,
+    soWhatsappResult,
   ] = await Promise.all([
     session.client
       .from('bookings')
@@ -145,6 +149,11 @@ export default async function Booking({
       .eq('booking_id', id)
       .order('created_at', { ascending: false })
       .limit(5),
+    session.client
+      .from('so_whatsapp_notifications')
+      .select('id,stage,so_name,recipient_phone,message_preview,status,provider_message_id,error_message,sent_at,created_at')
+      .eq('booking_id', id)
+      .order('created_at', { ascending: true }),
   ]);
 
   if (result.error) throw new Error('Booking file unavailable');
@@ -310,9 +319,12 @@ export default async function Booking({
     'SO';
 
   const canFetchFinanceLedger = ledgerViewerRole === 'Finance' || ledgerViewerRole === 'Admin';
-  const financeLedgerResult = canFetchFinanceLedger
-    ? await session.client.from('finance_ledger_entries').select('*').eq('booking_id', id).maybeSingle()
-    : { data: null };
+  const [financeLedgerResult, discountMatrices] = await Promise.all([
+    canFetchFinanceLedger
+      ? session.client.from('finance_ledger_entries').select('*').eq('booking_id', id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    fetchBranchDiscountCatalog(session.client, b.branch_id),
+  ]);
 
   const scopedLedgerProps = scopeLedgerProps({
     viewerRole: ledgerViewerRole,
@@ -783,11 +795,29 @@ export default async function Booking({
           <div className={styles.boCard}>
             <h3>
               <span>Official RTO Registration &amp; HSRP</span>
-              <span className={prep?.rto_registration_no ? styles.badgePassed : accountsRecord?.road_tax_receipt_no ? styles.badgePending : styles.badgeRework}>
-                {prep?.rto_registration_no ? 'Registered' : accountsRecord?.road_tax_receipt_no ? 'Ready for Entry' : 'Pending Road Tax'}
+              <span
+                className={
+                  prep?.rto_registration_no || (data.registration_type === 'temporary' && accountsRecord?.road_tax_receipt_no)
+                    ? styles.badgePassed
+                    : accountsRecord?.road_tax_receipt_no
+                    ? styles.badgePending
+                    : styles.badgeRework
+                }
+              >
+                {prep?.rto_registration_no
+                  ? 'Registered'
+                  : data.registration_type === 'temporary' && accountsRecord?.road_tax_receipt_no
+                  ? 'Temp Reg · Completed'
+                  : accountsRecord?.road_tax_receipt_no
+                  ? 'Waiting Number Plate'
+                  : 'Pending Road Tax'}
               </span>
             </h3>
-            {prep?.rto_registration_no ? (
+            {data.registration_type === 'temporary' && accountsRecord?.road_tax_receipt_no && !prep?.rto_registration_no ? (
+              <div style={{ padding: '12px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', color: '#166534', fontSize: '13.5px', fontWeight: 600 }}>
+                Temporary Registration Completed on Road Tax Ref #{accountsRecord.road_tax_receipt_no}. No permanent number plate allocation required.
+              </div>
+            ) : prep?.rto_registration_no ? (
               <div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '12px', background: 'white', padding: '12px', border: '1px solid var(--line)', borderRadius: '6px' }}>
                   <div>
@@ -1747,6 +1777,7 @@ export default async function Booking({
             scopes={draftScopes}
             canRequestVehicleChange={Boolean(own) && b.state !== 'archived'}
             hasPendingVehicleChange={Boolean(pendingVehicleChange)}
+            discountMatrices={discountMatrices}
             obfPreviewSlot={
               <ObfPreviewModal booking={b} advancePayment={advancePayment} submission={submission.data} />
             }
@@ -1770,6 +1801,7 @@ export default async function Booking({
             editable
             suggestions={draftSuggestions}
             scopes={draftScopes}
+            discountMatrices={discountMatrices}
           />
           <AdvancePaymentSection
             bookingId={id}
@@ -2118,6 +2150,7 @@ export default async function Booking({
             customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
             verifiedPayments={verifiedRegPayments}
             accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+            discountMatrices={discountMatrices}
             asRole={asParam || (isSM ? 'sm' : 'so')}
           />
         </div>
@@ -2185,6 +2218,7 @@ export default async function Booking({
             customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
             verifiedPayments={verifiedRegPayments}
             accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+            discountMatrices={discountMatrices}
             asRole={asParam || (isSM ? 'sm' : 'so')}
           />
 
@@ -2252,11 +2286,89 @@ export default async function Booking({
                 customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
                 verifiedPayments={verifiedRegPayments}
                 accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+                discountMatrices={discountMatrices}
                 asRole={asParam || (isSM ? 'sm' : 'so')}
               />
             </>
           )}
           <FulfilmentTabs initialTab={defaultTab} overviewCards={overviewCards} tabs={tabs} />
+          {(soWhatsappResult.data || []).length > 0 && (
+            <div className={dossier.summaryCard} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700 }}>
+                    SO WhatsApp Updates (DoubleTick)
+                  </h2>
+                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                    Sent only to assigned SO ({b.so_name}) at milestone completion.
+                  </p>
+                </div>
+                <span className={styles.badgeBlue}>
+                  {(soWhatsappResult.data || []).length} {(soWhatsappResult.data || []).length === 1 ? 'Alert' : 'Alerts'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {(soWhatsappResult.data || []).map(item => {
+                  const meta = SO_WHATSAPP_STAGE_META[item.stage];
+                  const isOk = item.status === 'sent' || item.status === 'simulated';
+                  const canRetry = item.status === 'failed' || item.status === 'skipped_no_phone';
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '12px',
+                        flexWrap: 'wrap',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        background: isOk ? '#f8fafc' : '#fffbeb',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 280px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '13px', color: '#0f172a' }}>
+                            {meta?.label || item.stage}
+                          </strong>
+                          <span className={isOk ? styles.badgePassed : item.status === 'failed' ? styles.badgeRework : styles.badgePending}>
+                            {item.status === 'sent'
+                              ? 'Sent ✓'
+                              : item.status === 'simulated'
+                              ? 'Simulated (Dry Run)'
+                              : item.status === 'skipped_no_phone'
+                              ? 'No SO WhatsApp'
+                              : item.status}
+                          </span>
+                          {item.recipient_phone && (
+                            <span style={{ fontSize: '11.5px', fontFamily: 'monospace', color: '#475569' }}>
+                              {item.recipient_phone}
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: '12px', color: '#334155', lineHeight: 1.4 }}>
+                          {item.message_preview}
+                        </span>
+                        {item.error_message && item.status !== 'simulated' && (
+                          <span style={{ fontSize: '11.5px', color: '#b45309' }}>
+                            {item.error_message}
+                          </span>
+                        )}
+                      </div>
+                      {canRetry && (
+                        <ActionForm action={retrySoWhatsappAction} label="Retry WhatsApp" secondary>
+                          <input type="hidden" name="booking" value={id} />
+                          <input type="hidden" name="stage" value={item.stage} />
+                          <input type="hidden" name="as_role" value={asParam} />
+                        </ActionForm>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>

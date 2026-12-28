@@ -8,6 +8,8 @@ import { toast } from '@/components/toast';
 import { Form20InlineEditor } from './form20-inline-editor';
 import { BoExtraFormEditor } from './bo-extra-form-editor';
 import { BoStage1Editor } from './bo-stage1-editor';
+import { BoVahanApplicationPane } from './bo-vahan-application-pane';
+import { BoAccountsHandoffModal } from './bo-accounts-handoff-modal';
 import { dispatchBODepartment } from '@/modules/bookings/actions';
 import { saveBoAddedForms } from '@/modules/back-office/actions';
 import {
@@ -67,7 +69,7 @@ const DEPT_META: Record<DeptKey, { label: string; confirmDesc: string }> = {
   },
   accounts: {
     label: 'Accounts',
-    confirmDesc: 'Hand over this file to the Accounts desk for invoicing, road tax, and FASTag.',
+    confirmDesc: 'Send finalised details, KYC, Insurance Policy, VAHAN Application No., Sale Letter, and Customer Disclaimer to the Accounts desk for invoicing, road tax, and FASTag.',
   },
   accessories: {
     label: 'Accessories',
@@ -77,59 +79,20 @@ const DEPT_META: Record<DeptKey, { label: string; confirmDesc: string }> = {
 
 type DeptModalState =
   | { dept: DeptKey; mode: 'confirm'; error?: string }
-  | { dept: DeptKey; mode: 'blocked'; reason: string; actionStep?: 'stage1' | 'form20' }
+  | { dept: DeptKey; mode: 'blocked'; reason: string; actionStep?: 'stage1' | 'vahan' | 'form20' }
   | null;
 
-type TabKey = 'stage1' | 'forms';
+type TabKey = 'stage1' | 'vahan' | 'forms';
 type FormTemplateKey = 'hub' | BoFormKey;
 
-function normalizeTab(tab?: TabKey | 'pdi' | 'form20' | 'vahan' | 'dispatches'): TabKey {
-  if (tab === 'form20' || tab === 'forms') return 'forms';
-  return 'stage1';
+function shouldAutoExpandStage1(tab?: TabKey | 'pdi' | 'form20' | 'vahan' | 'dispatches', stage1Finalised?: boolean): boolean {
+  if (tab === 'stage1') return true;
+  if (!stage1Finalised) return true;
+  return false;
 }
 
-function AnimatedStepTick({ done, index }: { done: boolean; index: string }) {
-  return (
-    <span className={`${styles.stepIndex} ${done ? styles.stepIndexDone : ''}`}>
-      <AnimatePresence mode="wait" initial={false}>
-        {done ? (
-          <motion.svg
-            key="check"
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            initial={{ scale: 0.6, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            exit={{ scale: 0.6, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 24 }}
-          >
-            <motion.path
-              d="M5 13l4 4L19 7"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
-              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
-            />
-          </motion.svg>
-        ) : (
-          <motion.span
-            key="index"
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
-            transition={{ duration: 0.15 }}
-          >
-            {index}
-          </motion.span>
-        )}
-      </AnimatePresence>
-    </span>
-  );
+function shouldAutoExpandForms(tab?: TabKey | 'pdi' | 'form20' | 'vahan' | 'dispatches'): boolean {
+  return tab === 'forms';
 }
 
 export function BoWorkbenchSplit({
@@ -151,7 +114,13 @@ export function BoWorkbenchSplit({
   onSavedExtraForm,
 }: BoWorkbenchSplitProps) {
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
-  const [activeTab, setActiveTab] = useState<TabKey>(() => normalizeTab(initialTab));
+  const [stage1Open, setStage1Open] = useState<boolean>(() =>
+    shouldAutoExpandStage1(initialTab, Boolean(prep?.bo_stage1_finalised_at)),
+  );
+  const [formsOpen, setFormsOpen] = useState<boolean>(() =>
+    shouldAutoExpandForms(initialTab),
+  );
+  const [showCompletedRail, setShowCompletedRail] = useState(false);
   const [selectedForm, setSelectedForm] = useState<FormTemplateKey>(() => (initialTab === 'form20' ? 'form20' : 'hub'));
   const [deptModal, setDeptModal] = useState<DeptModalState>(null);
   const [isDispatching, startDispatchTransition] = useTransition();
@@ -189,6 +158,14 @@ export function BoWorkbenchSplit({
     return raw ? { id: String(raw.id), version: Number(raw.version) } : null;
   };
   const form20Doc = formDocByKey('form20');
+  const form21Doc = formDocByKey('form21');
+  const form22Doc = formDocByKey('form22');
+  const form34Doc = formDocByKey('form34');
+  const savedS2 = (submission?.registration_stage2_data ?? null) as Partial<{
+    ex_showroom: number | string;
+    road_tax: number | string;
+    total_a: number | string;
+  }> | null;
   const savedFormsData = (prep?.forms_data as ExtraFormsDataMap | null | undefined) ?? null;
 
   const computedAddedForms = (() => {
@@ -219,7 +196,8 @@ export function BoWorkbenchSplit({
   if (initialTab !== prevInitialTab) {
     setPrevInitialTab(initialTab);
     if (initialTab) {
-      setActiveTab(normalizeTab(initialTab));
+      if (initialTab === 'stage1') setStage1Open(true);
+      if (initialTab === 'forms') setFormsOpen(true);
       if (initialTab === 'form20') {
         setSelectedForm('form20');
       }
@@ -227,6 +205,7 @@ export function BoWorkbenchSplit({
   }
 
   const isStage1Finalised = Boolean(prep?.bo_stage1_finalised_at);
+  const isVahanAppSaved = Boolean(prep?.vahan_app_no && String(prep.vahan_app_no).trim());
   const isForm20Done = Boolean(prep?.form20_signed || form20Doc);
   const isPdiDispatched = Boolean(prep?.pdi_dispatched_at);
   const isPdiDone = prep?.pdi_status === 'passed';
@@ -239,11 +218,55 @@ export function BoWorkbenchSplit({
   const isInsuranceDispatched = Boolean(prep?.insurance_dispatched_at);
   const isInsuranceCompleted = Boolean(prep?.insurance_completed_at);
   const canDispatchInsurance = (isStage1Finalised || isPdiDone) && !isInsuranceDispatched;
+  const canOpenVahanTab = isInsuranceCompleted || isVahanAppSaved;
 
-  // Accounts (Strict rule: Insurance must precede invoicing D-16)
+  const insurancePolicyDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const vahanAckDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'vahan_ack' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const saleLetterDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'sale_letter' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const disclaimerDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'disclaimer' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const vehicleInvoiceDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'vehicle_invoice' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const fastagDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'fastag_document' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const roadTaxDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
+  const isVahanAndDocsComplete = Boolean(
+    isInsuranceCompleted &&
+      isVahanAppSaved &&
+      aadhaarDocRef?.id &&
+      panDocRef?.id,
+  );
+
+  // Accounts (Strict rule: Insurance -> VAHAN App No. -> Sale Letter & Disclaimer uploaded -> green Send to Accounts turns on)
   const isAccountsDispatched = Boolean(prep?.accounts_dispatched_at);
-  const isAccountsCompleted = Boolean(prep?.accounts_completed_at || accountsRecord?.status === 'cleared' || accountsRecord?.invoice_number);
-  const canDispatchAccounts = isInsuranceCompleted && !isAccountsDispatched;
+  const isAccountsReturned = Boolean(prep?.accounts_returned_at);
+  const isRoadTaxDispatched = Boolean(prep?.road_tax_dispatched_at);
+  const hasRoadTaxPaid = Boolean(accountsRecord?.road_tax_receipt_no);
+  const registrationType: 'temporary' | 'permanent' =
+    parsedBookingData.registration_type === 'temporary' ? 'temporary' : 'permanent';
+  const permanentPlateNo = prep?.rto_registration_no ? String(prep.rto_registration_no) : '';
+  const isTempRegDone = registrationType === 'temporary' && (hasRoadTaxPaid || Boolean(prep?.reg_completed_at || prep?.rto_completed_at));
+  const isPermRegDone = registrationType === 'permanent' && Boolean(permanentPlateNo);
+  const isAccountsCompleted = Boolean(prep?.accounts_completed_at || accountsRecord?.status === 'cleared');
+  const canDispatchAccounts = isVahanAndDocsComplete && !isAccountsDispatched;
 
   // Accessories (Parallel: unlocked after BO finalises Stage 1)
   const isAccessoriesDispatched = Boolean(prep?.accessories_dispatched_at);
@@ -255,8 +278,89 @@ export function BoWorkbenchSplit({
     accessoriesRecord?.bill_number
   );
   const canDispatchAccessories = (isStage1Finalised || isPdiDone) && !isAccessoriesDispatched;
-  const resolvedTab: TabKey = activeTab === 'forms' && !canOpenForms ? 'stage1' : activeTab;
-  const isFullWidthForm = resolvedTab === 'forms' && selectedForm !== 'hub';
+  const isFullWidthForm = selectedForm !== 'hub';
+
+  const boPriorityFocus: {
+    kicker: string;
+    title: string;
+    tone: 'urgent' | 'done' | 'normal';
+  } = (() => {
+    if (isTempRegDone) {
+      return {
+        kicker: 'Registration Completed ✓',
+        title: `Temporary Registration closed · Road Tax #${String(accountsRecord?.road_tax_receipt_no || 'Paid')}`,
+        tone: 'done',
+      };
+    }
+    if (isPermRegDone) {
+      return {
+        kicker: 'Registration Completed ✓',
+        title: `Permanent Number Plate Allocated · ${permanentPlateNo}`,
+        tone: 'done',
+      };
+    }
+    if (hasRoadTaxPaid && registrationType === 'permanent') {
+      return {
+        kicker: 'Priority 1 · Action Needed',
+        title: 'Road Tax Paid — Allocate Permanent Vehicle Number Plate',
+        tone: 'urgent',
+      };
+    }
+    if (isAccountsReturned && !(prep?.vahan_docs_verified_at || prep?.road_tax_dispatched_at)) {
+      return {
+        kicker: 'Priority 1 · Action Needed',
+        title: 'Tally & FASTag returned — Verify VAHAN docs & amount to send Road Tax',
+        tone: 'urgent',
+      };
+    }
+    if (isRoadTaxDispatched) {
+      return {
+        kicker: 'Waiting on Accounts',
+        title: 'VAHAN verified · Waiting for Accounts to pay Road Tax & upload receipt',
+        tone: 'normal',
+      };
+    }
+    if (isAccountsDispatched) {
+      return {
+        kicker: 'Waiting on Accounts',
+        title: 'Sent to Accounts · Waiting for Tally Form & FASTag Receipt upload',
+        tone: 'normal',
+      };
+    }
+    if (canDispatchAccounts) {
+      return {
+        kicker: 'Priority · Ready to Send',
+        title: 'VAHAN Application No. saved — click Send to Accounts ✓ on right rail',
+        tone: 'done',
+      };
+    }
+    if (isInsuranceCompleted) {
+      return {
+        kicker: 'Priority · Action Needed',
+        title: 'Insurance returned — Save VAHAN Application No.',
+        tone: 'urgent',
+      };
+    }
+    if (isInsuranceDispatched) {
+      return {
+        kicker: 'Waiting on Insurance',
+        title: 'Dispatched to Insurance · Waiting for policy / external details return',
+        tone: 'normal',
+      };
+    }
+    if (!isStage1Finalised) {
+      return {
+        kicker: 'Priority · Action Needed',
+        title: 'Review & Finalise Stage 1 Registration owner & KYC details',
+        tone: 'urgent',
+      };
+    }
+    return {
+      kicker: 'Priority · Dispatch',
+      title: 'Stage 1 Finalised — Dispatch Insurance, PDI & Accessories on right rail',
+      tone: 'normal',
+    };
+  })();
 
   const toggleDraftForm = (key: BoFormKey) => {
     const isLockedSigned = Boolean(formDocByKey(key)) || (key === 'form20' && isForm20Done);
@@ -289,7 +393,7 @@ export function BoWorkbenchSplit({
 
   useEffect(() => {
     rightPaneRef.current?.scrollTo({ top: 0 });
-  }, [resolvedTab, selectedForm]);
+  }, [selectedForm]);
 
   useEffect(() => {
     if (!deptModal && !showAddFormsModal) return;
@@ -381,185 +485,211 @@ export function BoWorkbenchSplit({
     </div>
   );
 
+  const stage1SectionNode = (
+    <section
+      key="bo-sec-stage1"
+      className={`${styles.wbAccordion} ${!isStage1Finalised ? styles.wbAccordionPriority : styles.wbAccordionDone}`}
+    >
+      <button
+        type="button"
+        className={styles.wbAccordionTrigger}
+        aria-expanded={stage1Open}
+        onClick={() => setStage1Open(v => !v)}
+      >
+        <div className={styles.wbAccordionLeft}>
+          <div className={styles.wbAccordionTitleRow}>
+            <span className={styles.wbAccordionTitle}>Stage 1 Registration &amp; Owner Finalisation</span>
+            <span className={isStage1Finalised ? styles.badgePassed : styles.badgePending}>
+              {isStage1Finalised ? 'Finalised ✓' : 'Action Needed'}
+            </span>
+          </div>
+          {!stage1Open && (
+            <span className={styles.wbAccordionSummary}>
+              {[
+                stage1Defaults.customer_name,
+                submission?.ctdms_invoice_no ? `CTDMS ${submission.ctdms_invoice_no}` : '',
+                stage1Defaults.rto_name ? `RTO ${stage1Defaults.rto_name}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
+        </div>
+        <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>
+          {stage1Open ? 'Hide ▴' : 'Expand / Edit ▾'}
+        </span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {stage1Open && (
+          <motion.div
+            key="stage1-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className={styles.wbAccordionBody}>
+              <BoStage1Editor
+                key={`bo-s1-${bookingId}-${revision}`}
+                bookingId={bookingId}
+                revision={revision}
+                initialStage1={stage1Defaults}
+                isFinalised={isStage1Finalised}
+                finalisedByName={prep?.bo_stage1_finalised_by_name ? String(prep.bo_stage1_finalised_by_name) : null}
+                finalisedAt={prep?.bo_stage1_finalised_at ? String(prep.bo_stage1_finalised_at) : null}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  );
+
+  const formsSectionNode = canOpenForms ? (
+    <section
+      key="bo-sec-forms"
+      className={`${styles.wbAccordion} ${isForm20Done ? styles.wbAccordionDone : ''}`}
+    >
+      <button
+        type="button"
+        className={styles.wbAccordionTrigger}
+        aria-expanded={formsOpen}
+        onClick={() => setFormsOpen(v => !v)}
+      >
+        <div className={styles.wbAccordionLeft}>
+          <div className={styles.wbAccordionTitleRow}>
+            <span className={styles.wbAccordionTitle}>Statutory Forms (Form 20 / 21 / 22 / 34)</span>
+            <span className={isForm20Done ? styles.badgePassed : styles.badgePending}>
+              {addedForms.length === 0 ? 'Add Forms' : isForm20Done ? `${addedForms.length} Added · Ready ✓` : `${addedForms.length} Added`}
+            </span>
+          </div>
+          {!formsOpen && (
+            <span className={styles.wbAccordionSummary}>
+              {addedForms.length === 0
+                ? 'Select statutory forms to prepare for this booking'
+                : addedForms.map(k => getBoFormSpec(k).code).join(' · ')}
+            </span>
+          )}
+        </div>
+        <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b' }}>
+          {formsOpen ? 'Hide ▴' : 'Open ▾'}
+        </span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {formsOpen && (
+          <motion.div
+            key="forms-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className={styles.wbAccordionBody}>
+              {addedForms.length === 0 ? (
+                <div>
+                  {renderAddFormsChecklist(false)}
+                  <div className={styles.addFormsFooter}>
+                    <button
+                      type="button"
+                      className={styles.primaryBtn}
+                      disabled={draftSelectedForms.length === 0 || isSavingForms}
+                      onClick={() => commitAddedForms(draftSelectedForms, true)}
+                    >
+                      {isSavingForms
+                        ? 'Adding...'
+                        : draftSelectedForms.length === 1
+                        ? `Add ${getBoFormSpec(draftSelectedForms[0]).code} & Open`
+                        : `Add Selected Forms (${draftSelectedForms.length})`}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
+                    <button
+                      type="button"
+                      className={styles.addFormHeaderBtn}
+                      onClick={() => {
+                        setDraftSelectedForms(addedForms);
+                        setShowAddFormsModal(true);
+                      }}
+                    >
+                      + Add Form
+                    </button>
+                  </div>
+
+                  <div className={styles.formsGrid}>
+                    {addedForms.map(key => {
+                      const spec = getBoFormSpec(key);
+                      const signed = formDocByKey(key);
+                      const isSavedDraft =
+                        key === 'form20'
+                          ? Boolean(savedForm20 && Object.keys(savedForm20).length > 0)
+                          : Boolean(savedFormsData?.[key as ExtraFormKey]);
+                      const isDone = key === 'form20' ? isForm20Done : Boolean(signed);
+                      const statusLabel = signed
+                        ? 'Signed'
+                        : isDone
+                        ? 'Ready'
+                        : isSavedDraft
+                        ? 'Saved'
+                        : 'Pending';
+                      const badgeClass = isDone
+                        ? styles.navItemBadgeDone
+                        : isSavedDraft
+                        ? styles.navItemBadgeSaved
+                        : styles.navItemBadgeAwaiting;
+
+                      return (
+                        <div key={spec.key} className={styles.formTemplateCard}>
+                          <div>
+                            <div className={styles.formTemplateTop}>
+                              <span className={styles.formTemplateCode}>{spec.code}</span>
+                              <span className={`${styles.navItemBadge} ${badgeClass}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <h3 className={styles.formTemplateTitle}>{spec.title}</h3>
+                            <p className={styles.formTemplateDesc}>{spec.description}</p>
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className={styles.formCardOpenBtn}
+                              onClick={() => setSelectedForm(spec.key)}
+                            >
+                              Open {spec.code} →
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
+  ) : null;
+
   return (
     <MotionConfig reducedMotion="user">
     <div className={`${styles.splitLayout} ${splitMode ? styles.splitLayoutCompact : ''}`} data-print-passthrough="true">
-      {/* Left Navigation */}
-      {!isFullWidthForm && (
-        <div className={styles.leftNav} role="tablist" aria-label="Back Office Stages" data-no-print="true">
-        {/* Step 1: Finalise Stage 1 Details */}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={resolvedTab === 'stage1'}
-          className={`${styles.navItem} ${isStage1Finalised ? styles.navItemDone : ''} ${resolvedTab === 'stage1' ? styles.navItemActive : ''}`}
-          onClick={() => setActiveTab('stage1')}
-        >
-          <div className={styles.navItemLeft}>
-            <AnimatedStepTick done={isStage1Finalised} index="01" />
-            <span className={styles.navItemTitle}>Finalise Stage 1</span>
-          </div>
-        </button>
-
-        {/* Step 2: Forms (Unlocked after Stage 1 Finalised) */}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={resolvedTab === 'forms'}
-          aria-disabled={!canOpenForms}
-          disabled={!canOpenForms}
-          title={!canOpenForms ? 'Finalise Stage 1 first' : 'Open Forms'}
-          className={`${styles.navItem} ${!canOpenForms ? styles.navItemDisabled : ''} ${isForm20Done ? styles.navItemDone : ''} ${resolvedTab === 'forms' ? styles.navItemActive : ''}`}
-          onClick={() => {
-            if (!canOpenForms) return;
-            setActiveTab('forms');
-            setSelectedForm('hub');
-          }}
-        >
-          <div className={styles.navItemLeft}>
-            <AnimatedStepTick done={isForm20Done} index="02" />
-            <span className={styles.navItemTitle}>Forms</span>
-          </div>
-        </button>
-        </div>
-      )}
-
-      {/* Right Content Area */}
+      {/* Main Priority-Ordered Expandable Workspace (No Left Sidebar) */}
       <div
         ref={rightPaneRef}
         className={styles.rightPane}
         data-bo-scroll-pane="true"
         data-print-passthrough="true"
       >
-        {/* Pane 1: BO Stage 1 Review & Finalisation */}
-        {resolvedTab === 'stage1' && (
-          <div>
-            <div className={styles.paneHeader}>
-              <div>
-                <h2>Stage 1 Registration &amp; Owner Finalisation</h2>
-              </div>
-              <span className={isStage1Finalised ? styles.badgePassed : styles.badgePending}>
-                {isStage1Finalised ? 'Finalised' : 'Review Required'}
-              </span>
-            </div>
-
-            <BoStage1Editor
-              key={`bo-s1-${bookingId}-${revision}`}
-              bookingId={bookingId}
-              revision={revision}
-              initialStage1={stage1Defaults}
-              isFinalised={isStage1Finalised}
-              finalisedByName={prep?.bo_stage1_finalised_by_name ? String(prep.bo_stage1_finalised_by_name) : null}
-              finalisedAt={prep?.bo_stage1_finalised_at ? String(prep.bo_stage1_finalised_at) : null}
-              aadhaarDoc={aadhaarDocRef}
-              panDoc={panDocRef}
-              customerPhotoDoc={photoDocRef}
-            />
-          </div>
-        )}
-
-        {/* Pane 2: Forms Hub & Individual Form Views */}
-        {resolvedTab === 'forms' && canOpenForms && (
-          <div>
-            {selectedForm === 'hub' && (
-              <div>
-                {addedForms.length === 0 ? (
-                  <div>
-                    <div className={styles.paneHeader}>
-                      <div>
-                        <h2>What forms would you like to add?</h2>
-                        <p>Select the forms needed for this booking file.</p>
-                      </div>
-                    </div>
-
-                    {renderAddFormsChecklist(false)}
-
-                    <div className={styles.addFormsFooter}>
-                      <button
-                        type="button"
-                        className={styles.primaryBtn}
-                        disabled={draftSelectedForms.length === 0 || isSavingForms}
-                        onClick={() => commitAddedForms(draftSelectedForms, true)}
-                      >
-                        {isSavingForms
-                          ? 'Adding...'
-                          : draftSelectedForms.length === 1
-                          ? `Add ${getBoFormSpec(draftSelectedForms[0]).code} & Open`
-                          : `Add Selected Forms (${draftSelectedForms.length})`}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div>
-                    <div className={styles.paneHeader}>
-                      <div>
-                        <h2>Forms</h2>
-                        <p>Added forms for this booking file.</p>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.addFormHeaderBtn}
-                        onClick={() => {
-                          setDraftSelectedForms(addedForms);
-                          setShowAddFormsModal(true);
-                        }}
-                      >
-                        + Add Form
-                      </button>
-                    </div>
-
-                    <div className={styles.formsGrid}>
-                      {addedForms.map(key => {
-                        const spec = getBoFormSpec(key);
-                        const signed = formDocByKey(key);
-                        const isSavedDraft =
-                          key === 'form20'
-                            ? Boolean(savedForm20 && Object.keys(savedForm20).length > 0)
-                            : Boolean(savedFormsData?.[key as ExtraFormKey]);
-                        const isDone = key === 'form20' ? isForm20Done : Boolean(signed);
-                        const statusLabel = signed
-                          ? 'Signed'
-                          : isDone
-                          ? 'Ready'
-                          : isSavedDraft
-                          ? 'Saved'
-                          : 'Pending';
-                        const badgeClass = isDone
-                          ? styles.navItemBadgeDone
-                          : isSavedDraft
-                          ? styles.navItemBadgeSaved
-                          : styles.navItemBadgeAwaiting;
-
-                        return (
-                          <div key={spec.key} className={styles.formTemplateCard}>
-                            <div>
-                              <div className={styles.formTemplateTop}>
-                                <span className={styles.formTemplateCode}>{spec.code}</span>
-                                <span className={`${styles.navItemBadge} ${badgeClass}`}>
-                                  {statusLabel}
-                                </span>
-                              </div>
-                              <h3 className={styles.formTemplateTitle}>{spec.title}</h3>
-                              <p className={styles.formTemplateDesc}>{spec.description}</p>
-                            </div>
-                            <div>
-                              <button
-                                type="button"
-                                className={styles.formCardOpenBtn}
-                                onClick={() => setSelectedForm(spec.key)}
-                              >
-                                Open {spec.code} →
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
+        {isFullWidthForm ? (
+          <>
             {selectedForm === 'form20' && (
               <div data-print-passthrough="true">
                 <Form20InlineEditor
@@ -597,200 +727,409 @@ export function BoWorkbenchSplit({
                 />
               </div>
             )}
-          </div>
+          </>
+        ) : (
+          <>
+            <div
+              className={`${styles.priorityStrip} ${
+                boPriorityFocus.tone === 'done'
+                  ? styles.priorityStripDone
+                  : boPriorityFocus.tone === 'urgent'
+                  ? styles.priorityStripUrgent
+                  : ''
+              }`}
+            >
+              <div className={styles.priorityStripMeta}>
+                <span className={styles.priorityStripKicker}>{boPriorityFocus.kicker}</span>
+                <span className={styles.priorityStripTitle}>{boPriorityFocus.title}</span>
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {!isStage1Finalised && !stage1Open && (
+                  <button
+                    type="button"
+                    className={styles.priorityJumpBtn}
+                    onClick={() => setStage1Open(true)}
+                  >
+                    Open Stage 1 →
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!isStage1Finalised && stage1SectionNode}
+
+            {canOpenVahanTab && (
+              <BoVahanApplicationPane
+                key={`bo-vahan-${bookingId}-${revision}-${String(prep?.vahan_app_no || '')}`}
+                bookingId={bookingId}
+                revision={revision}
+                stage1={stage1Defaults}
+                allocationRef={allocationRef}
+                engineNo={submission?.engine_no}
+                ctdmsInvoiceNo={submission?.ctdms_invoice_no}
+                insuranceCompletedAt={prep?.insurance_completed_at ? String(prep.insurance_completed_at) : null}
+                vahanAppNo={prep?.vahan_app_no ? String(prep.vahan_app_no) : null}
+                vahanEnteredAt={prep?.vahan_entered_at ? String(prep.vahan_entered_at) : null}
+                insurancePolicy={insurancePolicy}
+                aadhaarDoc={aadhaarDocRef}
+                panDoc={panDocRef}
+                customerPhotoDoc={photoDocRef}
+                insurancePolicyDoc={insurancePolicyDocRef}
+                vahanAckDoc={vahanAckDocRef}
+                saleLetterDoc={saleLetterDocRef}
+                disclaimerDoc={disclaimerDocRef}
+                vehicleInvoiceDoc={vehicleInvoiceDocRef}
+                fastagDoc={fastagDocRef}
+                roadTaxDoc={roadTaxDocRef}
+                form20Doc={form20Doc}
+                form21Doc={form21Doc}
+                form22Doc={form22Doc}
+                form34Doc={form34Doc}
+                stage2RoadTax={savedS2?.road_tax ?? null}
+                stage2ExShowroom={savedS2?.ex_showroom ?? null}
+                stage2TotalA={savedS2?.total_a ?? null}
+                registrationType={registrationType}
+                rtoRegistrationNo={permanentPlateNo || null}
+                rtoRegistrationDate={prep?.rto_registration_date ? String(prep.rto_registration_date) : null}
+                rtoLocation={prep?.rto_location ? String(prep.rto_location) : null}
+                hsrpStatus={prep?.hsrp_status ? String(prep.hsrp_status) : null}
+                rcStatus={prep?.rc_status ? String(prep.rc_status) : null}
+                accountsDispatchedAt={prep?.accounts_dispatched_at ? String(prep.accounts_dispatched_at) : null}
+                accountsReturnedAt={prep?.accounts_returned_at ? String(prep.accounts_returned_at) : null}
+                vahanDocsVerifiedAt={prep?.vahan_docs_verified_at ? String(prep.vahan_docs_verified_at) : null}
+                roadTaxDispatchedAt={prep?.road_tax_dispatched_at ? String(prep.road_tax_dispatched_at) : null}
+                accountsRecord={accountsRecord}
+              />
+            )}
+
+            <div style={{ marginTop: canOpenVahanTab ? '12px' : 0 }}>
+              {isStage1Finalised && stage1SectionNode}
+              {formsSectionNode}
+            </div>
+          </>
         )}
       </div>
 
-      {/* Right Side Rail: Clean Department Buttons (hidden in Split View so form gets full 50%) */}
+      {/* Right Side Rail: Priority-ordered actions + expandable completed dept history */}
       {!splitMode && (
       <aside className={styles.rightActionsRail} aria-label="Departments" data-no-print="true">
         <div className={styles.railSection}>
-          <h3 className={styles.railHeading}>Send to Departments</h3>
+          <h3 className={styles.railHeading}>Priority &amp; Departments</h3>
 
           <div className={styles.railButtonStack}>
-            {/* PDI (unlocked once Stage 1 is Finalised) */}
-            {isPdiDone ? (
-              <div className={styles.railDoneBadge}>
-                <span>PDI · Passed</span>
-                {Boolean(prep?.pdi_inspector_name) && <small>{String(prep?.pdi_inspector_name)}</small>}
-              </div>
-            ) : isPdiDispatched ? (
-              <Link href={`/pdi/${bookingId}`} className={styles.railSentLink}>
-                <span>
-                  PDI · {prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Waiting'}
-                </span>
-                <span>Open →</span>
-              </Link>
-            ) : (
-              <div className={styles.railBtnWrap}>
-                <button
-                  type="button"
-                  className={canDispatchPdi ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
-                  onClick={() => {
-                    if (canDispatchPdi) {
-                      openConfirmModal('pdi');
-                    } else {
-                      setDeptModal({
-                        dept: 'pdi',
-                        mode: 'blocked',
-                        reason: 'Finalise and save Stage 1 Registration details first before sending to PDI.',
-                        actionStep: 'stage1',
-                      });
-                    }
-                  }}
-                >
-                  PDI
-                </button>
-                {!canDispatchPdi && <p>Finalise Stage 1 first.</p>}
-              </div>
-            )}
-
-            {/* Insurance (unlocked once Stage 1 is Finalised) */}
-            {isInsuranceCompleted ? (
-              <div className={styles.railDoneBadge}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <span>
-                    {insurancePolicy?.insurance_channel === 'external'
-                      ? 'Insurance · External'
-                      : 'Insurance · Issued'}
-                  </span>
-                  <Link
-                    href={`/insurance/${bookingId}`}
-                    style={{ fontSize: '11.5px', fontWeight: 700, color: '#047857', textDecoration: 'none' }}
-                  >
-                    View →
-                  </Link>
-                </div>
-                {insurancePolicy?.insurance_channel === 'external' ? (
-                  <small>
-                    {getExternalReasonLabel(String(insurancePolicy?.external_reason || ''))}
-                    {insurancePolicy?.policy_number ? ` · #${String(insurancePolicy.policy_number)}` : ''}
-                  </small>
-                ) : (
+            {/* 1. Accounts (Top priority whenever Accounts send unlocked, waiting return, or Road Tax pending) */}
+            {!isAccountsCompleted && (
+              isRoadTaxDispatched ? (
+                <Link href={`/accounts/${bookingId}`} className={styles.railSentLink}>
+                  <span>Accounts · Road Tax Sent</span>
+                  <span>Open →</span>
+                </Link>
+              ) : isAccountsReturned ? (
+                <div className={styles.railDoneBadge}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span>Accounts · Returned to BO</span>
+                    <button
+                      type="button"
+                      onClick={() => rightPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        padding: 0,
+                        fontSize: '11.5px',
+                        fontWeight: 700,
+                        color: '#047857',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Verify →
+                    </button>
+                  </div>
                   <small>
                     {[
-                      insurancePolicy?.policy_number ? `Policy #${String(insurancePolicy.policy_number)}` : '',
-                      insurancePolicy?.policy_tenure_type
-                        ? getPolicyTenureLabel(String(insurancePolicy.policy_tenure_type))
+                      accountsRecord?.tally_voucher_no
+                        ? `Tally #${String(accountsRecord.tally_voucher_no)}`
+                        : accountsRecord?.invoice_number
+                        ? `Inv #${String(accountsRecord.invoice_number)}`
                         : '',
-                      insurancePolicy?.coverage_type
-                        ? getCoverageTypeLabel(String(insurancePolicy.coverage_type))
-                        : '',
+                      accountsRecord?.fastag_tag_id ? `FASTag ${String(accountsRecord.fastag_tag_id)}` : '',
                     ]
                       .filter(Boolean)
-                      .join(' · ') || 'Returned to BO'}
+                      .join(' · ') || 'Tally & FASTag received'}
                   </small>
-                )}
-              </div>
-            ) : isInsuranceDispatched ? (
-              <Link href={`/insurance/${bookingId}`} className={styles.railSentLink}>
-                <span>
-                  {insurancePolicy?.policy_number ? 'Insurance · Draft Saved' : 'Insurance · Waiting'}
-                </span>
-                <span>Open →</span>
-              </Link>
-            ) : (
-              <div className={styles.railBtnWrap}>
-                <button
-                  type="button"
-                  className={canDispatchInsurance ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
-                  onClick={() => {
-                    if (canDispatchInsurance) {
-                      openConfirmModal('insurance');
-                    } else {
-                      setDeptModal({
-                        dept: 'insurance',
-                        mode: 'blocked',
-                        reason: 'Finalise and save Stage 1 Registration details first before sending to Insurance.',
-                        actionStep: 'stage1',
-                      });
-                    }
-                  }}
-                >
-                  Insurance
-                </button>
-                {!canDispatchInsurance && (
-                  <p>Finalise Stage 1 first.</p>
-                )}
-              </div>
+                </div>
+              ) : isAccountsDispatched ? (
+                <Link href={`/accounts/${bookingId}`} className={styles.railSentLink}>
+                  <span>Accounts · Waiting Tally/FASTag</span>
+                  <span>Open →</span>
+                </Link>
+              ) : (
+                <div className={styles.railBtnWrap}>
+                  <button
+                    type="button"
+                    className={canDispatchAccounts ? styles.railDispatchGreenBtn : styles.railDispatchMutedBtn}
+                    onClick={() => {
+                      if (canDispatchAccounts) {
+                        openConfirmModal('accounts');
+                      } else if (!isInsuranceCompleted) {
+                        setDeptModal({
+                          dept: 'accounts',
+                          mode: 'blocked',
+                          reason: isInsuranceDispatched
+                            ? 'Waiting for Insurance desk to finish and send the file back to Back Office.'
+                            : 'Send to Insurance and wait for Insurance return to Back Office first.',
+                        });
+                      } else {
+                        const missingParts = [
+                          !isVahanAppSaved ? 'Save VAHAN Application No.' : null,
+                          !aadhaarDocRef?.id ? 'Aadhaar Card missing' : null,
+                          !panDocRef?.id ? 'PAN Card missing' : null,
+                        ].filter(Boolean);
+                        setDeptModal({
+                          dept: 'accounts',
+                          mode: 'blocked',
+                          reason: `Complete these items before sending to Accounts: ${missingParts.join(', ')}.`,
+                          actionStep: 'vahan',
+                        });
+                      }
+                    }}
+                  >
+                    {canDispatchAccounts ? 'Send to Accounts ✓' : 'Send to Accounts'}
+                  </button>
+                </div>
+              )
             )}
 
-            {/* Accessories (unlocked once Stage 1 is Finalised) */}
-            {isAccessoriesCompleted ? (
-              <div className={styles.railDoneBadge}>
-                <span>Accessories · Done</span>
-                {Boolean(accessoriesRecord?.bill_number) && <small>Bill #{String(accessoriesRecord?.bill_number)}</small>}
-              </div>
-            ) : isAccessoriesDispatched ? (
-              <Link href="/accessories" className={styles.railSentLink}>
-                <span>Accessories · Waiting</span>
-                <span>Open →</span>
-              </Link>
-            ) : (
-              <div className={styles.railBtnWrap}>
-                <button
-                  type="button"
-                  className={canDispatchAccessories ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
-                  onClick={() => {
-                    if (canDispatchAccessories) {
-                      openConfirmModal('accessories');
-                    } else {
-                      setDeptModal({
-                        dept: 'accessories',
-                        mode: 'blocked',
-                        reason: 'Finalise and save Stage 1 Registration details first before sending to Accessories.',
-                        actionStep: 'stage1',
-                      });
-                    }
-                  }}
-                >
-                  Accessories
-                </button>
-                {!canDispatchAccessories && <p>Finalise Stage 1 first.</p>}
-              </div>
+            {/* 2. Permanent Number Plate Waiting CTA */}
+            {hasRoadTaxPaid && !isTempRegDone && !isPermRegDone && (
+              <button
+                type="button"
+                className={styles.railWaitingBtn}
+                onClick={() => {
+                  rightPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              >
+                <span>Number Plate · Waiting</span>
+                <span>Allocate →</span>
+              </button>
             )}
 
-            {/* Accounts (greyed out until Insurance completes) */}
-            {isAccountsCompleted ? (
-              <div className={styles.railDoneBadge}>
-                <span>Accounts · Cleared</span>
-                {Boolean(accountsRecord?.invoice_number) && <small>Invoice #{String(accountsRecord?.invoice_number)}</small>}
-              </div>
-            ) : isAccountsDispatched ? (
-              <Link href="/accounts" className={styles.railSentLink}>
-                <span>Accounts · Waiting</span>
-                <span>Open →</span>
-              </Link>
-            ) : (
-              <div className={styles.railBtnWrap}>
-                <button
-                  type="button"
-                  className={canDispatchAccounts ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
-                  onClick={() => {
-                    if (canDispatchAccounts) {
-                      openConfirmModal('accounts');
-                    } else {
-                      setDeptModal({
-                        dept: 'accounts',
-                        mode: 'blocked',
-                        reason: isInsuranceDispatched
-                          ? 'Waiting for Insurance desk to finish and send the file back to Back Office. Accounts unlocks only after Insurance returns.'
-                          : 'Dispatch to Insurance and wait for Insurance return to Back Office before dispatching to Accounts.',
-                      });
-                    }
-                  }}
-                >
-                  Accounts
-                </button>
-                {!canDispatchAccounts && (
-                  <p>
-                    {isInsuranceDispatched
-                      ? 'Waiting for Insurance return to BO.'
-                      : 'Insurance must return to BO first.'}
-                  </p>
-                )}
-              </div>
+            {/* 3. Pending / Active Dispatches: Insurance, PDI, Accessories */}
+            {!isInsuranceCompleted && (
+              isInsuranceDispatched ? (
+                <Link href={`/insurance/${bookingId}`} className={styles.railSentLink}>
+                  <span>
+                    {insurancePolicy?.policy_number ? 'Insurance · Draft Saved' : 'Insurance · Waiting'}
+                  </span>
+                  <span>Open →</span>
+                </Link>
+              ) : (
+                <div className={styles.railBtnWrap}>
+                  <button
+                    type="button"
+                    className={canDispatchInsurance ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
+                    onClick={() => {
+                      if (canDispatchInsurance) {
+                        openConfirmModal('insurance');
+                      } else {
+                        setDeptModal({
+                          dept: 'insurance',
+                          mode: 'blocked',
+                          reason: 'Finalise and save Stage 1 Registration details first before sending to Insurance.',
+                          actionStep: 'stage1',
+                        });
+                      }
+                    }}
+                  >
+                    Insurance
+                  </button>
+                  {!canDispatchInsurance && <p>Finalise Stage 1 first.</p>}
+                </div>
+              )
             )}
+
+            {!isPdiDone && (
+              isPdiDispatched ? (
+                <Link href={`/pdi/${bookingId}`} className={styles.railSentLink}>
+                  <span>
+                    PDI · {prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Waiting'}
+                  </span>
+                  <span>Open →</span>
+                </Link>
+              ) : (
+                <div className={styles.railBtnWrap}>
+                  <button
+                    type="button"
+                    className={canDispatchPdi ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
+                    onClick={() => {
+                      if (canDispatchPdi) {
+                        openConfirmModal('pdi');
+                      } else {
+                        setDeptModal({
+                          dept: 'pdi',
+                          mode: 'blocked',
+                          reason: 'Finalise and save Stage 1 Registration details first before sending to PDI.',
+                          actionStep: 'stage1',
+                        });
+                      }
+                    }}
+                  >
+                    PDI
+                  </button>
+                </div>
+              )
+            )}
+
+            {!isAccessoriesCompleted && (
+              isAccessoriesDispatched ? (
+                <Link href="/accessories" className={styles.railSentLink}>
+                  <span>Accessories · Waiting</span>
+                  <span>Open →</span>
+                </Link>
+              ) : (
+                <div className={styles.railBtnWrap}>
+                  <button
+                    type="button"
+                    className={canDispatchAccessories ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
+                    onClick={() => {
+                      if (canDispatchAccessories) {
+                        openConfirmModal('accessories');
+                      } else {
+                        setDeptModal({
+                          dept: 'accessories',
+                          mode: 'blocked',
+                          reason: 'Finalise and save Stage 1 Registration details first before sending to Accessories.',
+                          actionStep: 'stage1',
+                        });
+                      }
+                    }}
+                  >
+                    Accessories
+                  </button>
+                </div>
+              )
+            )}
+
+            {/* 4. Completed / Closed Dept History (Expandable) */}
+            {(isPdiDone || isInsuranceCompleted || isAccessoriesCompleted || isAccountsCompleted || isTempRegDone || isPermRegDone) && (() => {
+              const doneCount = [
+                isPdiDone,
+                isInsuranceCompleted,
+                isAccessoriesCompleted,
+                isAccountsCompleted,
+                isTempRegDone || isPermRegDone,
+              ].filter(Boolean).length;
+              return (
+                <>
+                  <button
+                    type="button"
+                    className={styles.railCollapseBtn}
+                    aria-expanded={showCompletedRail}
+                    onClick={() => setShowCompletedRail(prev => !prev)}
+                  >
+                    <span>Completed Depts ({doneCount})</span>
+                    <span>{showCompletedRail ? 'Hide ▴' : 'Show ▾'}</span>
+                  </button>
+
+                  <AnimatePresence initial={false}>
+                    {showCompletedRail && (
+                      <motion.div
+                        key="rail-done"
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: '8px' }}
+                      >
+                        {isTempRegDone && (
+                          <div className={styles.railDoneBadge}>
+                            <span>Registration · Completed (Temp)</span>
+                            <small>Road Tax #{String(accountsRecord?.road_tax_receipt_no)} · Temp closed</small>
+                          </div>
+                        )}
+                        {isPermRegDone && (
+                          <div className={styles.railDoneBadge}>
+                            <span>Plate · {permanentPlateNo}</span>
+                            <small>Permanent Registration Completed</small>
+                          </div>
+                        )}
+                        {isAccountsCompleted && (
+                          <div className={styles.railDoneBadge}>
+                            <span>Accounts · Cleared</span>
+                            {Boolean(accountsRecord?.invoice_number) && <small>Invoice #{String(accountsRecord?.invoice_number)}</small>}
+                          </div>
+                        )}
+                        {isInsuranceCompleted && (
+                          <div className={styles.railDoneBadge}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                              <span>
+                                {insurancePolicy?.insurance_channel === 'external'
+                                  ? 'Insurance · External'
+                                  : 'Insurance · Issued'}
+                              </span>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => rightPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                                  style={{
+                                    border: 0,
+                                    background: 'transparent',
+                                    padding: 0,
+                                    fontSize: '11.5px',
+                                    fontWeight: 700,
+                                    color: '#0f766e',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  VAHAN →
+                                </button>
+                                <Link
+                                  href={`/insurance/${bookingId}`}
+                                  style={{ fontSize: '11.5px', fontWeight: 700, color: '#047857', textDecoration: 'none' }}
+                                >
+                                  View →
+                                </Link>
+                              </div>
+                            </div>
+                            <small>
+                              {insurancePolicy?.insurance_channel === 'external'
+                                ? [
+                                    getExternalReasonLabel(String(insurancePolicy?.external_reason || '')),
+                                    insurancePolicy?.policy_number ? `#${String(insurancePolicy.policy_number)}` : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')
+                                : [
+                                    insurancePolicy?.policy_number ? `Policy #${String(insurancePolicy.policy_number)}` : '',
+                                    insurancePolicy?.policy_tenure_type
+                                      ? getPolicyTenureLabel(String(insurancePolicy.policy_tenure_type))
+                                      : '',
+                                    insurancePolicy?.coverage_type
+                                      ? getCoverageTypeLabel(String(insurancePolicy.coverage_type))
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') || 'Returned to BO'}
+                            </small>
+                          </div>
+                        )}
+                        {isPdiDone && (
+                          <div className={styles.railDoneBadge}>
+                            <span>PDI · Passed</span>
+                            {Boolean(prep?.pdi_inspector_name) && <small>{String(prep?.pdi_inspector_name)}</small>}
+                          </div>
+                        )}
+                        {isAccessoriesCompleted && (
+                          <div className={styles.railDoneBadge}>
+                            <span>Accessories · Done</span>
+                            {Boolean(accessoriesRecord?.bill_number) && <small>Bill #{String(accessoriesRecord?.bill_number)}</small>}
+                          </div>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </>
+              );
+            })()}
           </div>
         </div>
       </aside>
@@ -798,6 +1137,28 @@ export function BoWorkbenchSplit({
 
       <AnimatePresence>
         {deptModal && (
+          deptModal.dept === 'accounts' && deptModal.mode === 'confirm' ? (
+            <BoAccountsHandoffModal
+              bookingData={parsedBookingData}
+              stage1={stage1Defaults}
+              allocationRef={allocationRef}
+              submission={submission}
+              prep={prep}
+              insurancePolicy={insurancePolicy}
+              docs={docs}
+              aadhaarDoc={aadhaarDocRef}
+              panDoc={panDocRef}
+              customerPhotoDoc={photoDocRef}
+              saleLetterDoc={saleLetterDocRef}
+              disclaimerDoc={disclaimerDocRef}
+              insurancePolicyDoc={insurancePolicyDocRef}
+              vahanAckDoc={vahanAckDocRef}
+              isDispatching={isDispatching}
+              error={deptModal.error}
+              onCancel={() => setDeptModal(null)}
+              onConfirm={handleConfirmDispatch}
+            />
+          ) : (
           <motion.div
             className={styles.modalBackdrop}
             data-no-print="true"
@@ -894,13 +1255,25 @@ export function BoWorkbenchSplit({
                     >
                       Close
                     </button>
+                    {deptModal.actionStep === 'vahan' && (
+                      <button
+                        type="button"
+                        className={styles.modalPrimaryBtn}
+                        onClick={() => {
+                          setDeptModal(null);
+                          rightPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                      >
+                        Go to VAHAN &amp; Docs
+                      </button>
+                    )}
                     {deptModal.actionStep === 'stage1' && (
                       <button
                         type="button"
                         className={styles.modalPrimaryBtn}
                         onClick={() => {
                           setDeptModal(null);
-                          setActiveTab('stage1');
+                          setStage1Open(true);
                         }}
                       >
                         Go to Stage 1
@@ -912,7 +1285,7 @@ export function BoWorkbenchSplit({
                         className={styles.modalPrimaryBtn}
                         onClick={() => {
                           setDeptModal(null);
-                          setActiveTab('forms');
+                          setFormsOpen(true);
                           if (!addedForms.includes('form20')) {
                             commitAddedForms([...addedForms, 'form20'], false);
                           }
@@ -927,6 +1300,7 @@ export function BoWorkbenchSplit({
               </div>
             </motion.div>
           </motion.div>
+          )
         )}
       </AnimatePresence>
 

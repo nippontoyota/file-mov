@@ -4,6 +4,7 @@ import { useState, type CSSProperties, type ReactNode } from 'react';
 import { SearchSelect } from '@/components/search-select';
 import { bookingFields, bookingGroups, registrationCopies, type BookingData } from '@/modules/bookings/fields';
 import { DiscountBreakdownBox } from './discount-breakdown-box';
+import { resolveDiscountBoxCatalog, type SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
 import { requiredBookingFields } from '@/modules/bookings/documents';
 import {
   toyotaModels,
@@ -74,6 +75,7 @@ export function BookingFields({
   highlightMissing = false,
   vehicleActionSlot,
   hideGroupHeading = false,
+  discountMatrices,
 }: {
   data: BookingData;
   editable: boolean;
@@ -82,6 +84,7 @@ export function BookingFields({
   highlightMissing?: boolean;
   vehicleActionSlot?: ReactNode;
   hideGroupHeading?: boolean;
+  discountMatrices?: readonly SmMonthlyMatrixRow[];
 }) {
   const [values, setValues] = useState(data);
   const [same, setSame] = useState(data.registration_same === 'yes');
@@ -182,6 +185,18 @@ export function BookingFields({
           <div className={styles.fields}>
             {bookingFields.filter(f => f.group === group).map(field => {
               if (field.key === 'requested_discount') {
+                const resolvedCatalog = resolveDiscountBoxCatalog({
+                  matrices: discountMatrices,
+                  model: effective.model,
+                  suffix: effective.suffix_1,
+                });
+                const thresholdHints = resolvedCatalog.matchedMatrix
+                  ? {
+                      soLimit: resolvedCatalog.matchedMatrix.so_limit,
+                      tlLimit: resolvedCatalog.matchedMatrix.tl_limit,
+                      matrixLabel: `${resolvedCatalog.matchedMatrix.model}${resolvedCatalog.matchedMatrix.suffix ? ` · ${resolvedCatalog.matchedMatrix.suffix}` : ''}`,
+                    }
+                  : null;
                 return (
                   <div
                     key={field.key}
@@ -195,6 +210,9 @@ export function BookingFields({
                       itemsInputName="discount_items"
                       totalInputName="requested_discount"
                       title="Discount Box (SO Requested Schemes)"
+                      topCatalog={resolvedCatalog.topEntries}
+                      extraCatalog={resolvedCatalog.extraEntries}
+                      thresholdHints={thresholdHints}
                     />
                   </div>
                 );

@@ -4,12 +4,18 @@ import { useState, useMemo, type ReactNode } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DiscountItemsSummary } from '@/components/bookings/discount-breakdown-box';
 import {
+  AUTHORITY_TIER_META,
+  CLAIM_PROOF_STATUS_META,
   computeInvoiceAmounts,
+  evaluateDealAgainstMatrix,
   INVOICE_TREATMENT_META,
   normalizeDiscountItems,
   normalizeInvoiceTreatment,
   sumDiscountItems,
   type DiscountInvoiceTreatment,
+  type SmAuthorityTier,
+  type SmClaimProofStatus,
+  type SmMonthlyMatrixRow,
 } from '@/modules/bookings/discounts';
 import styles from './sm-discount-split-control.module.css';
 
@@ -29,14 +35,25 @@ export interface SmApprovePayload {
   invoiceDeduction: number;
   existingCustomer: boolean;
   remarks: string;
+  matrixId: string | null;
+  authorityTier: SmAuthorityTier;
+  thresholdLimit: number;
+  dealerSchemeShare: number;
+  kittyDelta: number;
+  subventionShare: number;
+  claimProofStatus: SmClaimProofStatus;
 }
 
 export function SmDiscountSplitControl({
   discountItemsRaw,
   soTypedDiscount,
+  matchedMatrix,
   initialApprovedDiscount,
   initialTkmShare,
   initialNipponShare,
+  initialAuthorityTier,
+  initialKittyDelta,
+  initialClaimProofStatus,
   initialInvoiceTreatment,
   initialInvoiceDeduction,
   initialExistingCustomer,
@@ -50,9 +67,13 @@ export function SmDiscountSplitControl({
 }: {
   discountItemsRaw: unknown;
   soTypedDiscount: number;
+  matchedMatrix?: SmMonthlyMatrixRow | null;
   initialApprovedDiscount?: number | null;
   initialTkmShare?: number | null;
   initialNipponShare?: number | null;
+  initialAuthorityTier?: string | null;
+  initialKittyDelta?: number | null;
+  initialClaimProofStatus?: string | null;
   initialInvoiceTreatment?: string | null;
   initialInvoiceDeduction?: number | null;
   initialExistingCustomer: boolean;
@@ -76,18 +97,34 @@ export function SmDiscountSplitControl({
       ? itemsTotal
       : Number(soTypedDiscount) || 0,
   );
+  const initialEval = useMemo(
+    () =>
+      evaluateDealAgainstMatrix({
+        items: normalizedItems,
+        totalDiscount: baseTotal,
+        matrix: matchedMatrix || null,
+      }),
+    [normalizedItems, baseTotal, matchedMatrix],
+  );
 
   const [totalStr, setTotalStr] = useState<string>(() => (baseTotal > 0 ? String(baseTotal) : '0'));
   const [tkmStr, setTkmStr] = useState<string>(() => {
-    const t = initialTkmShare !== undefined && initialTkmShare !== null ? Number(initialTkmShare) : 0;
-    return String(round2(Math.min(baseTotal, t)));
+    if (isVerified && initialTkmShare !== undefined && initialTkmShare !== null) {
+      return String(round2(Math.min(baseTotal, Number(initialTkmShare))));
+    }
+    if (initialTkmShare !== undefined && initialTkmShare !== null && Number(initialTkmShare) > 0) {
+      return String(round2(Math.min(baseTotal, Number(initialTkmShare))));
+    }
+    return String(round2(Math.min(baseTotal, initialEval.tkmShare)));
   });
   const [nipponStr, setNipponStr] = useState<string>(() => {
-    if (initialNipponShare !== undefined && initialNipponShare !== null && isVerified) {
+    if (isVerified && initialNipponShare !== undefined && initialNipponShare !== null) {
       return String(round2(Number(initialNipponShare)));
     }
-    const t = initialTkmShare !== undefined && initialTkmShare !== null ? Number(initialTkmShare) : 0;
-    return String(round2(Math.max(0, baseTotal - round2(t))));
+    if (initialTkmShare !== undefined && initialTkmShare !== null && Number(initialTkmShare) > 0) {
+      return String(round2(Math.max(0, baseTotal - round2(Number(initialTkmShare)))));
+    }
+    return String(round2(initialEval.nipponShare));
   });
   const [treatment, setTreatment] = useState<DiscountInvoiceTreatment>(() =>
     normalizeInvoiceTreatment(initialInvoiceTreatment),
@@ -114,6 +151,16 @@ export function SmDiscountSplitControl({
   const splitValid = Math.abs((tkmNum + nipponNum) - totalNum) <= 0.01;
   const partialValid =
     treatment !== 'partial' || (totalNum > 0 && partialNum > 0 && partialNum < totalNum);
+
+  const matrixEval = useMemo(
+    () =>
+      evaluateDealAgainstMatrix({
+        items: normalizedItems,
+        totalDiscount: totalNum,
+        matrix: matchedMatrix || null,
+      }),
+    [normalizedItems, totalNum, matchedMatrix],
+  );
 
   const { invoiceDeduction, offInvoice } = useMemo(
     () => computeInvoiceAmounts(totalNum, treatment, partialNum),
@@ -156,6 +203,9 @@ export function SmDiscountSplitControl({
     const savedNippon = round2(Number(initialNipponShare ?? savedTotal));
     const savedTreat = normalizeInvoiceTreatment(initialInvoiceTreatment);
     const savedInv = computeInvoiceAmounts(savedTotal, savedTreat, Number(initialInvoiceDeduction ?? 0));
+    const savedTier = initialAuthorityTier ? AUTHORITY_TIER_META[initialAuthorityTier as SmAuthorityTier] : null;
+    const savedKitty = initialKittyDelta !== undefined && initialKittyDelta !== null ? Number(initialKittyDelta) : null;
+    const savedProof = initialClaimProofStatus ? CLAIM_PROOF_STATUS_META[initialClaimProofStatus as SmClaimProofStatus] : null;
     return (
       <div className={styles.panel}>
         <div className={styles.schemeStrip}>
@@ -172,6 +222,26 @@ export function SmDiscountSplitControl({
             <span>TKM Bearership: {inr(savedTkm)}</span>
             {' · '}
             <span>Nippon Share: {inr(savedNippon)}</span>
+            {savedTier && (
+              <>
+                {' · '}
+                <span>{savedTier.label}</span>
+              </>
+            )}
+            {savedKitty !== null && savedKitty !== 0 && (
+              <>
+                {' · '}
+                <span style={{ color: savedKitty > 0 ? '#15803d' : '#b91c1c', fontWeight: 700 }}>
+                  {savedKitty > 0 ? `+${inr(savedKitty)} to KITTY` : `-${inr(Math.abs(savedKitty))} KITTY Draw`}
+                </span>
+              </>
+            )}
+            {savedProof && savedProof.tone !== 'gray' && (
+              <>
+                {' · '}
+                <span>{savedProof.label}</span>
+              </>
+            )}
             {' · '}
             <span>
               Invoice: {INVOICE_TREATMENT_META[savedTreat].shortLabel} ({inr(savedInv.invoiceDeduction)} on invoice / {inr(savedInv.offInvoice)} off-invoice)
@@ -186,6 +256,8 @@ export function SmDiscountSplitControl({
     );
   }
 
+  const tierMeta = AUTHORITY_TIER_META[matrixEval.authorityTier];
+
   return (
     <div className={styles.panel}>
       {/* Scheme breakdown entered by SO & verified by TL */}
@@ -194,7 +266,108 @@ export function SmDiscountSplitControl({
           <span className={styles.schemeLabel}>SO / TL Discount Schemes</span>
           <DiscountItemsSummary items={normalizedItems} fallbackTotal={soTypedDiscount} />
         </div>
-        {secondaryActionSlot}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setTkmStr(String(matrixEval.tkmShare));
+              setNipponStr(String(matrixEval.nipponShare));
+            }}
+            style={{
+              height: 28,
+              padding: '0 10px',
+              borderRadius: 6,
+              border: '1px solid #cbd5e1',
+              background: '#ffffff',
+              color: '#0f172a',
+              fontSize: 11.5,
+              fontWeight: 650,
+              cursor: 'pointer',
+            }}
+          >
+            Auto-Split ({matchedMatrix ? `${matchedMatrix.model}` : '50/50 Rules'})
+          </button>
+          {secondaryActionSlot}
+        </div>
+      </div>
+
+      {/* SM Hierarchy Threshold, KITTY P&L & Proof Strip */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          flexWrap: 'wrap',
+          padding: '8px 12px',
+          borderRadius: 8,
+          background: '#f8fafc',
+          border: '1px solid #e2e8f0',
+          fontSize: 11.5,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span
+            style={{
+              padding: '2px 8px',
+              borderRadius: 999,
+              fontWeight: 700,
+              background:
+                tierMeta.tone === 'green'
+                  ? '#dcfce7'
+                  : tierMeta.tone === 'blue'
+                  ? '#dbeafe'
+                  : tierMeta.tone === 'amber'
+                  ? '#fef3c7'
+                  : '#fee2e2',
+              color:
+                tierMeta.tone === 'green'
+                  ? '#166534'
+                  : tierMeta.tone === 'blue'
+                  ? '#1e40af'
+                  : tierMeta.tone === 'amber'
+                  ? '#92400e'
+                  : '#991b1b',
+            }}
+          >
+            {tierMeta.label}
+          </span>
+          <span style={{ color: '#475569' }}>
+            {matchedMatrix
+              ? `SO ≤ ${inr(matchedMatrix.so_limit)} · TL ≤ ${inr(matchedMatrix.tl_limit)} · SM ≤ ${inr(matchedMatrix.sm_limit)}`
+              : 'Default limits: SO ₹10k · TL ₹20k · SM ₹30k (set per Model/Suffix in Schemes & KITTY tab)'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {matchedMatrix && (
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: 999,
+                fontWeight: 700,
+                background: matrixEval.kittyDelta >= 0 ? '#dcfce7' : '#fee2e2',
+                color: matrixEval.kittyDelta >= 0 ? '#166534' : '#991b1b',
+              }}
+            >
+              {matrixEval.kittyDelta >= 0
+                ? `+${inr(matrixEval.kittyDelta)} Added to KITTY${matrixEval.kittyGiven > 0 ? ` (${inr(matrixEval.kittyGiven)} KITTY used)` : ''}`
+                : `-${inr(Math.abs(matrixEval.kittyDelta))} Drawn from KITTY (${inr(matrixEval.kittyGiven)} used)`}
+            </span>
+          )}
+          <span
+            style={{
+              padding: '2px 8px',
+              borderRadius: 999,
+              fontWeight: 700,
+              background: matrixEval.requiredProofs.length > 0 ? '#fef3c7' : '#f1f5f9',
+              color: matrixEval.requiredProofs.length > 0 ? '#92400e' : '#475569',
+            }}
+          >
+            {matrixEval.requiredProofs.length > 0
+              ? `Proof Needed: ${matrixEval.requiredProofs.join(', ')}`
+              : 'Claim Proof: Not Needed'}
+          </span>
+        </div>
       </div>
 
       {/* Bearership Split: Approved Total = TKM Share + Nippon Share */}
@@ -369,6 +542,13 @@ export function SmDiscountSplitControl({
                 invoiceDeduction,
                 existingCustomer,
                 remarks,
+                matrixId: matchedMatrix?.id || null,
+                authorityTier: matrixEval.authorityTier,
+                thresholdLimit: matrixEval.thresholdLimit,
+                dealerSchemeShare: Math.min(nipponNum, matrixEval.dealerSchemeShare),
+                kittyDelta: matrixEval.kittyDelta,
+                subventionShare: Math.min(nipponNum, matrixEval.subventionShare),
+                claimProofStatus: matrixEval.claimProofStatus,
               })
             }
           >

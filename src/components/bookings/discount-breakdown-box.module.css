@@ -41,6 +41,68 @@
   font-variant-numeric: tabular-nums;
 }
 
+.thresholdHintPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.capHint {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.capHintWarn {
+  color: #b45309;
+  font-weight: 700;
+}
+
+.schemeMetaRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 1px;
+}
+
+.metaProof {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.metaAll {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+}
+
+.metaDesc {
+  font-size: 10.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+
 .topGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

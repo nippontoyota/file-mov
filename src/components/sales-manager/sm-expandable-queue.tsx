@@ -21,8 +21,10 @@ import {
 } from '@/modules/bookings/registration';
 import {
   INVOICE_TREATMENT_META,
+  matchMonthlySchemeMatrix,
   normalizeDiscountItems,
   normalizeInvoiceTreatment,
+  type SmMonthlyMatrixRow,
 } from '@/modules/bookings/discounts';
 import type { BookingData } from '@/modules/bookings/fields';
 import { toast } from '@/components/toast';
@@ -66,6 +68,9 @@ export interface SmQueueItem {
     discount_items?: unknown;
     sm_tkm_share?: number | string | null;
     sm_nippon_share?: number | string | null;
+    sm_authority_tier?: string | null;
+    sm_kitty_delta?: number | string | null;
+    sm_claim_proof_status?: string | null;
     discount_invoice_treatment?: string | null;
     discount_invoice_deduction?: number | string | null;
     discount_off_invoice?: number | string | null;
@@ -101,9 +106,13 @@ function inr(v: number | string | null | undefined): string {
 
 export function SmExpandableQueue({
   items,
+  matrices = [],
+  currentMonthYm = '',
   asParam = '',
 }: {
   items: SmQueueItem[];
+  matrices?: SmMonthlyMatrixRow[];
+  currentMonthYm?: string;
   asParam?: string;
 }) {
   const router = useRouter();
@@ -139,6 +148,13 @@ export function SmExpandableQueue({
         discountItems: items,
         existingCustomer: payload.existingCustomer,
         remarks: payload.remarks,
+        matrixId: payload.matrixId,
+        authorityTier: payload.authorityTier,
+        thresholdLimit: payload.thresholdLimit,
+        dealerSchemeShare: payload.dealerSchemeShare,
+        kittyDelta: payload.kittyDelta,
+        subventionShare: payload.subventionShare,
+        claimProofStatus: payload.claimProofStatus,
         asRole: asParam || 'sm',
       });
       setSubmittingId(null);
@@ -223,6 +239,12 @@ export function SmExpandableQueue({
               discountRemarks: item.sub?.discount_remarks,
             });
             const regUnlocked = postAdvanceOk;
+            const matchedMatrix = matchMonthlySchemeMatrix(
+              matrices,
+              item.data.model,
+              item.data.suffix_1,
+              currentMonthYm,
+            );
 
             return (
               <FragmentRow
@@ -406,6 +428,7 @@ export function SmExpandableQueue({
                             customerPhotoDoc={photoDoc}
                             verifiedPayments={verifiedPayments}
                             accessoriesBillB={0}
+                            discountMatrices={matrices}
                             asRole={asParam || 'sm'}
                           />
                         </div>
@@ -463,9 +486,10 @@ export function SmExpandableQueue({
 
                     {/* SM Discount Split & Invoice Treatment Control */}
                     <SmDiscountSplitControl
-                      key={`${item.id}-${item.revision}-${item.sub?.discount_verified_at || 'pending'}`}
+                      key={`${item.id}-${item.revision}-${item.sub?.discount_verified_at || 'pending'}-${matchedMatrix?.id || 'nomatrix'}`}
                       discountItemsRaw={item.sub?.discount_items ?? s2?.discount_items ?? item.data.discount_items}
                       soTypedDiscount={soDiscount}
+                      matchedMatrix={matchedMatrix}
                       initialApprovedDiscount={
                         item.sub?.approved_discount !== null && item.sub?.approved_discount !== undefined
                           ? Number(item.sub.approved_discount)
@@ -481,6 +505,13 @@ export function SmExpandableQueue({
                           ? Number(item.sub.sm_nippon_share)
                           : undefined
                       }
+                      initialAuthorityTier={item.sub?.sm_authority_tier}
+                      initialKittyDelta={
+                        item.sub?.sm_kitty_delta !== null && item.sub?.sm_kitty_delta !== undefined
+                          ? Number(item.sub.sm_kitty_delta)
+                          : undefined
+                      }
+                      initialClaimProofStatus={item.sub?.sm_claim_proof_status}
                       initialInvoiceTreatment={item.sub?.discount_invoice_treatment}
                       initialInvoiceDeduction={
                         item.sub?.discount_invoice_deduction !== null &&

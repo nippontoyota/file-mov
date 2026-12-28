@@ -1,11 +1,13 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { isConfigured, userClient } from "@/lib/supabase/server";
 import { invitationClient } from "@/lib/supabase/admin";
 import { safeError, textField, uuid } from "@/lib/errors";
-import { requireAdmin } from "./session";
+import { requireAdmin, requireStaff } from "./session";
+import { normalizeWhatsappPhone } from "@/modules/notifications/templates";
 import type { Database } from "@/lib/database.types";
 
 export type ActionState = { error?: string; success?: string; link?: string };
@@ -207,6 +209,11 @@ export async function createStaffAccount(_: ActionState, form: FormData): Promis
   const role = textField(form, "role", 20);
   const email = textField(form, "email", 254).toLowerCase();
   const name = textField(form, "name", 100);
+  const rawWhatsapp = textField(form, "whatsapp_number", 24);
+  const normalizedWhatsapp = rawWhatsapp ? normalizeWhatsappPhone(rawWhatsapp) : null;
+  if (rawWhatsapp && !normalizedWhatsapp) {
+    return { error: "Enter a valid 10-digit or E.164 WhatsApp number (e.g. +919847013013)." };
+  }
   if (!uuid.test(operation) || !uuid.test(branch) || (team && !uuid.test(team)) || !["SO", "TL", "SM", "BO", "PDI", "Insurance", "Accounts", "Finance", "Cashier", "Accessories", "Security"].includes(role)) return { error: "Select a valid branch, team and role." };
   // Reserve the request with the administrator's JWT before any Auth operation.
   // Passwords never enter application tables, audit history, action results or logs.
@@ -230,9 +237,48 @@ export async function createStaffAccount(_: ActionState, form: FormData): Promis
     if (completion.error) return { error: created
       ? "The login was created, but its assignment could not be completed. Use Finish account setup under Recent account requests; the original password is retained."
       : "Account creation could not be completed. Check the email; an existing account is never overwritten. You can retry a pending request below." };
+    if (normalizedWhatsapp) {
+      const { data: completedInv } = await client
+        .from("staff_invitations")
+        .select("accepted_by")
+        .eq("id", request)
+        .maybeSingle();
+      if (completedInv?.accepted_by) {
+        await client.rpc("update_staff_whatsapp", {
+          p_operation: randomUUID(),
+          p_staff_id: completedInv.accepted_by,
+          p_whatsapp_number: normalizedWhatsapp,
+        });
+      }
+    }
   } catch { return { error: "Account setup could not be confirmed. Check Recent account requests before retrying; existing passwords are never overwritten." }; }
   revalidatePath("/staff");
   return { success: created ? "Staff account created. The staff member can sign in using the email and password you set. No email has been sent." : "Account setup recovered from an earlier attempt. Its original password is unchanged." };
+}
+
+export async function updateStaffWhatsappAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const { client } = await requireStaff();
+  const operation = textField(form, "operation", 36);
+  const staffId = textField(form, "staff_id", 36);
+  const rawWhatsapp = textField(form, "whatsapp_number", 24);
+  const normalized = rawWhatsapp ? normalizeWhatsappPhone(rawWhatsapp) : null;
+
+  if (!uuid.test(operation) || !uuid.test(staffId)) {
+    return { error: "Refresh the page before updating WhatsApp number." };
+  }
+  if (rawWhatsapp && !normalized) {
+    return { error: "Enter a valid 10-digit mobile or E.164 WhatsApp number (e.g. +919847013013)." };
+  }
+
+  const { error } = await client.rpc("update_staff_whatsapp", {
+    p_operation: operation,
+    p_staff_id: staffId,
+    p_whatsapp_number: normalized || undefined,
+  });
+  if (error) return { error: safeError(error) };
+
+  revalidatePath("/staff");
+  return { success: normalized ? `WhatsApp number saved (${normalized}).` : "WhatsApp number cleared." };
 }
 
 export async function finishStaffAccount(_: ActionState, form: FormData): Promise<ActionState> {

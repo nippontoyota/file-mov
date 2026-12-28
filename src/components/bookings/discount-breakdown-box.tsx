@@ -9,6 +9,7 @@ import {
   normalizeDiscountItems,
   serializeDiscountItems,
   sumDiscountItems,
+  type DiscountCatalogEntry,
   type DiscountLineItem,
 } from '@/modules/bookings/discounts';
 import styles from './discount-breakdown-box.module.css';
@@ -29,6 +30,9 @@ export function DiscountBreakdownBox({
   title = 'Discount Box (Scheme Breakdown)',
   itemsInputName,
   totalInputName,
+  topCatalog,
+  extraCatalog,
+  thresholdHints,
 }: {
   value?: DiscountLineItem[];
   defaultValue?: unknown;
@@ -39,6 +43,9 @@ export function DiscountBreakdownBox({
   title?: string;
   itemsInputName?: string;
   totalInputName?: string;
+  topCatalog?: readonly DiscountCatalogEntry[];
+  extraCatalog?: readonly DiscountCatalogEntry[];
+  thresholdHints?: { soLimit?: number; tlLimit?: number; matrixLabel?: string } | null;
 }) {
   const [internalItems, setInternalItems] = useState<DiscountLineItem[]>(() =>
     normalizeDiscountItems(value ?? defaultValue, legacyTotal),
@@ -46,11 +53,24 @@ export function DiscountBreakdownBox({
 
   const activeItems = value !== undefined ? value : internalItems;
 
+  const effectiveTopTypes = useMemo(
+    () => (topCatalog && topCatalog.length > 0 ? topCatalog : TOP_DISCOUNT_TYPES),
+    [topCatalog],
+  );
+  const effectiveExtraTypes = useMemo(
+    () => (extraCatalog && extraCatalog.length > 0 ? extraCatalog : EXTRA_DISCOUNT_TYPES),
+    [extraCatalog],
+  );
+  const allActiveCatalog = useMemo(
+    () => [...effectiveTopTypes, ...effectiveExtraTypes, ...ALL_DISCOUNT_TYPES],
+    [effectiveTopTypes, effectiveExtraTypes],
+  );
+
   const [showAddPicker, setShowAddPicker] = useState(false);
-  const [pendingExtraKey, setPendingExtraKey] = useState<string>(EXTRA_DISCOUNT_TYPES[0]?.key || '');
+  const [pendingExtraKey, setPendingExtraKey] = useState<string>(effectiveExtraTypes[0]?.key || '');
   const [pendingExtraAmt, setPendingExtraAmt] = useState<string>('');
 
-  const topKeys = useMemo(() => new Set(TOP_DISCOUNT_TYPES.map((t) => t.key)), []);
+  const topKeys = useMemo(() => new Set(effectiveTopTypes.map((t) => t.key)), [effectiveTopTypes]);
 
   const itemMap = useMemo(() => {
     const map = new Map<string, DiscountLineItem>();
@@ -66,9 +86,17 @@ export function DiscountBreakdownBox({
   );
 
   const availableExtraTypes = useMemo(
-    () => EXTRA_DISCOUNT_TYPES.filter((t) => !itemMap.has(t.key)),
-    [itemMap],
+    () => effectiveExtraTypes.filter((t) => !itemMap.has(t.key)),
+    [effectiveExtraTypes, itemMap],
   );
+
+  const catalogByKey = useMemo(() => {
+    const map = new Map<string, DiscountCatalogEntry>();
+    for (const c of allActiveCatalog) {
+      if (!map.has(c.key)) map.set(c.key, c);
+    }
+    return map;
+  }, [allActiveCatalog]);
 
   const totalDiscount = useMemo(() => sumDiscountItems(activeItems), [activeItems]);
 
@@ -109,7 +137,7 @@ export function DiscountBreakdownBox({
   function handleConfirmAddExtra() {
     const targetKey = pendingExtraKey || availableExtraTypes[0]?.key;
     if (!targetKey) return;
-    const entry = ALL_DISCOUNT_TYPES.find((t) => t.key === targetKey);
+    const entry = catalogByKey.get(targetKey);
     if (!entry) return;
     const amount = toPositiveRounded(pendingExtraAmt);
     const next = [
@@ -145,17 +173,26 @@ export function DiscountBreakdownBox({
       )}
 
       <div className={styles.boxHeader}>
-        <span className={styles.boxTitle}>{title}</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span className={styles.boxTitle}>{title}</span>
+          {thresholdHints && (Number(thresholdHints.soLimit) > 0 || Number(thresholdHints.tlLimit) > 0) && (
+            <span className={styles.thresholdHintPill}>
+              {thresholdHints.matrixLabel ? `${thresholdHints.matrixLabel}: ` : ''}
+              SO ≤ ₹{Math.round(thresholdHints.soLimit || 0).toLocaleString('en-IN')} · TL ≤ ₹{Math.round(thresholdHints.tlLimit || 0).toLocaleString('en-IN')}
+            </span>
+          )}
+        </div>
         <span className={styles.totalPill}>
           Total Discount: Rs. {Math.round(totalDiscount).toLocaleString('en-IN')}
         </span>
       </div>
 
-      {/* Standard top 3 + selected additional schemes in one uniform numbered grid */}
+      {/* Configured SM top slots + selected additional schemes in one uniform numbered grid */}
       <div className={styles.topGrid}>
-        {TOP_DISCOUNT_TYPES.map((entry, idx) => {
+        {effectiveTopTypes.map((entry, idx) => {
           const current = itemMap.get(entry.key)?.amount || 0;
           const slNo = idx + 1;
+          const exceedsCap = Boolean(entry.maxAmount && current > entry.maxAmount);
           return (
             <div key={entry.key} className={styles.fieldItem}>
               <div className={styles.itemLabelRow}>
@@ -163,6 +200,11 @@ export function DiscountBreakdownBox({
                   <span className={styles.slNum}>{slNo}.</span>
                   <span className={styles.itemLabel}>{entry.label}</span>
                 </span>
+                {entry.maxAmount ? (
+                  <span className={`${styles.capHint} ${exceedsCap ? styles.capHintWarn : ''}`}>
+                    {exceedsCap ? `Over Cap ₹${entry.maxAmount.toLocaleString('en-IN')}` : `Cap ₹${entry.maxAmount.toLocaleString('en-IN')}`}
+                  </span>
+                ) : null}
               </div>
               <div className={`${styles.amountInputWrap} ${current > 0 ? styles.amountInputWrapActive : ''}`}>
                 <span className={styles.currencyPrefix}>Rs.</span>
@@ -179,12 +221,27 @@ export function DiscountBreakdownBox({
                   onChange={(e) => handleAmountChange(entry.key, entry.label, e.target.value.replace(/[^\d]/g, ''))}
                 />
               </div>
+              {(entry.requiresProof || entry.autoApplyAllUnits || entry.description) && (
+                <div className={styles.schemeMetaRow}>
+                  {entry.requiresProof && (
+                    <span className={styles.metaProof}>Proof: {entry.proofLabel || 'Required'}</span>
+                  )}
+                  {entry.autoApplyAllUnits && (
+                    <span className={styles.metaAll}>All Cars</span>
+                  )}
+                  {entry.description && (
+                    <span className={styles.metaDesc} title={entry.description}>{entry.description}</span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}
 
         {displayedExtraItems.map((item, idx) => {
-          const slNo = TOP_DISCOUNT_TYPES.length + idx + 1;
+          const slNo = effectiveTopTypes.length + idx + 1;
+          const meta = catalogByKey.get(item.key);
+          const exceedsCap = Boolean(meta?.maxAmount && item.amount > meta.maxAmount);
           return (
             <div key={item.key} className={styles.fieldItem}>
               <div className={styles.itemLabelRow}>
@@ -219,6 +276,21 @@ export function DiscountBreakdownBox({
                   onChange={(e) => handleAmountChange(item.key, item.label, e.target.value.replace(/[^\d]/g, ''))}
                 />
               </div>
+              {(meta?.maxAmount || meta?.requiresProof || meta?.description) && (
+                <div className={styles.schemeMetaRow}>
+                  {meta?.maxAmount ? (
+                    <span className={`${styles.capHint} ${exceedsCap ? styles.capHintWarn : ''}`}>
+                      Cap ₹{meta.maxAmount.toLocaleString('en-IN')}
+                    </span>
+                  ) : null}
+                  {meta?.requiresProof && (
+                    <span className={styles.metaProof}>Proof: {meta.proofLabel || 'Required'}</span>
+                  )}
+                  {meta?.description && (
+                    <span className={styles.metaDesc} title={meta.description}>{meta.description}</span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

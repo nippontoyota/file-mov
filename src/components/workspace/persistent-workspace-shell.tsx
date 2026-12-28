@@ -189,16 +189,17 @@ export function PersistentWorkspaceShell({
   const avatarColor = primaryRoleMeta?.color;
 
   const isFrontlineRole =
-    activeRoles.every(role => ["SO", "Cashier", "SM", "PDI", "Insurance"].includes(role)) &&
-    page !== "team-leader" &&
-    page !== "back-office";
+    activeRoles.every(role => ["SO", "Cashier", "SM", "PDI", "Insurance", "BO", "Accounts"].includes(role)) &&
+    page !== "team-leader";
   const hasSidebar =
     !isFrontlineRole &&
     page !== "cashier" &&
     page !== "sales-manager" &&
     page !== "pdi" &&
     page !== "insurance" &&
-    (isAdmin || hasDesks || page === "team-leader" || page === "back-office");
+    page !== "back-office" &&
+    page !== "accounts" &&
+    (isAdmin || hasDesks || page === "team-leader");
 
   if (!hasSidebar) {
     return (
@@ -215,6 +216,10 @@ export function PersistentWorkspaceShell({
                   ? "/pdi?as=pdi"
                   : page === "insurance"
                   ? "/insurance?as=ins"
+                  : page === "back-office"
+                  ? "/back-office?as=bo"
+                  : page === "accounts"
+                  ? "/accounts?as=acc"
                   : activeAsKey
                   ? `/bookings?as=${activeAsKey}`
                   : "/bookings"
@@ -254,10 +259,6 @@ export function PersistentWorkspaceShell({
 
   const brandHref = page === "team-leader"
     ? "/team-leader?as=tl"
-    : page === "back-office"
-    ? "/back-office?as=bo"
-    : page === "accounts"
-    ? `/accounts${activeAsKey ? `?as=${activeAsKey}` : ""}`
     : page === "finance"
     ? `/finance${activeAsKey ? `?as=${activeAsKey}` : ""}`
     : page === "accessories"
@@ -338,10 +339,10 @@ export function PersistentWorkspaceShell({
       if (isTL) deskItems.push({ href: "/team-leader?as=tl", label: "TL desk", icon: "approval", active: page === "team-leader", accentColor: roles.TL.color });
       if (isSM) deskItems.push({ href: "/sales-manager?as=sm", label: "SM desk", icon: "car", active: (page as string) === "sales-manager", accentColor: roles.SM.color });
       if (isCashier) deskItems.push({ href: "/cashier", label: "Cashier desk", icon: "wallet", active: (page as string) === "cashier", accentColor: roles.Cashier.color });
-      if (isBO) deskItems.push({ href: "/back-office?as=bo", label: "Back Office desk", icon: "tools", active: page === "back-office", accentColor: roles.BO.color });
+      if (isBO) deskItems.push({ href: "/back-office?as=bo", label: "Back Office desk", icon: "tools", active: (page as string) === "back-office", accentColor: roles.BO.color });
       if (isPDI) deskItems.push({ href: "/pdi?as=pdi", label: "PDI desk", icon: "car", active: (page as string) === "pdi", accentColor: roles.PDI.color });
       if (isInsurance) deskItems.push({ href: "/insurance?as=ins", label: "Insurance desk", icon: "shield", active: (page as string) === "insurance", accentColor: roles.Insurance.color });
-      if (isAccounts) deskItems.push({ href: "/accounts?as=acc", label: "Accounts desk", icon: "card", active: page === "accounts", accentColor: roles.Accounts.color });
+      if (isAccounts) deskItems.push({ href: "/accounts?as=acc", label: "Accounts desk", icon: "card", active: (page as string) === "accounts", accentColor: roles.Accounts.color });
       if (isFinance) deskItems.push({ href: "/finance?as=fin", label: "Finance desk", icon: "wallet", active: page === "finance", accentColor: roles.Finance.color });
       if (isAccessories) deskItems.push({ href: "/accessories?as=accessories", label: "Accessories desk", icon: "tools", active: page === "accessories", accentColor: roles.Accessories.color });
       if (isSecurity) deskItems.push({ href: "/security?as=security", label: "Security desk", icon: "shield", active: page === "security", accentColor: roles.Security.color });

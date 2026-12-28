@@ -412,6 +412,20 @@ A request to adjust a label or fix an implementation bug within an agreed rule d
 - **Trace / dependencies:** R-03, R-04, R-05, R-07; D-18.
 
 
+## 28. Assigned SO WhatsApp Notifications via DoubleTick: CHG-25
+
+- **Date / status:** 2026-12-28; confirmed by the user and implemented locally (live sending awaits user-supplied DoubleTick API key and sender/template configuration; runs in safe simulated mode locally without external credentials).
+- **Evidence / authority:** User explicitly confirmed sending DoubleTick WhatsApp template notifications **only to the assigned Sales Officer (`bookings.so_id`)** at confirmed registration milestones, superseding the WhatsApp deferral in `A-04` for this specific SO notification flow while keeping Customer/TL un-notified and keeping Sales Manager completed-registration visibility restricted to **Temporary registrations only** until Permanent post-waiting completion is finalized.
+- **Confirmed trigger scope:**
+  - **Insurance Done → Sent to Back Office (`insurance_done`)**: Fires for both Temporary and Permanent bookings when Insurance completes/returns to BO.
+  - **Temporary Registration (`temp_reg_completed`)**: Fires **one combined WhatsApp message** when Road Tax is saved (`record_road_tax_payment` marks Temporary Registration immediately completed), avoiding duplicate Road Tax + Completion alerts at the same step.
+  - **Permanent Registration (`perm_waiting_plate`)**: Fires **one WhatsApp message** when Road Tax is saved (`record_road_tax_payment`), informing the SO that Road Tax is paid and the booking is waiting for permanent vehicle number allocation in BO. Post-waiting Permanent completion alerts are deferred until that flow is confirmed.
+- **Before / after:**
+  - Migration `supabase/migrations/20261228001000_so_whatsapp_doubletick_notifications.sql` adds normalized `whatsapp_number` to `public.staff`, `public.so_whatsapp_notifications` (uniquely keyed by `(booking_id, stage)`), `public.update_staff_whatsapp`, `public.prepare_so_whatsapp_notification`, and `public.record_so_whatsapp_result`.
+  - Added DoubleTick client (`src/lib/doubletick.ts`) and stage notification coordinator (`src/modules/notifications/so-whatsapp.ts`), wired non-blockingly into Insurance and Road Tax server actions and exposed in `/staff` and `/bookings/[id]`.
+- **Trace / dependencies:** Updates engineering default `A-04` for assigned-SO registration milestone alerts; R-06, R-11, R-13.
+
+
 
 
 

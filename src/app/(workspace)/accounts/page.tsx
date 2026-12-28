@@ -25,7 +25,6 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   if (!accountsMembership) redirect('/workspace');
 
   const branchId = accountsMembership.branch_id;
-  const branchName = accountsMembership.branches?.name || 'Showroom';
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
@@ -46,6 +45,8 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           data,
           bo_preparations (
             accounts_dispatched_at,
+            accounts_returned_at,
+            road_tax_dispatched_at,
             accounts_completed_at
           ),
           sales_submissions (
@@ -62,6 +63,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
           accounts_records (
             id,
             status,
+            tally_voucher_no,
             invoice_number,
             invoice_date,
             total_invoice_amount,
@@ -91,6 +93,20 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
     const accounts = Array.isArray(b.accounts_records) ? b.accounts_records[0] : b.accounts_records;
     const delivery = Array.isArray(b.delivery_records) ? b.delivery_records[0] : b.delivery_records;
     const data = bookingData(b.data);
+
+    const isCleared = Boolean(prep?.accounts_completed_at) || accounts?.status === 'cleared';
+    const isRoadTaxDispatched = Boolean(prep?.road_tax_dispatched_at);
+    const hasRoadTax = Boolean(accounts?.road_tax_receipt_no);
+    const isReturnedToBo = Boolean(prep?.accounts_returned_at);
+    const hasTallyDone = Boolean(accounts?.tally_voucher_no && accounts?.invoice_number);
+    const hasFastagDone = Boolean(accounts?.fastag_bank && accounts?.fastag_tag_id);
+
+    let priorityRank = 4;
+    if (isRoadTaxDispatched && !hasRoadTax && !isCleared) priorityRank = 1; // Road Tax due now
+    else if (!hasTallyDone || !hasFastagDone) priorityRank = 2; // Tally / FASTag pending
+    else if (isReturnedToBo && !isRoadTaxDispatched && !isCleared) priorityRank = 3; // Waiting BO VAHAN check
+    else if (!isCleared) priorityRank = 2; // Complete clearance / road tax paid
+
     return {
       ...b,
       prep,
@@ -99,23 +115,26 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       accounts,
       delivery,
       data,
+      priorityRank,
     };
-  }).filter(b => Boolean(b.prep?.accounts_dispatched_at || b.accounts));
+  })
+    .filter(b => Boolean(b.prep?.accounts_dispatched_at || b.accounts))
+    .sort((a, b) => a.priorityRank - b.priorityRank);
 
   const totalFiles = allDispatched.length;
-  const pendingInvoiceCount = allDispatched.filter(b => !b.accounts?.invoice_number).length;
+  const pendingInvoiceCount = allDispatched.filter(b => !b.accounts?.tally_voucher_no || !b.accounts?.invoice_number).length;
   const pendingFastagCount = allDispatched.filter(b => !b.accounts?.fastag_tag_id).length;
-  const pendingRoadTaxCount = allDispatched.filter(b => !b.accounts?.road_tax_receipt_no).length;
+  const pendingRoadTaxCount = allDispatched.filter(b => Boolean(b.prep?.road_tax_dispatched_at) && !b.accounts?.road_tax_receipt_no).length;
   const clearedCount = allDispatched.filter(b => Boolean(b.prep?.accounts_completed_at) || b.accounts?.status === 'cleared').length;
   const archivePendingCount = allDispatched.filter(b => Boolean(b.delivery?.security_file_returned_at) && !b.delivery?.archived_at).length;
 
   let filtered = allDispatched;
   if (activeTab === 'pending_invoice') {
-    filtered = filtered.filter(b => !b.accounts?.invoice_number);
+    filtered = filtered.filter(b => !b.accounts?.tally_voucher_no || !b.accounts?.invoice_number);
   } else if (activeTab === 'pending_fastag') {
     filtered = filtered.filter(b => !b.accounts?.fastag_tag_id);
   } else if (activeTab === 'pending_road_tax') {
-    filtered = filtered.filter(b => !b.accounts?.road_tax_receipt_no);
+    filtered = filtered.filter(b => Boolean(b.prep?.road_tax_dispatched_at) && !b.accounts?.road_tax_receipt_no);
   } else if (activeTab === 'cleared') {
     filtered = filtered.filter(b => Boolean(b.prep?.accounts_completed_at) || b.accounts?.status === 'cleared');
   } else if (activeTab === 'archive_pending') {
@@ -146,7 +165,6 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       <div className={styles.header}>
         <div>
           <h1>Accounts Desk</h1>
-          <p className={styles.branchMeta}>{branchName}</p>
         </div>
       </div>
 
@@ -162,7 +180,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
             href={buildTabHref('pending_invoice')}
             className={`${styles.filterTab} ${activeTab === 'pending_invoice' ? styles.filterTabActive : ''}`}
           >
-            Invoice <span className={styles.tabBadge}>{pendingInvoiceCount}</span>
+            Tally <span className={styles.tabBadge}>{pendingInvoiceCount}</span>
           </Link>
           <Link
             href={buildTabHref('pending_fastag')}
@@ -223,6 +241,8 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
         ) : (
           filtered.map((b, index) => {
             const isCleared = Boolean(b.prep?.accounts_completed_at) || b.accounts?.status === 'cleared';
+            const isRoadTaxDispatched = Boolean(b.prep?.road_tax_dispatched_at);
+            const isReturnedToBo = Boolean(b.prep?.accounts_returned_at);
             const hasInvoice = Boolean(b.accounts?.invoice_number);
             const hasFastag = Boolean(b.accounts?.fastag_tag_id);
             const hasRoadTax = Boolean(b.accounts?.road_tax_receipt_no);
@@ -261,7 +281,11 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
 
                 <div className={styles.stepChips}>
                   <span className={`${styles.stepChip} ${hasInvoice ? styles.stepChipDone : styles.stepChipIdle}`}>
-                    {hasInvoice ? `Invoice · ${b.accounts?.invoice_number}` : 'Invoice'}
+                    {hasInvoice
+                      ? b.accounts?.tally_voucher_no
+                        ? `Tally · ${b.accounts.tally_voucher_no}`
+                        : `Tally · ${b.accounts?.invoice_number}`
+                      : 'Tally & Invoice'}
                   </span>
                   <span className={`${styles.stepChip} ${hasFastag ? styles.stepChipDone : styles.stepChipIdle}`}>
                     FASTag
@@ -276,6 +300,16 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                     <span className={`${styles.statusIndicator} ${styles.statusClearedText}`}>
                       <span className={`${styles.statusDot} ${styles.dotCleared}`} aria-hidden="true" />
                       Cleared
+                    </span>
+                  ) : isRoadTaxDispatched ? (
+                    <span className={`${styles.statusIndicator} ${hasRoadTax ? styles.statusClearedText : styles.statusPendingText}`}>
+                      <span className={`${styles.statusDot} ${hasRoadTax ? styles.dotCleared : styles.dotPending}`} aria-hidden="true" />
+                      {hasRoadTax ? 'Road Tax Paid' : 'Road Tax Pending'}
+                    </span>
+                  ) : isReturnedToBo ? (
+                    <span className={`${styles.statusIndicator} ${styles.statusClearedText}`}>
+                      <span className={`${styles.statusDot} ${styles.dotCleared}`} aria-hidden="true" />
+                      Returned to BO
                     </span>
                   ) : (
                     <span className={`${styles.statusIndicator} ${styles.statusPendingText}`}>

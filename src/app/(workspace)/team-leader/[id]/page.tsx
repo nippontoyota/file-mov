@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { TlCounterCheckWorkbench } from '@/components/team-leader/tl-counter-check-workbench';
 import { bookingData } from '@/modules/bookings/fields';
+import { fetchBranchDiscountCatalog } from '@/modules/bookings/discount-catalog.server';
 import { uuid } from '@/lib/errors';
 
 export const metadata: Metadata = {
@@ -69,6 +70,7 @@ export default async function TeamLeaderFilePage({
         customer_name: data.customer_name || 'Customer',
       }
     : null;
+  const discountMatrices = await fetchBranchDiscountCatalog(session.client, b.branch_id);
 
   return (
     <TlCounterCheckWorkbench
@@ -79,6 +81,7 @@ export default async function TeamLeaderFilePage({
       documents={docsRes.data || []}
       payments={paymentsRes.data || []}
       pendingVehicleChange={pendingVc}
+      discountMatrices={discountMatrices}
       asParam={asParam}
     />
   );

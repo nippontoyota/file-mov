@@ -3,12 +3,14 @@ import { startTransition, useActionState, useEffect, useRef, type ReactNode } fr
 import type { ActionState } from "@/modules/identity/actions";
 import { toast } from "@/components/toast";
 
-export function ActionForm({ action, children, label, secondary = false, disabled = false, disabledReason, hideDisabledReasonText = false, centerSubmit = false }: {
+export function ActionForm({ action, children, label, secondary = false, disabled = false, disabledReason, hideDisabledReasonText = false, centerSubmit = false, hideSubmit = false, hideInlineSuccess = false }: {
   action: (state: ActionState, form: FormData) => Promise<ActionState>;
   children?: ReactNode; label: string; secondary?: boolean;
   disabled?: boolean; disabledReason?: string;
   hideDisabledReasonText?: boolean;
   centerSubmit?: boolean;
+  hideSubmit?: boolean;
+  hideInlineSuccess?: boolean;
 }) {
   const [state, submit, pending] = useActionState(action, {});
   const formRef = useRef<HTMLFormElement>(null);
@@ -35,9 +37,20 @@ export function ActionForm({ action, children, label, secondary = false, disable
     }
     startTransition(() => submit(form));
   }}>
-    <div title={disabled ? disabledReason : undefined} style={disabled ? { cursor: 'not-allowed', display: 'inline-block' } : undefined}>
+    <div
+      title={disabled ? disabledReason : undefined}
+      style={
+        disabled
+          ? {
+              cursor: 'not-allowed',
+              display: centerSubmit ? 'block' : 'inline-block',
+              width: centerSubmit ? '100%' : undefined,
+            }
+          : undefined
+      }
+    >
       <fieldset disabled={pending || disabled}>{children}
-        {centerSubmit ? (
+        {hideSubmit ? null : centerSubmit ? (
           <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '12px' }}>
             <button
               type="submit"
@@ -68,11 +81,11 @@ export function ActionForm({ action, children, label, secondary = false, disable
         )}
       </fieldset>
     </div>
-    {disabled && disabledReason && !hideDisabledReasonText && (
-      <p style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '6px' }}>{disabledReason}</p>
+    {!hideSubmit && disabled && disabledReason && !hideDisabledReasonText && (
+      <p style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '6px', textAlign: centerSubmit ? 'center' : undefined }}>{disabledReason}</p>
     )}
     {state.error && <p role="alert" className="error">{state.error}</p>}
-    {state.success && <p role="status" className="success">{state.success}</p>}
+    {!hideSubmit && !hideInlineSuccess && state.success && <p role="status" className="success">{state.success}</p>}
     {state.link && <label>Private invitation link<textarea readOnly rows={4} value={state.link} onFocus={e => e.target.select()} /></label>}
   </form>;
 }

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireSales, bookingSuggestions } from '@/modules/bookings/session';
+import { fetchBranchDiscountCatalog } from '@/modules/bookings/discount-catalog.server';
 import { OrderIntakeWorkbench } from '@/components/bookings/order-intake-workbench';
 import styles from '@/components/bookings/booking.module.css';
 
@@ -17,7 +18,7 @@ export default async function NewBooking({ searchParams }: { searchParams: Promi
   const initialData = {};
   const branchId = scopes[0].branch_id;
 
-  const [suggestions, ctdmsRes, existingBookingsRes, stockEventsRes] = await Promise.all([
+  const [suggestions, ctdmsRes, existingBookingsRes, stockEventsRes, discountMatrices] = await Promise.all([
     bookingSuggestions(session.client, session.user.id),
     session.client
       .from('ctdms_orders')
@@ -37,6 +38,7 @@ export default async function NewBooking({ searchParams }: { searchParams: Promi
       .eq('branch_id', branchId)
       .in('event_type', ['blocked', 'reallotted'])
       .limit(50),
+    fetchBranchDiscountCatalog(session.client, branchId),
   ]);
 
   const activeOrderSet = new Set(
@@ -81,6 +83,7 @@ export default async function NewBooking({ searchParams }: { searchParams: Promi
       suggestions={suggestions}
       scopes={scopes.map(m => ({ id: m.id, label: `${m.branches?.name} / ${m.teams?.name}` }))}
       soName={session.profile.display_name}
+      discountMatrices={discountMatrices}
     />
   </>;
 }

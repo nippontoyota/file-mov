@@ -205,7 +205,7 @@ export const TOYOTA_SPECS: Record<string, {
 export function getDefaultForm20Data(
   data: BookingData,
   allocationRef?: string | null,
-  branchName?: string | null,
+  _branchName?: string | null,
   savedForm20?: Partial<Form20Data> | null
 ): Form20Data {
   const modelKey = (data.model || '').toLowerCase().trim();
@@ -220,7 +220,6 @@ export function getDefaultForm20Data(
     seating: '5 (including driver)',
   };
 
-  const branchText = branchName || 'Kalamassery, Kochi';
   const dealerAddress = `Nippon Motor Corporation Private Ltd, NH 47, South Kalamassery, Kochi, Kerala - 682033`;
 
   const now = new Date();
@@ -239,8 +238,10 @@ export function getDefaultForm20Data(
   const defaultChassis = allocationRef || 'MBJ11ZX2026TEST';
   const defaultEngine = defaultChassis ? `M20A-E${defaultChassis.slice(-7)}` : 'M20A-E9012481';
 
-  const rawData = data as Record<string, any>;
-  const hasFinancier = Boolean(rawData.financer_bank && String(rawData.financer_bank).trim() !== '');
+  const rawData = data as Record<string, unknown>;
+  const financerBankText = typeof rawData.financer_bank === 'string' ? rawData.financer_bank.trim() : '';
+  const hasFinancier = Boolean(financerBankText);
+  const panRaw = typeof rawData.pan_number === 'string' ? rawData.pan_number : typeof rawData.pan === 'string' ? rawData.pan : '';
 
   const base: Form20Data = {
     licensing_authority: `Sub RT Office, Kalamassery / Ernakulam`,
@@ -253,7 +254,7 @@ export function getDefaultForm20Data(
 
     duration_of_stay: '12 Years',
     mobile_number: data.contact_person || '',
-    pan_number: (rawData.pan_number || rawData.pan || '').toUpperCase(),
+    pan_number: panRaw.toUpperCase(),
     place_of_birth: 'Ernakulam, Kerala',
     migration_year: 'N/A',
     nominee_name: '',
@@ -297,8 +298,8 @@ export function getDefaultForm20Data(
     application_date: todayFormatted,
 
     agreement_type: hasFinancier ? 'hypothecation' : 'none',
-    financier_name: hasFinancier ? (rawData.financer_bank || 'State Bank of India') : '',
-    financier_address: hasFinancier ? `${rawData.financer_bank || 'State Bank of India'}, Kalamassery Branch, Kochi` : '',
+    financier_name: hasFinancier ? financerBankText : '',
+    financier_address: hasFinancier ? `${financerBankText}, Kalamassery Branch, Kochi` : '',
 
     inspecting_authority_name: 'Motor Vehicles Inspector',
     inspecting_authority_desig: 'MVI / AMVI, Kalamassery SRTO',

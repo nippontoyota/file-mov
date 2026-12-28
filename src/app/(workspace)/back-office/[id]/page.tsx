@@ -22,7 +22,13 @@ export default async function BackOfficeWorkbenchPage({
   if (!uuid.test(id)) notFound();
 
   const search = await searchParams;
-  const initialTab = (search?.tab === 'pdi' || search?.tab === 'forms' || search?.tab === 'form20')
+  const initialTab = (
+    search?.tab === 'stage1' ||
+    search?.tab === 'pdi' ||
+    search?.tab === 'vahan' ||
+    search?.tab === 'forms' ||
+    search?.tab === 'form20'
+  )
     ? search.tab
     : undefined;
 
@@ -44,12 +50,12 @@ export default async function BackOfficeWorkbenchPage({
       .order('created_at', { ascending: false }),
     session.client
       .from('insurance_policies')
-      .select('id,status,policy_number,issued_at,company_name,premium_amount,insurance_channel,external_reason,policy_tenure_type,coverage_type,margin_amount,pa_cover')
+      .select('id,status,policy_number,issued_at,company_name,premium_amount,idv_amount,policy_start_date,policy_end_date,insurance_channel,external_reason,external_notes,policy_tenure_type,coverage_type,margin_amount,pa_cover,document_id')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
       .from('accounts_records')
-      .select('id,status,invoice_number,invoice_date,invoiced_at,ex_showroom_amount,tcs_amount,fastag_tag_id,fastag_security_deposit,road_tax_receipt_no,road_tax_amount')
+      .select('id,status,invoice_number,invoice_date,invoiced_at,ex_showroom_amount,tcs_amount,total_invoice_amount,tally_voucher_no,tally_entry_date,fastag_tag_id,fastag_bank,fastag_security_deposit,road_tax_receipt_no,road_tax_amount,road_tax_paid_date,road_tax_recorded_at')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client

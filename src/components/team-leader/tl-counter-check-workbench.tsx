@@ -124,6 +124,7 @@ interface TlCounterCheckWorkbenchProps {
   documents: DocItem[];
   payments: PaymentItem[];
   pendingVehicleChange?: PendingVehicleChangeItem | null;
+  discountMatrices?: readonly import('@/modules/bookings/discounts').SmMonthlyMatrixRow[];
   asParam?: string;
 }
 
@@ -136,6 +137,7 @@ export function TlCounterCheckWorkbench({
   documents,
   payments,
   pendingVehicleChange,
+  discountMatrices,
   asParam,
 }: TlCounterCheckWorkbenchProps) {
   const router = useRouter();
@@ -2042,6 +2044,7 @@ export function TlCounterCheckWorkbench({
                       customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
                       verifiedPayments={verifiedRegPayments}
                       accessoriesBillB={0}
+                      discountMatrices={discountMatrices}
                       asRole={asParam || 'tl'}
                       onOpenChange={setRegModalOpen}
                     />

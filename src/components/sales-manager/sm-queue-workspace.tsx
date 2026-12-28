@@ -4,20 +4,49 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import { Icon } from '@/components/workspace/icon';
 import { SmExpandableQueue, type SmQueueItem } from './sm-expandable-queue';
+import {
+  SmSchemesKittyWindow,
+  type SmClaimBookingSummary,
+} from './sm-schemes-kitty-window';
+import {
+  SmTempRegistrationsPanel,
+  type SmCompletedTempRegistrationItem,
+} from './sm-temp-registrations-panel';
+import type {
+  SmKittyLedgerEntryRow,
+  SmKittyMonthlyPoolRow,
+  SmMonthlyMatrixRow,
+} from '@/modules/bookings/discounts';
 import styles from '@/app/(workspace)/sales-manager/sales-manager.module.css';
 
-export type SmQueueTab = 'awaiting_review' | 'allocated' | 'all';
+export type SmQueueTab = 'awaiting_review' | 'allocated' | 'temp_registrations' | 'all' | 'schemes_kitty';
 
 export function SmQueueWorkspace({
   allItems,
+  tempRegistrations = [],
   initialTab,
   initialQuery = '',
   asParam = '',
+  branchId = '',
+  currentMonthYm = '',
+  canManageSchemes = false,
+  matrices = [],
+  pools = [],
+  ledgerEntries = [],
+  claimBookings = [],
 }: {
   allItems: SmQueueItem[];
+  tempRegistrations?: SmCompletedTempRegistrationItem[];
   initialTab: SmQueueTab;
   initialQuery?: string;
   asParam?: string;
+  branchId?: string;
+  currentMonthYm?: string;
+  canManageSchemes?: boolean;
+  matrices?: SmMonthlyMatrixRow[];
+  pools?: SmKittyMonthlyPoolRow[];
+  ledgerEntries?: SmKittyLedgerEntryRow[];
+  claimBookings?: SmClaimBookingSummary[];
 }) {
   const [activeTab, setActiveTab] = useState<SmQueueTab>(initialTab);
   const [query, setQuery] = useState(initialQuery);
@@ -81,6 +110,29 @@ export function SmQueueWorkspace({
     return list;
   }, [allItems, activeTab, query]);
 
+  const filteredTempRegistrations = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return tempRegistrations;
+    return tempRegistrations.filter(item =>
+      item.customerName.toLowerCase().includes(q) ||
+      item.orderId.toLowerCase().includes(q) ||
+      item.model.toLowerCase().includes(q) ||
+      item.vin.toLowerCase().includes(q) ||
+      item.roadTaxReceiptNo.toLowerCase().includes(q) ||
+      item.vahanAppNo.toLowerCase().includes(q) ||
+      item.soName.toLowerCase().includes(q)
+    );
+  }, [tempRegistrations, query]);
+
+  const yesterdayTempCount = useMemo(
+    () => tempRegistrations.filter(t => t.bucket === 'yesterday').length,
+    [tempRegistrations],
+  );
+  const todayTempCount = useMemo(
+    () => tempRegistrations.filter(t => t.bucket === 'today').length,
+    [tempRegistrations],
+  );
+
   function syncUrl(nextTab: SmQueueTab, nextQuery: string) {
     if (typeof window === 'undefined') return;
     const qs = new URLSearchParams();
@@ -105,11 +157,78 @@ export function SmQueueWorkspace({
   const tabs: Array<{ key: SmQueueTab; label: string; count: number }> = [
     { key: 'awaiting_review', label: 'Registration & Approval Queue', count: smActionCount },
     { key: 'allocated', label: 'Sent to Back Office', count: sentToBoCount },
+    { key: 'temp_registrations', label: 'Completed Temp Reg', count: tempRegistrations.length },
     { key: 'all', label: 'All Files', count: totalFiles },
+    ...(canManageSchemes
+      ? [{ key: 'schemes_kitty' as const, label: 'Schemes & KITTY Window', count: matrices.filter((m) => m.month_ym === currentMonthYm && m.active).length }]
+      : []),
   ];
 
   return (
     <MotionConfig reducedMotion="user">
+      {tempRegistrations.length > 0 && activeTab !== 'temp_registrations' && activeTab !== 'schemes_kitty' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: '14px',
+            borderRadius: '10px',
+            background: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 750,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                padding: '3px 8px',
+                borderRadius: '999px',
+                background: '#15803d',
+                color: '#ffffff',
+              }}
+            >
+              Temp Reg Completed
+            </span>
+            <span style={{ fontSize: '13px', fontWeight: 650, color: '#064e3b' }}>
+              {yesterdayTempCount > 0 ? `${yesterdayTempCount} yesterday (evening)` : ''}
+              {yesterdayTempCount > 0 && todayTempCount > 0 ? ' · ' : ''}
+              {todayTempCount > 0 ? `${todayTempCount} today` : ''}
+              {yesterdayTempCount === 0 && todayTempCount === 0 ? `${tempRegistrations.length} completed temporary registration(s)` : ''}
+            </span>
+            <span style={{ fontSize: '12px', color: '#047857' }}>
+              {tempRegistrations
+                .slice(0, 3)
+                .map(t => `${t.customerName} (#${t.orderId})`)
+                .join(' · ')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectTab('temp_registrations')}
+            style={{
+              minHeight: '30px',
+              padding: '5px 12px',
+              borderRadius: '7px',
+              border: '1px solid #047857',
+              background: '#ffffff',
+              color: '#047857',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            View Temp Registrations ({tempRegistrations.length}) →
+          </button>
+        </div>
+      )}
       <div className={styles.filterBar}>
         <div className={styles.tabs} role="tablist" aria-label="Sales Manager Queue Views">
           {tabs.map(t => {
@@ -174,7 +293,22 @@ export function SmQueueWorkspace({
           exit={{ opacity: 0, y: -4 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
         >
-          {filtered.length === 0 ? (
+          {activeTab === 'schemes_kitty' && canManageSchemes ? (
+            <SmSchemesKittyWindow
+              branchId={branchId}
+              currentMonthYm={currentMonthYm}
+              matrices={matrices}
+              pools={pools}
+              ledgerEntries={ledgerEntries}
+              claimBookings={claimBookings}
+              asParam={asParam || 'sm'}
+            />
+          ) : activeTab === 'temp_registrations' ? (
+            <SmTempRegistrationsPanel
+              items={filteredTempRegistrations}
+              asParam={asParam}
+            />
+          ) : filtered.length === 0 ? (
             <div className={styles.tableCard}>
               <div className={styles.emptyState}>
                 <Icon name="car" />
@@ -182,7 +316,12 @@ export function SmQueueWorkspace({
               </div>
             </div>
           ) : (
-            <SmExpandableQueue items={filtered} asParam={asParam} />
+            <SmExpandableQueue
+              items={filtered}
+              matrices={matrices}
+              currentMonthYm={currentMonthYm}
+              asParam={asParam}
+            />
           )}
         </motion.div>
       </AnimatePresence>

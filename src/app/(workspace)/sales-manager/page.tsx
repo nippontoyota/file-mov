@@ -3,7 +3,23 @@ import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache-tags';
+import {
+  formatDiscountSummary,
+  normalizeDiscountItems,
+  normalizeSchemeRules,
+  type SmClaimProofStatus,
+  type SmKittyLedgerEntryRow,
+  type SmKittyMonthlyPoolRow,
+  type SmMonthlyMatrixRow,
+} from '@/modules/bookings/discounts';
+import { getCurrentYearMonthIST } from '@/modules/team-leader/priority';
 import type { SmQueueItem } from '@/components/sales-manager/sm-expandable-queue';
+import type { SmClaimBookingSummary } from '@/components/sales-manager/sm-schemes-kitty-window';
+import type {
+  SmCompletedTempRegistrationItem,
+  TempRegRecencyBucket,
+} from '@/components/sales-manager/sm-temp-registrations-panel';
+import type { RegistrationStage1Data } from '@/modules/bookings/registration';
 import { SmQueueWorkspace, type SmQueueTab } from '@/components/sales-manager/sm-queue-workspace';
 import styles from './sales-manager.module.css';
 
@@ -25,7 +41,17 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
   const branchId = smMembership.branch_id;
   const rawTab = params.tab || 'awaiting_review';
   const activeTab: SmQueueTab =
-    rawTab === 'allocated' ? 'allocated' : rawTab === 'all' ? 'all' : 'awaiting_review';
+    rawTab === 'allocated'
+      ? 'allocated'
+      : rawTab === 'all'
+      ? 'all'
+      : rawTab === 'temp_registrations'
+      ? 'temp_registrations'
+      : rawTab === 'schemes_kitty'
+      ? 'schemes_kitty'
+      : 'awaiting_review';
+  const currentMonthYm = getCurrentYearMonthIST();
+  const isStrictSM = smMembership.role === 'SM';
 
   const bookingsData = await cachedQuery(
     ['sales-manager-queue-v3', branchId, session.user.id, smMembership.role],
@@ -53,6 +79,12 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
             discount_items,
             sm_tkm_share,
             sm_nippon_share,
+            sm_authority_tier,
+            sm_threshold_limit,
+            sm_dealer_scheme_share,
+            sm_kitty_delta,
+            sm_subvention_share,
+            sm_claim_proof_status,
             discount_invoice_treatment,
             discount_invoice_deduction,
             discount_off_invoice,
@@ -98,6 +130,19 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
             created_at,
             proof_document_id,
             receipt_document_id
+          ),
+          bo_preparations(
+            accounts_completed_at,
+            rto_completed_at,
+            reg_completed_at,
+            reg_completion_mode,
+            vahan_app_no
+          ),
+          accounts_records(
+            road_tax_receipt_no,
+            road_tax_amount,
+            road_tax_paid_date,
+            road_tax_recorded_at
           )
         `)
         .eq('branch_id', branchId)
@@ -109,14 +154,86 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
     },
   );
 
+  const [matricesRes, poolsRes, ledgerRes] = await Promise.all([
+    session.client
+      .from('sm_monthly_scheme_matrices')
+      .select('*')
+      .eq('branch_id', branchId)
+      .eq('active', true)
+      .order('month_ym', { ascending: false })
+      .order('model', { ascending: true }),
+    session.client
+      .from('sm_kitty_monthly_pools')
+      .select('*')
+      .eq('branch_id', branchId)
+      .order('month_ym', { ascending: false }),
+    session.client
+      .from('sm_kitty_ledger_entries')
+      .select('*')
+      .eq('branch_id', branchId)
+      .order('created_at', { ascending: false })
+      .limit(300),
+  ]);
+
+  const matrices: SmMonthlyMatrixRow[] = (matricesRes.data || []).map((m) => ({
+    id: m.id,
+    branch_id: m.branch_id,
+    month_ym: m.month_ym,
+    model: m.model,
+    suffix: m.suffix || '',
+    so_limit: Number(m.so_limit || 0),
+    tl_limit: Number(m.tl_limit || 0),
+    sm_limit: Number(m.sm_limit || 0),
+    management_budget: Number(m.management_budget || 0),
+    kitty_allowance: Number(m.kitty_allowance || 0),
+    scheme_rules: normalizeSchemeRules(m.scheme_rules),
+    notes: m.notes,
+    active: Boolean(m.active),
+    updated_by_name: m.updated_by_name,
+    updated_at: m.updated_at,
+  }));
+
+  const pools: SmKittyMonthlyPoolRow[] = (poolsRes.data || []).map((p) => ({
+    branch_id: p.branch_id,
+    month_ym: p.month_ym,
+    opening_balance: Number(p.opening_balance || 0),
+    carry_forward_enabled: Boolean(p.carry_forward_enabled),
+    notes: p.notes,
+    updated_by_name: p.updated_by_name,
+  }));
+
+  const ledgerEntries: SmKittyLedgerEntryRow[] = (ledgerRes.data || []).map((e) => ({
+    id: e.id,
+    month_ym: e.month_ym,
+    booking_id: e.booking_id,
+    order_number: e.order_number,
+    customer_name: e.customer_name,
+    model: e.model,
+    suffix: e.suffix,
+    entry_type: e.entry_type,
+    amount: Number(e.amount || 0),
+    threshold_limit: Number(e.threshold_limit || 0),
+    approved_discount: Number(e.approved_discount || 0),
+    tkm_share: Number(e.tkm_share || 0),
+    dealer_scheme_share: Number(e.dealer_scheme_share || 0),
+    subvention_share: Number(e.subvention_share || 0),
+    notes: e.notes,
+    actor_name: e.actor_name,
+    created_at: e.created_at,
+  }));
+
   const allBookings = (bookingsData || []).map(b => {
     const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
+    const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
+    const acc = Array.isArray(b.accounts_records) ? b.accounts_records[0] : b.accounts_records;
     const payments = Array.isArray(b.booking_payments) ? b.booking_payments : [];
     const documents = Array.isArray(b.booking_documents) ? b.booking_documents : [];
     const data = bookingData(b.data);
     return {
       ...b,
       sub,
+      prep,
+      acc,
       payments,
       documents,
       data,
@@ -153,6 +270,68 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
   ).length;
   const totalFiles = allBookings.length;
 
+  const istDateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const nowDate = new Date();
+  const todayIstYmd = istDateFormatter.format(nowDate);
+  const yesterdayIstYmd = istDateFormatter.format(new Date(nowDate.getTime() - 24 * 60 * 60 * 1000));
+
+  const tempRegistrations: SmCompletedTempRegistrationItem[] = allBookings
+    .filter(b => {
+      if (b.data.registration_type !== 'temporary') return false;
+      return Boolean(b.acc?.road_tax_receipt_no) || b.prep?.reg_completion_mode === 'temporary';
+    })
+    .map(b => {
+      const completedAt =
+        b.prep?.reg_completed_at ||
+        b.acc?.road_tax_recorded_at ||
+        b.prep?.rto_completed_at ||
+        b.updated_at;
+      const completedDate = new Date(completedAt);
+      const ymdIst = istDateFormatter.format(completedDate);
+      const bucket: TempRegRecencyBucket =
+        ymdIst === yesterdayIstYmd
+          ? 'yesterday'
+          : ymdIst === todayIstYmd
+          ? 'today'
+          : 'earlier';
+      const completedIstLabel = new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      }).format(completedDate);
+      const s1 = (b.sub?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
+      const roadTaxDoc = b.documents.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready') || null;
+      return {
+        bookingId: b.id,
+        orderId: b.data.booking_number || b.customer_id || b.id.slice(0, 8),
+        customerName: s1?.customer_name || b.data.customer_name || 'Customer',
+        soName: b.so_name || 'Sales Officer',
+        teamName: (b.teams as { name?: string } | null)?.name || 'Branch Team',
+        model: b.data.model || 'Toyota Vehicle',
+        suffix: b.data.suffix_1 || '',
+        colour: b.data.colour_1 || '',
+        vin: b.sub?.allocation_ref || '',
+        vahanAppNo: b.prep?.vahan_app_no || '',
+        rtoName: s1?.rto_name || '',
+        roadTaxReceiptNo: b.acc?.road_tax_receipt_no || '',
+        roadTaxAmount: Number(b.acc?.road_tax_amount || 0),
+        roadTaxPaidDate: b.acc?.road_tax_paid_date || '',
+        completedAt,
+        completedIstLabel,
+        bucket,
+        roadTaxDocId: roadTaxDoc?.id || null,
+      };
+    })
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
   const queueItems: SmQueueItem[] = allBookings.map(b => ({
     id: b.id,
     customer_id: b.customer_id,
@@ -166,6 +345,39 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
     documents: b.documents,
     payments: b.payments,
   }));
+
+  const claimBookings: SmClaimBookingSummary[] = allBookings
+    .filter((b) => Boolean(b.sub?.discount_verified_at))
+    .map((b) => {
+      const items = normalizeDiscountItems(b.sub?.discount_items ?? b.data.discount_items, b.sub?.approved_discount);
+      const ledgerMatch = ledgerEntries.find((e) => e.booking_id === b.id);
+      const verifiedDate = b.sub?.discount_verified_at
+        ? new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+          })
+            .format(new Date(b.sub.discount_verified_at))
+            .slice(0, 7)
+        : currentMonthYm;
+      return {
+        booking_id: b.id,
+        order_id: b.data.booking_number || b.customer_id || b.id.slice(0, 8),
+        customer_name: b.data.customer_name || 'Customer',
+        model: b.data.model || '',
+        suffix: b.data.suffix_1 || '',
+        approved_discount: Number(b.sub?.approved_discount || 0),
+        tkm_share: Number(b.sub?.sm_tkm_share || 0),
+        nippon_share: Number(b.sub?.sm_nippon_share || 0),
+        dealer_scheme_share: Number(b.sub?.sm_dealer_scheme_share || 0),
+        kitty_delta: Number(b.sub?.sm_kitty_delta || 0),
+        subvention_share: Number(b.sub?.sm_subvention_share || 0),
+        authority_tier: b.sub?.sm_authority_tier || null,
+        claim_proof_status: (b.sub?.sm_claim_proof_status as SmClaimProofStatus) || 'not_required',
+        month_ym: ledgerMatch?.month_ym || verifiedDate,
+        schemes_summary: formatDiscountSummary(items),
+      };
+    });
 
   return (
     <div className={styles.container}>
@@ -218,9 +430,17 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
 
       <SmQueueWorkspace
         allItems={queueItems}
+        tempRegistrations={tempRegistrations}
         initialTab={activeTab}
         initialQuery={params.q || ''}
         asParam={asParam}
+        branchId={branchId}
+        currentMonthYm={currentMonthYm}
+        canManageSchemes={isStrictSM}
+        matrices={matrices}
+        pools={pools}
+        ledgerEntries={ledgerEntries}
+        claimBookings={claimBookings}
       />
     </div>
   );

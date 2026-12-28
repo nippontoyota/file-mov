@@ -6,6 +6,7 @@ import { requireStaff } from '@/modules/identity/session';
 import { safeError, uuid, textField } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
+import { notifyAssignedSoStage } from '@/modules/notifications/so-whatsapp';
 
 function revalidateAccountsPaths(id: string, extraPaths: string[] = []) {
   revalidatePath('/bookings');
@@ -24,80 +25,129 @@ function revalidateAccountsPaths(id: string, extraPaths: string[] = []) {
   );
 }
 
+type AccountsUploadKind = 'vehicle_invoice' | 'fastag_document' | 'road_tax_receipt';
+
+async function uploadAccountsDocument(params: {
+  client: Awaited<ReturnType<typeof requireStaff>>['client'];
+  bookingId: string;
+  revision: number;
+  kind: AccountsUploadKind;
+  file: File;
+  defaultFilename: string;
+  typeErrorMessage: string;
+}): Promise<{ documentId: string; nextRevision: number } | { error: string }> {
+  const { client, bookingId, revision, kind, file, defaultFilename, typeErrorMessage } = params;
+  if (!['application/pdf', 'image/jpeg'].includes(file.type)) {
+    return { error: typeErrorMessage };
+  }
+  const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
+  if (!secret) return { error: 'Document verification service unconfigured.' };
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const hash = inspectDocument(bytes, file.type);
+    const filename = file.name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200) || defaultFilename;
+
+    const reserved = await client.rpc('reserve_booking_document', {
+      p_operation: randomUUID(),
+      p_booking: bookingId,
+      p_revision: revision,
+      p_kind: kind,
+      p_filename: filename,
+      p_mime: file.type,
+      p_size: bytes.length,
+      p_sha256: hash,
+    });
+
+    if (reserved.error || !reserved.data) {
+      return { error: safeError(reserved.error) };
+    }
+
+    const documentId = reserved.data;
+    const uploaded = await client.storage.from('booking-documents').upload(documentId, bytes, {
+      contentType: file.type,
+      upsert: false,
+    });
+
+    if (uploaded.error && !['409', '400'].includes(String(uploaded.error.statusCode))) {
+      return { error: 'Document upload did not complete. Please retry.' };
+    }
+
+    const attestation = createHmac('sha256', secret).update(`${documentId}:${hash}`).digest('hex');
+    const finalized = await client.rpc('finalize_booking_document', {
+      p_document: documentId,
+      p_revision: revision,
+      p_attestation: attestation,
+    });
+
+    if (finalized.error) {
+      return { error: safeError(finalized.error) };
+    }
+
+    return { documentId, nextRevision: revision + 1 };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : typeErrorMessage };
+  }
+}
+
 export async function recordVehicleInvoice(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   let revision = Number(form.get('revision'));
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
-    return { error: 'Refresh the file before saving invoice details.' };
+    return { error: 'Refresh the file before saving Tally & invoice details.' };
   }
 
+  const tallyVoucherNo = textField(form, 'tally_voucher_no', 64);
+  const tallyEntryDate = textField(form, 'tally_entry_date', 10) || new Date().toISOString().split('T')[0];
+  const tallyNarration = textField(form, 'tally_narration', 500);
   const invoiceNumber = textField(form, 'invoice_number', 64);
-  const invoiceDate = textField(form, 'invoice_date', 10) || new Date().toISOString().split('T')[0];
-  const exShowroom = Number(form.get('ex_showroom_amount'));
-  const tcs = Number(form.get('tcs_amount')) || 0;
-  const totalAmount = Number(form.get('total_invoice_amount'));
+  const invoiceDate = textField(form, 'invoice_date', 10) || tallyEntryDate;
+  const exShowroomRaw = textField(form, 'ex_showroom_amount', 32);
+  const tcsRaw = textField(form, 'tcs_amount', 32);
+  const totalAmountRaw = textField(form, 'total_invoice_amount', 32);
+  const exShowroom = exShowroomRaw ? Number(exShowroomRaw) : undefined;
+  const tcs = tcsRaw ? Number(tcsRaw) : 0;
+  const totalAmount = totalAmountRaw ? Number(totalAmountRaw) : undefined;
 
-  if (!invoiceNumber) return { error: 'Enter the commercial vehicle tax invoice number.' };
-  if (!Number.isFinite(exShowroom) || exShowroom <= 0) return { error: 'Enter a valid ex-showroom price.' };
-  if (!Number.isFinite(totalAmount) || totalAmount <= 0) return { error: 'Enter a valid total invoice amount.' };
+  if (!tallyVoucherNo) return { error: 'Enter the Tally number.' };
+  if (!invoiceNumber) return { error: 'Enter the Tally invoice number.' };
+  if (exShowroom !== undefined && (!Number.isFinite(exShowroom) || exShowroom <= 0)) {
+    return { error: 'Enter a valid ex-showroom price.' };
+  }
+  if (!Number.isFinite(tcs) || tcs < 0) {
+    return { error: 'Enter a valid TCS amount.' };
+  }
+  if (totalAmount !== undefined && (!Number.isFinite(totalAmount) || totalAmount <= 0)) {
+    return { error: 'Enter a valid total invoice amount.' };
+  }
 
-  // Optional invoice PDF/JPEG upload
   let documentId: string | null = null;
   const invoiceFile = form.get('invoice_file');
   if (invoiceFile instanceof File && invoiceFile.size > 0) {
-    if (!['application/pdf', 'image/jpeg'].includes(invoiceFile.type)) {
-      return { error: 'Vehicle invoice must be a PDF or JPEG document.' };
-    }
-    const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
-    if (!secret) return { error: 'Document verification service unconfigured.' };
-
-    try {
-      const bytes = new Uint8Array(await invoiceFile.arrayBuffer());
-      const hash = inspectDocument(bytes, invoiceFile.type);
-      const filename = invoiceFile.name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200) || 'vehicle_invoice';
-
-      const reserveOp = randomUUID();
-      const reserved = await client.rpc('reserve_booking_document', {
-        p_operation: reserveOp,
-        p_booking: id,
-        p_revision: revision,
-        p_kind: 'vehicle_invoice',
-        p_filename: filename,
-        p_mime: invoiceFile.type,
-        p_size: bytes.length,
-        p_sha256: hash,
-      });
-
-      if (reserved.error || !reserved.data) {
-        return { error: safeError(reserved.error) };
-      }
-
-      documentId = reserved.data;
-      const uploaded = await client.storage.from('booking-documents').upload(documentId, bytes, {
-        contentType: invoiceFile.type,
-        upsert: false,
-      });
-
-      if (uploaded.error && !['409', '400'].includes(String(uploaded.error.statusCode))) {
-        return { error: 'Invoice document upload did not complete. Please retry.' };
-      }
-
-      const attestation = createHmac('sha256', secret).update(`${documentId}:${hash}`).digest('hex');
-      const finalized = await client.rpc('finalize_booking_document', {
-        p_document: documentId,
-        p_revision: revision,
-        p_attestation: attestation,
-      });
-
-      if (finalized.error) {
-        return { error: safeError(finalized.error) };
-      }
-      revision++;
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Invalid invoice document. Choose a valid PDF or JPEG.' };
+    const up = await uploadAccountsDocument({
+      client,
+      bookingId: id,
+      revision,
+      kind: 'vehicle_invoice',
+      file: invoiceFile,
+      defaultFilename: 'tally_form',
+      typeErrorMessage: 'Tally Form must be a PDF or JPEG document.',
+    });
+    if ('error' in up) return { error: up.error };
+    documentId = up.documentId;
+    revision = up.nextRevision;
+  } else {
+    const { data: existingRec } = await client
+      .from('accounts_records')
+      .select('invoice_document_id')
+      .eq('booking_id', id)
+      .maybeSingle();
+    if (!existingRec?.invoice_document_id) {
+      return { error: 'Upload the Tally Form (PDF or JPEG).' };
     }
   }
 
@@ -111,19 +161,23 @@ export async function recordVehicleInvoice(_: ActionState, form: FormData): Prom
     p_tcs: tcs,
     p_total_amount: totalAmount,
     p_document_id: documentId || undefined,
+    p_tally_voucher_no: tallyVoucherNo,
+    p_tally_entry_date: tallyEntryDate,
+    p_tally_narration: tallyNarration || undefined,
   });
 
   if (result.error) return { error: safeError(result.error) };
 
   revalidateAccountsPaths(id);
-  return { success: 'Commercial vehicle tax invoice recorded.' };
+  return { success: 'Tally details & Tally Form saved.' };
 }
 
 export async function recordFastagIssuance(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
-  const revision = Number(form.get('revision'));
+  let revision = Number(form.get('revision'));
 
   if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
     return { error: 'Refresh the file before saving FASTag details.' };
@@ -131,11 +185,44 @@ export async function recordFastagIssuance(_: ActionState, form: FormData): Prom
 
   const tagId = textField(form, 'fastag_tag_id', 64);
   const bank = textField(form, 'fastag_bank', 64);
-  const deposit = Number(form.get('fastag_security_deposit')) || 200;
-  const wallet = Number(form.get('fastag_wallet_balance')) || 300;
+  const fastagMobile = textField(form, 'fastag_mobile', 32);
+  const portalRef = textField(form, 'fastag_portal_ref', 64);
+  const remarks = textField(form, 'fastag_remarks', 500);
+  const depositRaw = form.get('fastag_security_deposit');
+  const walletRaw = form.get('fastag_wallet_balance');
+  const deposit = depositRaw !== null && String(depositRaw).trim() !== '' ? Number(depositRaw) : 200;
+  const wallet = walletRaw !== null && String(walletRaw).trim() !== '' ? Number(walletRaw) : 300;
 
-  if (!tagId) return { error: 'Enter the FASTag RFID Tag ID or barcode.' };
-  if (!bank) return { error: 'Select or enter the issuing bank for the FASTag.' };
+  if (!bank) return { error: 'Select or enter the FASTag company.' };
+  if (!tagId) return { error: 'Enter the FASTag number.' };
+  if (!Number.isFinite(deposit) || deposit < 0) return { error: 'Enter a valid security deposit amount.' };
+  if (!Number.isFinite(wallet) || wallet < 0) return { error: 'Enter a valid initial wallet balance.' };
+
+  let documentId: string | null = null;
+  const fastagFile = form.get('fastag_file');
+  if (fastagFile instanceof File && fastagFile.size > 0) {
+    const up = await uploadAccountsDocument({
+      client,
+      bookingId: id,
+      revision,
+      kind: 'fastag_document',
+      file: fastagFile,
+      defaultFilename: 'fastag_issuance_slip',
+      typeErrorMessage: 'FASTag receipt must be a PDF or JPEG file.',
+    });
+    if ('error' in up) return { error: up.error };
+    documentId = up.documentId;
+    revision = up.nextRevision;
+  } else {
+    const { data: existingRec } = await client
+      .from('accounts_records')
+      .select('fastag_document_id')
+      .eq('booking_id', id)
+      .maybeSingle();
+    if (!existingRec?.fastag_document_id) {
+      return { error: 'Upload the FASTag receipt (PDF or JPEG).' };
+    }
+  }
 
   const result = await client.rpc('record_fastag_issuance', {
     p_operation: operation,
@@ -145,16 +232,21 @@ export async function recordFastagIssuance(_: ActionState, form: FormData): Prom
     p_fastag_bank: bank,
     p_security_deposit: deposit,
     p_wallet_balance: wallet,
+    p_document_id: documentId || undefined,
+    p_fastag_mobile: fastagMobile || undefined,
+    p_portal_ref: portalRef || undefined,
+    p_remarks: remarks || undefined,
   });
 
   if (result.error) return { error: safeError(result.error) };
 
   revalidateAccountsPaths(id, ['/cashier']);
-  return { success: 'FASTag issuance recorded and synced.' };
+  return { success: 'FASTag details & receipt saved.' };
 }
 
 export async function acknowledgeFastagHandover(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
@@ -179,7 +271,8 @@ export async function acknowledgeFastagHandover(_: ActionState, form: FormData):
 }
 
 export async function recordRoadTaxPayment(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   let revision = Number(form.get('revision'));
@@ -193,63 +286,32 @@ export async function recordRoadTaxPayment(_: ActionState, form: FormData): Prom
   const paymentMode = textField(form, 'road_tax_payment_mode', 32) || 'e_treasury_netbanking';
   const paidDate = textField(form, 'road_tax_paid_date', 10) || new Date().toISOString().split('T')[0];
 
-  if (!receiptNo) return { error: 'Enter the e-Treasury road tax receipt or challan number.' };
+  if (!receiptNo) return { error: 'Enter the VAHAN / e-Treasury road tax reference ID.' };
   if (!Number.isFinite(amount) || amount <= 0) return { error: 'Enter a valid road tax amount.' };
 
-  // Optional road tax PDF/JPEG upload
   let documentId: string | null = null;
   const taxFile = form.get('road_tax_file');
   if (taxFile instanceof File && taxFile.size > 0) {
-    if (!['application/pdf', 'image/jpeg'].includes(taxFile.type)) {
-      return { error: 'Road tax receipt must be a PDF or JPEG document.' };
-    }
-    const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
-    if (!secret) return { error: 'Document verification service unconfigured.' };
-
-    try {
-      const bytes = new Uint8Array(await taxFile.arrayBuffer());
-      const hash = inspectDocument(bytes, taxFile.type);
-      const filename = taxFile.name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200) || 'road_tax_challan';
-
-      const reserveOp = randomUUID();
-      const reserved = await client.rpc('reserve_booking_document', {
-        p_operation: reserveOp,
-        p_booking: id,
-        p_revision: revision,
-        p_kind: 'road_tax_receipt',
-        p_filename: filename,
-        p_mime: taxFile.type,
-        p_size: bytes.length,
-        p_sha256: hash,
-      });
-
-      if (reserved.error || !reserved.data) {
-        return { error: safeError(reserved.error) };
-      }
-
-      documentId = reserved.data;
-      const uploaded = await client.storage.from('booking-documents').upload(documentId, bytes, {
-        contentType: taxFile.type,
-        upsert: false,
-      });
-
-      if (uploaded.error && !['409', '400'].includes(String(uploaded.error.statusCode))) {
-        return { error: 'Road tax receipt upload did not complete. Please retry.' };
-      }
-
-      const attestation = createHmac('sha256', secret).update(`${documentId}:${hash}`).digest('hex');
-      const finalized = await client.rpc('finalize_booking_document', {
-        p_document: documentId,
-        p_revision: revision,
-        p_attestation: attestation,
-      });
-
-      if (finalized.error) {
-        return { error: safeError(finalized.error) };
-      }
-      revision++;
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Invalid road tax document. Choose a valid PDF or JPEG.' };
+    const up = await uploadAccountsDocument({
+      client,
+      bookingId: id,
+      revision,
+      kind: 'road_tax_receipt',
+      file: taxFile,
+      defaultFilename: 'road_tax_challan',
+      typeErrorMessage: 'Road tax receipt must be a PDF or JPEG document.',
+    });
+    if ('error' in up) return { error: up.error };
+    documentId = up.documentId;
+    revision = up.nextRevision;
+  } else {
+    const { data: existingRec } = await client
+      .from('accounts_records')
+      .select('road_tax_document_id')
+      .eq('booking_id', id)
+      .maybeSingle();
+    if (!existingRec?.road_tax_document_id) {
+      return { error: 'Upload the Road Tax receipt (PDF or JPEG).' };
     }
   }
 
@@ -264,14 +326,82 @@ export async function recordRoadTaxPayment(_: ActionState, form: FormData): Prom
     p_document_id: documentId || undefined,
   });
 
-  if (result.error) return { error: safeError(result.error) };
+  if (result.error) {
+    const msg = result.error.message || '';
+    if (msg.includes('bo_vahan_verification_required')) {
+      return { error: 'Back Office must verify the VAHAN documents & values first before Road Tax can be recorded.' };
+    }
+    return { error: safeError(result.error) };
+  }
+
+  const { data: bookingRegRow } = await client
+    .from('bookings')
+    .select('data')
+    .eq('id', id)
+    .maybeSingle();
+  const regType =
+    bookingRegRow?.data &&
+    typeof bookingRegRow.data === 'object' &&
+    !Array.isArray(bookingRegRow.data)
+      ? String((bookingRegRow.data as Record<string, unknown>).registration_type || '').toLowerCase()
+      : '';
+  await notifyAssignedSoStage({
+    client,
+    bookingId: id,
+    stage: regType === 'temporary' ? 'temp_reg_completed' : 'perm_waiting_plate',
+  });
 
   revalidateAccountsPaths(id);
-  return { success: 'Road tax challan recorded.' };
+  return { success: 'Road tax reference & receipt recorded.' };
+}
+
+export async function returnAccountsTallyFastagToBo(_: ActionState, form: FormData): Promise<ActionState> {
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
+  const id = String(form.get('booking'));
+  const operation = String(form.get('operation'));
+  const revision = Number(form.get('revision'));
+
+  if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
+    return { error: 'Refresh the file before sending Tally & FASTag back to Back Office.' };
+  }
+
+  const result = await client.rpc('return_accounts_tally_fastag_to_bo', {
+    p_operation: operation,
+    p_booking: id,
+    p_revision: revision,
+  });
+
+  if (result.error) {
+    const msg = result.error.message || '';
+    if (msg.includes('tally_number_missing')) {
+      return { error: 'Save Tally Number before sending back to Back Office.' };
+    }
+    if (msg.includes('tally_invoice_missing')) {
+      return { error: 'Save Tally Invoice Number before sending back to Back Office.' };
+    }
+    if (msg.includes('tally_document_missing')) {
+      return { error: 'Upload the Tally Form (PDF or JPEG) before sending back to Back Office.' };
+    }
+    if (msg.includes('fastag_company_missing')) {
+      return { error: 'Save FASTag Company before sending back to Back Office.' };
+    }
+    if (msg.includes('fastag_missing')) {
+      return { error: 'Save FASTag Number before sending back to Back Office.' };
+    }
+    if (msg.includes('fastag_document_missing')) {
+      return { error: 'Upload the FASTag receipt (PDF or JPEG) before sending back to Back Office.' };
+    }
+    return { error: safeError(result.error) };
+  }
+
+  revalidateAccountsPaths(id);
+  return { success: 'Tally form & FASTag receipt sent back to Back Office.' };
 }
 
 export async function completeAccountsClearance(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));

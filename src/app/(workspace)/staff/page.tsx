@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { randomUUID } from "node:crypto";
 import { requireAdmin } from "@/modules/identity/session";
-import { changeMembership, createStaffAccount, finishStaffAccount, createStaffTeam } from "@/modules/identity/actions";
+import { changeMembership, createStaffAccount, finishStaffAccount, createStaffTeam, updateStaffWhatsappAction } from "@/modules/identity/actions";
 import { SearchSelect } from "@/components/search-select";
 import { AccountFields } from "@/components/workspace/account-fields";
 import { ActionForm } from "@/components/action-form";
@@ -13,18 +13,18 @@ export const metadata: Metadata = { title: "Admin" };
 
 const actionLabels: Record<string, string> = {
   "booking.draft_created": "Booking draft created", "booking.draft_updated": "Booking draft updated",
-  "staff.account_created": "Account created", "staff.team_created": "Team created", "staff.invited": "Account request saved", "staff.invitation_accepted": "Invitation accepted",
+  "staff.account_created": "Account created", "staff.team_created": "Team created", "staff.invited": "Account request saved", "staff.invitation_accepted": "Invitation accepted", "staff.whatsapp_updated": "WhatsApp number updated",
   "membership.activated": "Assignment activated", "membership.deactivated": "Assignment deactivated",
 };
 
 export const dynamic = "force-dynamic";
 
 export default async function Staff() {
-  const { client, profile, memberships: own } = await requireAdmin();
+  const { client, memberships: own } = await requireAdmin();
   const branches = own.filter(m => m.role === "Admin").sort((a, b) => (a.branches?.name || "").localeCompare(b.branches?.name || ""));
   const branchIds = branches.map(m => m.branch_id);
   const [assignments, teams, invitations, audit] = await Promise.all([
-    client.from("memberships").select("id,role,active,revision,staff_id,branch_id,staff(display_name),branches(name),teams(name)").in("branch_id", branchIds).order("role"),
+    client.from("memberships").select("id,role,active,revision,staff_id,branch_id,staff(display_name,whatsapp_number),branches(name),teams(name)").in("branch_id", branchIds).order("role"),
     client.from("teams").select("id,name,branch_id,branches(name)").in("branch_id", branchIds),
     client.from("staff_invitations").select("id,email,display_name,role,expires_at,accepted_at,branches(name)").in("branch_id", branchIds).order("created_at", { ascending: false }).limit(50),
     client.from("audit_events").select("id,action,occurred_at,revision,reason,staff(display_name)").in("branch_id", branchIds).order("id", { ascending: false }).limit(30),
@@ -54,7 +54,12 @@ export default async function Staff() {
       </details>
     </section>
     <section className={styles.surface} id="staff-assignments" tabIndex={-1}><div className={styles.sectionHeading}><Icon name="users" /><h2>Assignments</h2></div><p className="muted">Deactivation removes this assignment immediately, including for an existing session. Other explicit assignments remain active.</p>
-      {assignments.data?.map(m => <details key={`${m.id}-${m.revision}`}><summary><span className={styles.personMark}><Icon name={roles[m.role]?.icon || "users"} /></span><span className={styles.summaryName}>{m.staff?.display_name} · {m.role}<small className={styles.branchCaption}>{m.branches?.name}</small></span> <span className="pill" data-active={m.active}>{m.active ? "Active" : "Inactive"}</span><Icon name="chevron" /></summary><p>{m.branches?.name} / {m.teams?.name || "Branch assignment"}</p>
+      {assignments.data?.map(m => <details key={`${m.id}-${m.revision}`}><summary><span className={styles.personMark}><Icon name={roles[m.role]?.icon || "users"} /></span><span className={styles.summaryName}>{m.staff?.display_name} · {m.role}<small className={styles.branchCaption}>{m.branches?.name}{m.staff?.whatsapp_number ? ` · ${m.staff.whatsapp_number}` : ""}</small></span> <span className="pill" data-active={m.active}>{m.active ? "Active" : "Inactive"}</span><Icon name="chevron" /></summary><p>{m.branches?.name} / {m.teams?.name || "Branch assignment"}</p>
+        <ActionForm action={updateStaffWhatsappAction} label="Save WhatsApp" secondary>
+          <input type="hidden" name="operation" value={randomUUID()} />
+          <input type="hidden" name="staff_id" value={m.staff_id} />
+          <label>WhatsApp number (E.164 or 10 digits)<input name="whatsapp_number" type="tel" maxLength={24} defaultValue={m.staff?.whatsapp_number || ""} placeholder="e.g. +919847013013" /></label>
+        </ActionForm>
         {m.role !== "Admin" ? <ActionForm action={changeMembership} label={m.active ? "Deactivate assignment" : "Reactivate assignment"} secondary>
           <input type="hidden" name="membership" value={m.id} /><input type="hidden" name="revision" value={m.revision} /><input type="hidden" name="operation" value={randomUUID()} /><input type="hidden" name="active" value={String(!m.active)} /><label>Reason<textarea name="reason" required maxLength={500} rows={2} /></label>
         </ActionForm> : <p className="muted">Administrator assignments require the controlled setup procedure.</p>}

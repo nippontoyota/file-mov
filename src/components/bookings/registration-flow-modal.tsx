@@ -7,6 +7,7 @@ import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { DiscountBreakdownBox } from '@/components/bookings/discount-breakdown-box';
+import { resolveDiscountBoxCatalog, type SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
 import { toast } from '@/components/toast';
 import { bookingDocumentsEndpoint } from '@/lib/role-url';
 import {
@@ -68,6 +69,7 @@ interface RegistrationFlowModalProps {
   asRole?: string;
   compactButtonOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
+  discountMatrices?: readonly SmMonthlyMatrixRow[];
 }
 
 function inr(v: number): string {
@@ -104,6 +106,7 @@ export function RegistrationFlowModal({
   asRole = 'so',
   compactButtonOnly = false,
   onOpenChange,
+  discountMatrices,
 }: RegistrationFlowModalProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -1089,20 +1092,40 @@ export function RegistrationFlowModal({
                         </div>
 
                         <div style={{ marginTop: 4 }}>
-                          <DiscountBreakdownBox
-                            compact
-                            editable={canEdit}
-                            value={s2.discount_items}
-                            legacyTotal={s2.discounts_e}
-                            title="Discounts (E) — Scheme Breakdown"
-                            onChange={(items, total) => {
-                              setS2((prev) => ({
-                                ...prev,
-                                discount_items: items,
-                                discounts_e: total,
-                              }));
-                            }}
-                          />
+                          {(() => {
+                            const resolved = resolveDiscountBoxCatalog({
+                              matrices: discountMatrices,
+                              model: s1.model,
+                              suffix: s1.suffix,
+                            });
+                            return (
+                              <DiscountBreakdownBox
+                                compact
+                                editable={canEdit}
+                                value={s2.discount_items}
+                                legacyTotal={s2.discounts_e}
+                                title="Discounts (E) — Scheme Breakdown"
+                                topCatalog={resolved.topEntries}
+                                extraCatalog={resolved.extraEntries}
+                                thresholdHints={
+                                  resolved.matchedMatrix
+                                    ? {
+                                        soLimit: resolved.matchedMatrix.so_limit,
+                                        tlLimit: resolved.matchedMatrix.tl_limit,
+                                        matrixLabel: `${resolved.matchedMatrix.model}${resolved.matchedMatrix.suffix ? ` · ${resolved.matchedMatrix.suffix}` : ''}`,
+                                      }
+                                    : null
+                                }
+                                onChange={(items, total) => {
+                                  setS2((prev) => ({
+                                    ...prev,
+                                    discount_items: items,
+                                    discounts_e: total,
+                                  }));
+                                }}
+                              />
+                            );
+                          })()}
                         </div>
 
                         <div className={styles.summaryStrip}>

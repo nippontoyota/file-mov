@@ -11,6 +11,7 @@ import { DraftEditor } from '@/components/bookings/draft-editor';
 import { toast } from '@/components/toast';
 import type { BookingData } from '@/modules/bookings/fields';
 import type { BookingSuggestions } from '@/modules/bookings/options';
+import type { SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
 import styles from './order-intake-workbench.module.css';
 
 interface PendingCtdmsChip {
@@ -29,6 +30,7 @@ interface OrderIntakeWorkbenchProps {
   suggestions: BookingSuggestions;
   scopes: Array<{ id: string; label: string }>;
   soName?: string;
+  discountMatrices?: readonly SmMonthlyMatrixRow[];
 }
 
 export function OrderIntakeWorkbench({
@@ -40,6 +42,7 @@ export function OrderIntakeWorkbench({
   suggestions,
   scopes,
   soName,
+  discountMatrices,
 }: OrderIntakeWorkbenchProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -357,6 +360,7 @@ export function OrderIntakeWorkbench({
         scopes={scopes}
         soName={soName}
         highlightMissing={highlightMissing}
+        discountMatrices={discountMatrices}
       />
 
       {/* Sync / Import Single CTDMS Order Modal */}

@@ -25,6 +25,7 @@ import {
   INVOICE_TREATMENT_META,
   normalizeDiscountItems,
   normalizeInvoiceTreatment,
+  type SmMonthlyMatrixRow,
 } from '@/modules/bookings/discounts';
 import type { BookingData } from '@/modules/bookings/fields';
 import type { Json } from '@/lib/database.types';
@@ -81,6 +82,9 @@ type ExtendedSubmissionInfo = SubmissionInfo & {
   stock_blocked_at?: string | null;
   stock_block_source?: string | null;
   engine_no?: string | null;
+  sm_authority_tier?: string | null;
+  sm_kitty_delta?: number | string | null;
+  sm_claim_proof_status?: string | null;
 };
 
 interface SmFileWorkbenchProps {
@@ -101,6 +105,7 @@ interface SmFileWorkbenchProps {
   documents: BookingDoc[];
   payments: PaymentRecord[];
   stockEvents?: StockEventSummary[];
+  matchedMatrix?: SmMonthlyMatrixRow | null;
   asParam?: string;
 }
 
@@ -131,6 +136,7 @@ export function SmFileWorkbench({
   documents,
   payments,
   stockEvents = [],
+  matchedMatrix = null,
   asParam,
 }: SmFileWorkbenchProps) {
   const router = useRouter();
@@ -270,6 +276,13 @@ export function SmFileWorkbench({
         discountItems: items,
         existingCustomer: payload.existingCustomer,
         remarks: payload.remarks.trim(),
+        matrixId: payload.matrixId,
+        authorityTier: payload.authorityTier,
+        thresholdLimit: payload.thresholdLimit,
+        dealerSchemeShare: payload.dealerSchemeShare,
+        kittyDelta: payload.kittyDelta,
+        subventionShare: payload.subventionShare,
+        claimProofStatus: payload.claimProofStatus,
         asRole: asParam || 'sm',
       });
       if (res.error) {
@@ -585,6 +598,7 @@ export function SmFileWorkbench({
                       customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
                       verifiedPayments={verifiedRegPayments}
                       accessoriesBillB={0}
+                      discountMatrices={matchedMatrix ? [matchedMatrix] : undefined}
                       asRole={asParam || 'sm'}
                     />
                   </div>
@@ -907,9 +921,10 @@ export function SmFileWorkbench({
             ) : isSmReview || isRevisingDiscount ? (
               <div>
                 <SmDiscountSplitControl
-                  key={`wb-${booking.id}-${booking.revision}-${isRevisingDiscount ? 'edit' : 'init'}`}
+                  key={`wb-${booking.id}-${booking.revision}-${isRevisingDiscount ? 'edit' : 'init'}-${matchedMatrix?.id || 'nomatrix'}`}
                   discountItemsRaw={sub?.discount_items ?? savedRegS2?.discount_items ?? data.discount_items}
                   soTypedDiscount={soTypedDiscount}
+                  matchedMatrix={matchedMatrix}
                   initialApprovedDiscount={
                     sub?.approved_discount !== null && sub?.approved_discount !== undefined
                       ? Number(sub.approved_discount)
@@ -925,6 +940,13 @@ export function SmFileWorkbench({
                       ? Number(sub.sm_nippon_share)
                       : undefined
                   }
+                  initialAuthorityTier={sub?.sm_authority_tier}
+                  initialKittyDelta={
+                    sub?.sm_kitty_delta !== null && sub?.sm_kitty_delta !== undefined
+                      ? Number(sub.sm_kitty_delta)
+                      : undefined
+                  }
+                  initialClaimProofStatus={sub?.sm_claim_proof_status}
                   initialInvoiceTreatment={sub?.discount_invoice_treatment}
                   initialInvoiceDeduction={
                     sub?.discount_invoice_deduction !== null &&

@@ -62,14 +62,14 @@ isOneToOne: false
                   ]
                 },"accounts_records": {
                   Row: {
-                    "booking_id": string,"branch_id": string,"created_at": string,"ex_showroom_amount": number | null,"fastag_bank": string | null,"fastag_handover_at": string | null,"fastag_handover_by": string | null,"fastag_handover_notes": string | null,"fastag_handover_status": string,"fastag_issued_at": string | null,"fastag_issued_by": string | null,"fastag_security_deposit": number | null,"fastag_tag_id": string | null,"fastag_wallet_balance": number | null,"id": string,"invoice_date": string | null,"invoice_document_id": string | null,"invoice_number": string | null,"invoiced_at": string | null,"invoiced_by": string | null,"road_tax_amount": number | null,"road_tax_document_id": string | null,"road_tax_paid_date": string | null,"road_tax_payment_mode": string | null,"road_tax_receipt_no": string | null,"road_tax_recorded_at": string | null,"road_tax_recorded_by": string | null,"status": string,"tcs_amount": number | null,"total_invoice_amount": number | null,"updated_at": string
+                    "booking_id": string,"branch_id": string,"created_at": string,"ex_showroom_amount": number | null,"fastag_bank": string | null,"fastag_document_id": string | null,"fastag_handover_at": string | null,"fastag_handover_by": string | null,"fastag_handover_notes": string | null,"fastag_handover_status": string,"fastag_issued_at": string | null,"fastag_issued_by": string | null,"fastag_mobile": string | null,"fastag_portal_ref": string | null,"fastag_remarks": string | null,"fastag_security_deposit": number | null,"fastag_tag_id": string | null,"fastag_wallet_balance": number | null,"id": string,"invoice_date": string | null,"invoice_document_id": string | null,"invoice_number": string | null,"invoiced_at": string | null,"invoiced_by": string | null,"road_tax_amount": number | null,"road_tax_document_id": string | null,"road_tax_paid_date": string | null,"road_tax_payment_mode": string | null,"road_tax_receipt_no": string | null,"road_tax_recorded_at": string | null,"road_tax_recorded_by": string | null,"status": string,"tally_entry_date": string | null,"tally_narration": string | null,"tally_voucher_no": string | null,"tcs_amount": number | null,"total_invoice_amount": number | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "booking_id": string,"branch_id": string,"created_at"?: string,"ex_showroom_amount"?: number | null,"fastag_bank"?: string | null,"fastag_handover_at"?: string | null,"fastag_handover_by"?: string | null,"fastag_handover_notes"?: string | null,"fastag_handover_status"?: string,"fastag_issued_at"?: string | null,"fastag_issued_by"?: string | null,"fastag_security_deposit"?: number | null,"fastag_tag_id"?: string | null,"fastag_wallet_balance"?: number | null,"id"?: string,"invoice_date"?: string | null,"invoice_document_id"?: string | null,"invoice_number"?: string | null,"invoiced_at"?: string | null,"invoiced_by"?: string | null,"road_tax_amount"?: number | null,"road_tax_document_id"?: string | null,"road_tax_paid_date"?: string | null,"road_tax_payment_mode"?: string | null,"road_tax_receipt_no"?: string | null,"road_tax_recorded_at"?: string | null,"road_tax_recorded_by"?: string | null,"status"?: string,"tcs_amount"?: number | null,"total_invoice_amount"?: number | null,"updated_at"?: string
+                    "booking_id": string,"branch_id": string,"created_at"?: string,"ex_showroom_amount"?: number | null,"fastag_bank"?: string | null,"fastag_document_id"?: string | null,"fastag_handover_at"?: string | null,"fastag_handover_by"?: string | null,"fastag_handover_notes"?: string | null,"fastag_handover_status"?: string,"fastag_issued_at"?: string | null,"fastag_issued_by"?: string | null,"fastag_mobile"?: string | null,"fastag_portal_ref"?: string | null,"fastag_remarks"?: string | null,"fastag_security_deposit"?: number | null,"fastag_tag_id"?: string | null,"fastag_wallet_balance"?: number | null,"id"?: string,"invoice_date"?: string | null,"invoice_document_id"?: string | null,"invoice_number"?: string | null,"invoiced_at"?: string | null,"invoiced_by"?: string | null,"road_tax_amount"?: number | null,"road_tax_document_id"?: string | null,"road_tax_paid_date"?: string | null,"road_tax_payment_mode"?: string | null,"road_tax_receipt_no"?: string | null,"road_tax_recorded_at"?: string | null,"road_tax_recorded_by"?: string | null,"status"?: string,"tally_entry_date"?: string | null,"tally_narration"?: string | null,"tally_voucher_no"?: string | null,"tcs_amount"?: number | null,"total_invoice_amount"?: number | null,"updated_at"?: string
                   }
                   Update: {
-                    "booking_id"?: string,"branch_id"?: string,"created_at"?: string,"ex_showroom_amount"?: number | null,"fastag_bank"?: string | null,"fastag_handover_at"?: string | null,"fastag_handover_by"?: string | null,"fastag_handover_notes"?: string | null,"fastag_handover_status"?: string,"fastag_issued_at"?: string | null,"fastag_issued_by"?: string | null,"fastag_security_deposit"?: number | null,"fastag_tag_id"?: string | null,"fastag_wallet_balance"?: number | null,"id"?: string,"invoice_date"?: string | null,"invoice_document_id"?: string | null,"invoice_number"?: string | null,"invoiced_at"?: string | null,"invoiced_by"?: string | null,"road_tax_amount"?: number | null,"road_tax_document_id"?: string | null,"road_tax_paid_date"?: string | null,"road_tax_payment_mode"?: string | null,"road_tax_receipt_no"?: string | null,"road_tax_recorded_at"?: string | null,"road_tax_recorded_by"?: string | null,"status"?: string,"tcs_amount"?: number | null,"total_invoice_amount"?: number | null,"updated_at"?: string
+                    "booking_id"?: string,"branch_id"?: string,"created_at"?: string,"ex_showroom_amount"?: number | null,"fastag_bank"?: string | null,"fastag_document_id"?: string | null,"fastag_handover_at"?: string | null,"fastag_handover_by"?: string | null,"fastag_handover_notes"?: string | null,"fastag_handover_status"?: string,"fastag_issued_at"?: string | null,"fastag_issued_by"?: string | null,"fastag_mobile"?: string | null,"fastag_portal_ref"?: string | null,"fastag_remarks"?: string | null,"fastag_security_deposit"?: number | null,"fastag_tag_id"?: string | null,"fastag_wallet_balance"?: number | null,"id"?: string,"invoice_date"?: string | null,"invoice_document_id"?: string | null,"invoice_number"?: string | null,"invoiced_at"?: string | null,"invoiced_by"?: string | null,"road_tax_amount"?: number | null,"road_tax_document_id"?: string | null,"road_tax_paid_date"?: string | null,"road_tax_payment_mode"?: string | null,"road_tax_receipt_no"?: string | null,"road_tax_recorded_at"?: string | null,"road_tax_recorded_by"?: string | null,"status"?: string,"tally_entry_date"?: string | null,"tally_narration"?: string | null,"tally_voucher_no"?: string | null,"tcs_amount"?: number | null,"total_invoice_amount"?: number | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -83,6 +83,12 @@ isOneToOne: true
       columns: ["branch_id"]
 isOneToOne: false
       referencedRelation: "branches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "accounts_records_fastag_document_id_fkey"
+      columns: ["fastag_document_id"]
+isOneToOne: false
+      referencedRelation: "booking_documents"
       referencedColumns: ["id"]
     },{
       foreignKeyName: "accounts_records_fastag_handover_by_fkey"
@@ -150,14 +156,14 @@ isOneToOne: false
                   ]
                 },"bo_preparations": {
                   Row: {
-                    "accessories_completed_at": string | null,"accessories_completed_by": string | null,"accessories_dispatched_at": string | null,"accessories_dispatched_by": string | null,"accounts_completed_at": string | null,"accounts_completed_by": string | null,"accounts_dispatched_at": string | null,"accounts_dispatched_by": string | null,"added_forms": (string)[] | null,"bo_stage1_finalised_at": string | null,"bo_stage1_finalised_by": string | null,"bo_stage1_finalised_by_name": string | null,"booking_id": string,"branch_id": string,"created_at": string,"disclaimer_signed": boolean,"documents_completed_at": string | null,"documents_completed_by": string | null,"form20_data": Json | null,"form20_signed": boolean,"forms_data": NonNullable<Json>,"hsrp_status": string,"insurance_completed_at": string | null,"insurance_completed_by": string | null,"insurance_dispatched_at": string | null,"insurance_dispatched_by": string | null,"pdi_completed_at": string | null,"pdi_completed_by": string | null,"pdi_dispatched_at": string | null,"pdi_dispatched_by": string | null,"pdi_inspector_name": string | null,"pdi_notes": string | null,"pdi_status": string,"rc_status": string,"rto_completed_at": string | null,"rto_completed_by": string | null,"rto_location": string | null,"rto_registration_date": string | null,"rto_registration_no": string | null,"updated_at": string,"vahan_app_no": string | null,"vahan_entered_at": string | null,"vahan_entered_by": string | null
+                    "accessories_completed_at": string | null,"accessories_completed_by": string | null,"accessories_dispatched_at": string | null,"accessories_dispatched_by": string | null,"accounts_completed_at": string | null,"accounts_completed_by": string | null,"accounts_dispatched_at": string | null,"accounts_dispatched_by": string | null,"accounts_returned_at": string | null,"accounts_returned_by": string | null,"added_forms": (string)[] | null,"bo_stage1_finalised_at": string | null,"bo_stage1_finalised_by": string | null,"bo_stage1_finalised_by_name": string | null,"booking_id": string,"branch_id": string,"created_at": string,"disclaimer_signed": boolean,"documents_completed_at": string | null,"documents_completed_by": string | null,"form20_data": Json | null,"form20_signed": boolean,"forms_data": NonNullable<Json>,"hsrp_status": string,"insurance_completed_at": string | null,"insurance_completed_by": string | null,"insurance_dispatched_at": string | null,"insurance_dispatched_by": string | null,"pdi_completed_at": string | null,"pdi_completed_by": string | null,"pdi_dispatched_at": string | null,"pdi_dispatched_by": string | null,"pdi_inspector_name": string | null,"pdi_notes": string | null,"pdi_status": string,"rc_status": string,"reg_completed_at": string | null,"reg_completed_by": string | null,"reg_completion_mode": string | null,"road_tax_dispatched_at": string | null,"road_tax_dispatched_by": string | null,"rto_completed_at": string | null,"rto_completed_by": string | null,"rto_location": string | null,"rto_registration_date": string | null,"rto_registration_no": string | null,"updated_at": string,"vahan_app_no": string | null,"vahan_docs_verified_at": string | null,"vahan_docs_verified_by": string | null,"vahan_entered_at": string | null,"vahan_entered_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "accessories_completed_at"?: string | null,"accessories_completed_by"?: string | null,"accessories_dispatched_at"?: string | null,"accessories_dispatched_by"?: string | null,"accounts_completed_at"?: string | null,"accounts_completed_by"?: string | null,"accounts_dispatched_at"?: string | null,"accounts_dispatched_by"?: string | null,"added_forms"?: (string)[] | null,"bo_stage1_finalised_at"?: string | null,"bo_stage1_finalised_by"?: string | null,"bo_stage1_finalised_by_name"?: string | null,"booking_id": string,"branch_id": string,"created_at"?: string,"disclaimer_signed"?: boolean,"documents_completed_at"?: string | null,"documents_completed_by"?: string | null,"form20_data"?: Json | null,"form20_signed"?: boolean,"forms_data"?: NonNullable<Json>,"hsrp_status"?: string,"insurance_completed_at"?: string | null,"insurance_completed_by"?: string | null,"insurance_dispatched_at"?: string | null,"insurance_dispatched_by"?: string | null,"pdi_completed_at"?: string | null,"pdi_completed_by"?: string | null,"pdi_dispatched_at"?: string | null,"pdi_dispatched_by"?: string | null,"pdi_inspector_name"?: string | null,"pdi_notes"?: string | null,"pdi_status"?: string,"rc_status"?: string,"rto_completed_at"?: string | null,"rto_completed_by"?: string | null,"rto_location"?: string | null,"rto_registration_date"?: string | null,"rto_registration_no"?: string | null,"updated_at"?: string,"vahan_app_no"?: string | null,"vahan_entered_at"?: string | null,"vahan_entered_by"?: string | null
+                    "accessories_completed_at"?: string | null,"accessories_completed_by"?: string | null,"accessories_dispatched_at"?: string | null,"accessories_dispatched_by"?: string | null,"accounts_completed_at"?: string | null,"accounts_completed_by"?: string | null,"accounts_dispatched_at"?: string | null,"accounts_dispatched_by"?: string | null,"accounts_returned_at"?: string | null,"accounts_returned_by"?: string | null,"added_forms"?: (string)[] | null,"bo_stage1_finalised_at"?: string | null,"bo_stage1_finalised_by"?: string | null,"bo_stage1_finalised_by_name"?: string | null,"booking_id": string,"branch_id": string,"created_at"?: string,"disclaimer_signed"?: boolean,"documents_completed_at"?: string | null,"documents_completed_by"?: string | null,"form20_data"?: Json | null,"form20_signed"?: boolean,"forms_data"?: NonNullable<Json>,"hsrp_status"?: string,"insurance_completed_at"?: string | null,"insurance_completed_by"?: string | null,"insurance_dispatched_at"?: string | null,"insurance_dispatched_by"?: string | null,"pdi_completed_at"?: string | null,"pdi_completed_by"?: string | null,"pdi_dispatched_at"?: string | null,"pdi_dispatched_by"?: string | null,"pdi_inspector_name"?: string | null,"pdi_notes"?: string | null,"pdi_status"?: string,"rc_status"?: string,"reg_completed_at"?: string | null,"reg_completed_by"?: string | null,"reg_completion_mode"?: string | null,"road_tax_dispatched_at"?: string | null,"road_tax_dispatched_by"?: string | null,"rto_completed_at"?: string | null,"rto_completed_by"?: string | null,"rto_location"?: string | null,"rto_registration_date"?: string | null,"rto_registration_no"?: string | null,"updated_at"?: string,"vahan_app_no"?: string | null,"vahan_docs_verified_at"?: string | null,"vahan_docs_verified_by"?: string | null,"vahan_entered_at"?: string | null,"vahan_entered_by"?: string | null
                   }
                   Update: {
-                    "accessories_completed_at"?: string | null,"accessories_completed_by"?: string | null,"accessories_dispatched_at"?: string | null,"accessories_dispatched_by"?: string | null,"accounts_completed_at"?: string | null,"accounts_completed_by"?: string | null,"accounts_dispatched_at"?: string | null,"accounts_dispatched_by"?: string | null,"added_forms"?: (string)[] | null,"bo_stage1_finalised_at"?: string | null,"bo_stage1_finalised_by"?: string | null,"bo_stage1_finalised_by_name"?: string | null,"booking_id"?: string,"branch_id"?: string,"created_at"?: string,"disclaimer_signed"?: boolean,"documents_completed_at"?: string | null,"documents_completed_by"?: string | null,"form20_data"?: Json | null,"form20_signed"?: boolean,"forms_data"?: NonNullable<Json>,"hsrp_status"?: string,"insurance_completed_at"?: string | null,"insurance_completed_by"?: string | null,"insurance_dispatched_at"?: string | null,"insurance_dispatched_by"?: string | null,"pdi_completed_at"?: string | null,"pdi_completed_by"?: string | null,"pdi_dispatched_at"?: string | null,"pdi_dispatched_by"?: string | null,"pdi_inspector_name"?: string | null,"pdi_notes"?: string | null,"pdi_status"?: string,"rc_status"?: string,"rto_completed_at"?: string | null,"rto_completed_by"?: string | null,"rto_location"?: string | null,"rto_registration_date"?: string | null,"rto_registration_no"?: string | null,"updated_at"?: string,"vahan_app_no"?: string | null,"vahan_entered_at"?: string | null,"vahan_entered_by"?: string | null
+                    "accessories_completed_at"?: string | null,"accessories_completed_by"?: string | null,"accessories_dispatched_at"?: string | null,"accessories_dispatched_by"?: string | null,"accounts_completed_at"?: string | null,"accounts_completed_by"?: string | null,"accounts_dispatched_at"?: string | null,"accounts_dispatched_by"?: string | null,"accounts_returned_at"?: string | null,"accounts_returned_by"?: string | null,"added_forms"?: (string)[] | null,"bo_stage1_finalised_at"?: string | null,"bo_stage1_finalised_by"?: string | null,"bo_stage1_finalised_by_name"?: string | null,"booking_id"?: string,"branch_id"?: string,"created_at"?: string,"disclaimer_signed"?: boolean,"documents_completed_at"?: string | null,"documents_completed_by"?: string | null,"form20_data"?: Json | null,"form20_signed"?: boolean,"forms_data"?: NonNullable<Json>,"hsrp_status"?: string,"insurance_completed_at"?: string | null,"insurance_completed_by"?: string | null,"insurance_dispatched_at"?: string | null,"insurance_dispatched_by"?: string | null,"pdi_completed_at"?: string | null,"pdi_completed_by"?: string | null,"pdi_dispatched_at"?: string | null,"pdi_dispatched_by"?: string | null,"pdi_inspector_name"?: string | null,"pdi_notes"?: string | null,"pdi_status"?: string,"rc_status"?: string,"reg_completed_at"?: string | null,"reg_completed_by"?: string | null,"reg_completion_mode"?: string | null,"road_tax_dispatched_at"?: string | null,"road_tax_dispatched_by"?: string | null,"rto_completed_at"?: string | null,"rto_completed_by"?: string | null,"rto_location"?: string | null,"rto_registration_date"?: string | null,"rto_registration_no"?: string | null,"updated_at"?: string,"vahan_app_no"?: string | null,"vahan_docs_verified_at"?: string | null,"vahan_docs_verified_by"?: string | null,"vahan_entered_at"?: string | null,"vahan_entered_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -181,6 +187,12 @@ isOneToOne: false
     },{
       foreignKeyName: "bo_preparations_accounts_dispatched_by_fkey"
       columns: ["accounts_dispatched_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "bo_preparations_accounts_returned_by_fkey"
+      columns: ["accounts_returned_by"]
 isOneToOne: false
       referencedRelation: "staff"
       referencedColumns: ["id"]
@@ -233,8 +245,26 @@ isOneToOne: false
       referencedRelation: "staff"
       referencedColumns: ["id"]
     },{
+      foreignKeyName: "bo_preparations_reg_completed_by_fkey"
+      columns: ["reg_completed_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "bo_preparations_road_tax_dispatched_by_fkey"
+      columns: ["road_tax_dispatched_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "bo_preparations_rto_completed_by_fkey"
       columns: ["rto_completed_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "bo_preparations_vahan_docs_verified_by_fkey"
+      columns: ["vahan_docs_verified_by"]
 isOneToOne: false
       referencedRelation: "staff"
       referencedColumns: ["id"]
@@ -662,14 +692,14 @@ isOneToOne: false
                   ]
                 },"sales_submissions": {
                   Row: {
-                    "allocated_at": string | null,"allocated_by": string | null,"allocation_ref": string | null,"allocator_name": string | null,"approved_discount": number,"booking_id": string,"ctdms_invoice_no": string | null,"customer_intimated_at": string | null,"customer_intimated_by": string | null,"customer_intimation_notes": string | null,"discount_invoice_deduction": number,"discount_invoice_treatment": string,"discount_items": NonNullable<Json>,"discount_off_invoice": number,"discount_remarks": string | null,"discount_verified_at": string | null,"discount_verified_by": string | null,"discount_verifier_name": string | null,"engine_no": string | null,"file_revision": number,"finance_type": string | null,"outer_finance_bank": string | null,"proposed_discount": number,"received_at": string | null,"received_by": string | null,"receiver_name": string | null,"registration_edited_by_sm_at": string | null,"registration_edited_by_sm_by": string | null,"registration_edited_by_sm_name": string | null,"registration_sent_to_sm_at": string | null,"registration_sent_to_sm_by": string | null,"registration_sent_to_sm_by_name": string | null,"registration_sent_to_tl_at": string | null,"registration_sent_to_tl_by": string | null,"registration_sent_to_tl_by_name": string | null,"registration_stage1_data": Json | null,"registration_stage1_saved_at": string | null,"registration_stage1_saved_by": string | null,"registration_stage1_saved_by_name": string | null,"registration_stage2_data": Json | null,"registration_stage2_saved_at": string | null,"registration_stage2_saved_by": string | null,"registration_stage2_saved_by_name": string | null,"registration_tl_comments": string | null,"registration_tl_verified_at": string | null,"registration_tl_verified_by": string | null,"registration_tl_verifier_name": string | null,"requirements_version": number,"sender_name": string,"sent_at": string,"sent_by": string,"sm_approved_at": string | null,"sm_approved_by": string | null,"sm_approver_name": string | null,"sm_nippon_share": number,"sm_tkm_share": number,"stock_block_ref": string | null,"stock_block_source": string | null,"stock_block_unlocked_at": string | null,"stock_blocked_at": string | null,"tl_aadhaar_status": string | null,"tl_address_notes": string | null,"tl_address_status": string | null,"tl_approved_at": string | null,"tl_approved_by": string | null,"tl_approver_name": string | null,"tl_block_trigger_ref": string | null,"tl_block_triggered_at": string | null,"tl_block_triggered_by": string | null,"tl_checked_at": string | null,"tl_checked_by": string | null,"tl_confirmed_delivery_date": string | null,"tl_correction_summary": string | null,"tl_details_verified_at": string | null,"tl_details_verified_by": string | null,"tl_pan_status": string | null,"tl_second_choice_colour": string | null,"tl_second_choice_model": string | null,"tl_second_choice_suffix": string | null,"tl_special_request": boolean,"tl_special_request_notes": string | null
+                    "allocated_at": string | null,"allocated_by": string | null,"allocation_ref": string | null,"allocator_name": string | null,"approved_discount": number,"booking_id": string,"ctdms_invoice_no": string | null,"customer_intimated_at": string | null,"customer_intimated_by": string | null,"customer_intimation_notes": string | null,"discount_invoice_deduction": number,"discount_invoice_treatment": string,"discount_items": NonNullable<Json>,"discount_off_invoice": number,"discount_remarks": string | null,"discount_verified_at": string | null,"discount_verified_by": string | null,"discount_verifier_name": string | null,"engine_no": string | null,"file_revision": number,"finance_type": string | null,"outer_finance_bank": string | null,"proposed_discount": number,"received_at": string | null,"received_by": string | null,"receiver_name": string | null,"registration_edited_by_sm_at": string | null,"registration_edited_by_sm_by": string | null,"registration_edited_by_sm_name": string | null,"registration_sent_to_sm_at": string | null,"registration_sent_to_sm_by": string | null,"registration_sent_to_sm_by_name": string | null,"registration_sent_to_tl_at": string | null,"registration_sent_to_tl_by": string | null,"registration_sent_to_tl_by_name": string | null,"registration_stage1_data": Json | null,"registration_stage1_saved_at": string | null,"registration_stage1_saved_by": string | null,"registration_stage1_saved_by_name": string | null,"registration_stage2_data": Json | null,"registration_stage2_saved_at": string | null,"registration_stage2_saved_by": string | null,"registration_stage2_saved_by_name": string | null,"registration_tl_comments": string | null,"registration_tl_verified_at": string | null,"registration_tl_verified_by": string | null,"registration_tl_verifier_name": string | null,"requirements_version": number,"sender_name": string,"sent_at": string,"sent_by": string,"sm_approved_at": string | null,"sm_approved_by": string | null,"sm_approver_name": string | null,"sm_authority_tier": string | null,"sm_claim_notes": string | null,"sm_claim_proof_status": string,"sm_dealer_scheme_share": number,"sm_kitty_delta": number,"sm_matrix_id": string | null,"sm_nippon_share": number,"sm_subvention_share": number,"sm_threshold_limit": number,"sm_tkm_share": number,"stock_block_ref": string | null,"stock_block_source": string | null,"stock_block_unlocked_at": string | null,"stock_blocked_at": string | null,"tl_aadhaar_status": string | null,"tl_address_notes": string | null,"tl_address_status": string | null,"tl_approved_at": string | null,"tl_approved_by": string | null,"tl_approver_name": string | null,"tl_block_trigger_ref": string | null,"tl_block_triggered_at": string | null,"tl_block_triggered_by": string | null,"tl_checked_at": string | null,"tl_checked_by": string | null,"tl_confirmed_delivery_date": string | null,"tl_correction_summary": string | null,"tl_details_verified_at": string | null,"tl_details_verified_by": string | null,"tl_pan_status": string | null,"tl_second_choice_colour": string | null,"tl_second_choice_model": string | null,"tl_second_choice_suffix": string | null,"tl_special_request": boolean,"tl_special_request_notes": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "allocated_at"?: string | null,"allocated_by"?: string | null,"allocation_ref"?: string | null,"allocator_name"?: string | null,"approved_discount"?: number,"booking_id": string,"ctdms_invoice_no"?: string | null,"customer_intimated_at"?: string | null,"customer_intimated_by"?: string | null,"customer_intimation_notes"?: string | null,"discount_invoice_deduction"?: number,"discount_invoice_treatment"?: string,"discount_items"?: NonNullable<Json>,"discount_off_invoice"?: number,"discount_remarks"?: string | null,"discount_verified_at"?: string | null,"discount_verified_by"?: string | null,"discount_verifier_name"?: string | null,"engine_no"?: string | null,"file_revision": number,"finance_type"?: string | null,"outer_finance_bank"?: string | null,"proposed_discount"?: number,"received_at"?: string | null,"received_by"?: string | null,"receiver_name"?: string | null,"registration_edited_by_sm_at"?: string | null,"registration_edited_by_sm_by"?: string | null,"registration_edited_by_sm_name"?: string | null,"registration_sent_to_sm_at"?: string | null,"registration_sent_to_sm_by"?: string | null,"registration_sent_to_sm_by_name"?: string | null,"registration_sent_to_tl_at"?: string | null,"registration_sent_to_tl_by"?: string | null,"registration_sent_to_tl_by_name"?: string | null,"registration_stage1_data"?: Json | null,"registration_stage1_saved_at"?: string | null,"registration_stage1_saved_by"?: string | null,"registration_stage1_saved_by_name"?: string | null,"registration_stage2_data"?: Json | null,"registration_stage2_saved_at"?: string | null,"registration_stage2_saved_by"?: string | null,"registration_stage2_saved_by_name"?: string | null,"registration_tl_comments"?: string | null,"registration_tl_verified_at"?: string | null,"registration_tl_verified_by"?: string | null,"registration_tl_verifier_name"?: string | null,"requirements_version"?: number,"sender_name": string,"sent_at"?: string,"sent_by": string,"sm_approved_at"?: string | null,"sm_approved_by"?: string | null,"sm_approver_name"?: string | null,"sm_nippon_share"?: number,"sm_tkm_share"?: number,"stock_block_ref"?: string | null,"stock_block_source"?: string | null,"stock_block_unlocked_at"?: string | null,"stock_blocked_at"?: string | null,"tl_aadhaar_status"?: string | null,"tl_address_notes"?: string | null,"tl_address_status"?: string | null,"tl_approved_at"?: string | null,"tl_approved_by"?: string | null,"tl_approver_name"?: string | null,"tl_block_trigger_ref"?: string | null,"tl_block_triggered_at"?: string | null,"tl_block_triggered_by"?: string | null,"tl_checked_at"?: string | null,"tl_checked_by"?: string | null,"tl_confirmed_delivery_date"?: string | null,"tl_correction_summary"?: string | null,"tl_details_verified_at"?: string | null,"tl_details_verified_by"?: string | null,"tl_pan_status"?: string | null,"tl_second_choice_colour"?: string | null,"tl_second_choice_model"?: string | null,"tl_second_choice_suffix"?: string | null,"tl_special_request"?: boolean,"tl_special_request_notes"?: string | null
+                    "allocated_at"?: string | null,"allocated_by"?: string | null,"allocation_ref"?: string | null,"allocator_name"?: string | null,"approved_discount"?: number,"booking_id": string,"ctdms_invoice_no"?: string | null,"customer_intimated_at"?: string | null,"customer_intimated_by"?: string | null,"customer_intimation_notes"?: string | null,"discount_invoice_deduction"?: number,"discount_invoice_treatment"?: string,"discount_items"?: NonNullable<Json>,"discount_off_invoice"?: number,"discount_remarks"?: string | null,"discount_verified_at"?: string | null,"discount_verified_by"?: string | null,"discount_verifier_name"?: string | null,"engine_no"?: string | null,"file_revision": number,"finance_type"?: string | null,"outer_finance_bank"?: string | null,"proposed_discount"?: number,"received_at"?: string | null,"received_by"?: string | null,"receiver_name"?: string | null,"registration_edited_by_sm_at"?: string | null,"registration_edited_by_sm_by"?: string | null,"registration_edited_by_sm_name"?: string | null,"registration_sent_to_sm_at"?: string | null,"registration_sent_to_sm_by"?: string | null,"registration_sent_to_sm_by_name"?: string | null,"registration_sent_to_tl_at"?: string | null,"registration_sent_to_tl_by"?: string | null,"registration_sent_to_tl_by_name"?: string | null,"registration_stage1_data"?: Json | null,"registration_stage1_saved_at"?: string | null,"registration_stage1_saved_by"?: string | null,"registration_stage1_saved_by_name"?: string | null,"registration_stage2_data"?: Json | null,"registration_stage2_saved_at"?: string | null,"registration_stage2_saved_by"?: string | null,"registration_stage2_saved_by_name"?: string | null,"registration_tl_comments"?: string | null,"registration_tl_verified_at"?: string | null,"registration_tl_verified_by"?: string | null,"registration_tl_verifier_name"?: string | null,"requirements_version"?: number,"sender_name": string,"sent_at"?: string,"sent_by": string,"sm_approved_at"?: string | null,"sm_approved_by"?: string | null,"sm_approver_name"?: string | null,"sm_authority_tier"?: string | null,"sm_claim_notes"?: string | null,"sm_claim_proof_status"?: string,"sm_dealer_scheme_share"?: number,"sm_kitty_delta"?: number,"sm_matrix_id"?: string | null,"sm_nippon_share"?: number,"sm_subvention_share"?: number,"sm_threshold_limit"?: number,"sm_tkm_share"?: number,"stock_block_ref"?: string | null,"stock_block_source"?: string | null,"stock_block_unlocked_at"?: string | null,"stock_blocked_at"?: string | null,"tl_aadhaar_status"?: string | null,"tl_address_notes"?: string | null,"tl_address_status"?: string | null,"tl_approved_at"?: string | null,"tl_approved_by"?: string | null,"tl_approver_name"?: string | null,"tl_block_trigger_ref"?: string | null,"tl_block_triggered_at"?: string | null,"tl_block_triggered_by"?: string | null,"tl_checked_at"?: string | null,"tl_checked_by"?: string | null,"tl_confirmed_delivery_date"?: string | null,"tl_correction_summary"?: string | null,"tl_details_verified_at"?: string | null,"tl_details_verified_by"?: string | null,"tl_pan_status"?: string | null,"tl_second_choice_colour"?: string | null,"tl_second_choice_model"?: string | null,"tl_second_choice_suffix"?: string | null,"tl_special_request"?: boolean,"tl_special_request_notes"?: string | null
                   }
                   Update: {
-                    "allocated_at"?: string | null,"allocated_by"?: string | null,"allocation_ref"?: string | null,"allocator_name"?: string | null,"approved_discount"?: number,"booking_id"?: string,"ctdms_invoice_no"?: string | null,"customer_intimated_at"?: string | null,"customer_intimated_by"?: string | null,"customer_intimation_notes"?: string | null,"discount_invoice_deduction"?: number,"discount_invoice_treatment"?: string,"discount_items"?: NonNullable<Json>,"discount_off_invoice"?: number,"discount_remarks"?: string | null,"discount_verified_at"?: string | null,"discount_verified_by"?: string | null,"discount_verifier_name"?: string | null,"engine_no"?: string | null,"file_revision"?: number,"finance_type"?: string | null,"outer_finance_bank"?: string | null,"proposed_discount"?: number,"received_at"?: string | null,"received_by"?: string | null,"receiver_name"?: string | null,"registration_edited_by_sm_at"?: string | null,"registration_edited_by_sm_by"?: string | null,"registration_edited_by_sm_name"?: string | null,"registration_sent_to_sm_at"?: string | null,"registration_sent_to_sm_by"?: string | null,"registration_sent_to_sm_by_name"?: string | null,"registration_sent_to_tl_at"?: string | null,"registration_sent_to_tl_by"?: string | null,"registration_sent_to_tl_by_name"?: string | null,"registration_stage1_data"?: Json | null,"registration_stage1_saved_at"?: string | null,"registration_stage1_saved_by"?: string | null,"registration_stage1_saved_by_name"?: string | null,"registration_stage2_data"?: Json | null,"registration_stage2_saved_at"?: string | null,"registration_stage2_saved_by"?: string | null,"registration_stage2_saved_by_name"?: string | null,"registration_tl_comments"?: string | null,"registration_tl_verified_at"?: string | null,"registration_tl_verified_by"?: string | null,"registration_tl_verifier_name"?: string | null,"requirements_version"?: number,"sender_name"?: string,"sent_at"?: string,"sent_by"?: string,"sm_approved_at"?: string | null,"sm_approved_by"?: string | null,"sm_approver_name"?: string | null,"sm_nippon_share"?: number,"sm_tkm_share"?: number,"stock_block_ref"?: string | null,"stock_block_source"?: string | null,"stock_block_unlocked_at"?: string | null,"stock_blocked_at"?: string | null,"tl_aadhaar_status"?: string | null,"tl_address_notes"?: string | null,"tl_address_status"?: string | null,"tl_approved_at"?: string | null,"tl_approved_by"?: string | null,"tl_approver_name"?: string | null,"tl_block_trigger_ref"?: string | null,"tl_block_triggered_at"?: string | null,"tl_block_triggered_by"?: string | null,"tl_checked_at"?: string | null,"tl_checked_by"?: string | null,"tl_confirmed_delivery_date"?: string | null,"tl_correction_summary"?: string | null,"tl_details_verified_at"?: string | null,"tl_details_verified_by"?: string | null,"tl_pan_status"?: string | null,"tl_second_choice_colour"?: string | null,"tl_second_choice_model"?: string | null,"tl_second_choice_suffix"?: string | null,"tl_special_request"?: boolean,"tl_special_request_notes"?: string | null
+                    "allocated_at"?: string | null,"allocated_by"?: string | null,"allocation_ref"?: string | null,"allocator_name"?: string | null,"approved_discount"?: number,"booking_id"?: string,"ctdms_invoice_no"?: string | null,"customer_intimated_at"?: string | null,"customer_intimated_by"?: string | null,"customer_intimation_notes"?: string | null,"discount_invoice_deduction"?: number,"discount_invoice_treatment"?: string,"discount_items"?: NonNullable<Json>,"discount_off_invoice"?: number,"discount_remarks"?: string | null,"discount_verified_at"?: string | null,"discount_verified_by"?: string | null,"discount_verifier_name"?: string | null,"engine_no"?: string | null,"file_revision"?: number,"finance_type"?: string | null,"outer_finance_bank"?: string | null,"proposed_discount"?: number,"received_at"?: string | null,"received_by"?: string | null,"receiver_name"?: string | null,"registration_edited_by_sm_at"?: string | null,"registration_edited_by_sm_by"?: string | null,"registration_edited_by_sm_name"?: string | null,"registration_sent_to_sm_at"?: string | null,"registration_sent_to_sm_by"?: string | null,"registration_sent_to_sm_by_name"?: string | null,"registration_sent_to_tl_at"?: string | null,"registration_sent_to_tl_by"?: string | null,"registration_sent_to_tl_by_name"?: string | null,"registration_stage1_data"?: Json | null,"registration_stage1_saved_at"?: string | null,"registration_stage1_saved_by"?: string | null,"registration_stage1_saved_by_name"?: string | null,"registration_stage2_data"?: Json | null,"registration_stage2_saved_at"?: string | null,"registration_stage2_saved_by"?: string | null,"registration_stage2_saved_by_name"?: string | null,"registration_tl_comments"?: string | null,"registration_tl_verified_at"?: string | null,"registration_tl_verified_by"?: string | null,"registration_tl_verifier_name"?: string | null,"requirements_version"?: number,"sender_name"?: string,"sent_at"?: string,"sent_by"?: string,"sm_approved_at"?: string | null,"sm_approved_by"?: string | null,"sm_approver_name"?: string | null,"sm_authority_tier"?: string | null,"sm_claim_notes"?: string | null,"sm_claim_proof_status"?: string,"sm_dealer_scheme_share"?: number,"sm_kitty_delta"?: number,"sm_matrix_id"?: string | null,"sm_nippon_share"?: number,"sm_subvention_share"?: number,"sm_threshold_limit"?: number,"sm_tkm_share"?: number,"stock_block_ref"?: string | null,"stock_block_source"?: string | null,"stock_block_unlocked_at"?: string | null,"stock_blocked_at"?: string | null,"tl_aadhaar_status"?: string | null,"tl_address_notes"?: string | null,"tl_address_status"?: string | null,"tl_approved_at"?: string | null,"tl_approved_by"?: string | null,"tl_approver_name"?: string | null,"tl_block_trigger_ref"?: string | null,"tl_block_triggered_at"?: string | null,"tl_block_triggered_by"?: string | null,"tl_checked_at"?: string | null,"tl_checked_by"?: string | null,"tl_confirmed_delivery_date"?: string | null,"tl_correction_summary"?: string | null,"tl_details_verified_at"?: string | null,"tl_details_verified_by"?: string | null,"tl_pan_status"?: string | null,"tl_second_choice_colour"?: string | null,"tl_second_choice_model"?: string | null,"tl_second_choice_suffix"?: string | null,"tl_special_request"?: boolean,"tl_special_request_notes"?: string | null
                   }
                   Relationships: [
                     {
@@ -757,6 +787,12 @@ isOneToOne: false
       referencedRelation: "staff"
       referencedColumns: ["id"]
     },{
+      foreignKeyName: "sales_submissions_sm_matrix_id_fkey"
+      columns: ["sm_matrix_id"]
+isOneToOne: false
+      referencedRelation: "sm_monthly_scheme_matrices"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "sales_submissions_tl_approved_by_fkey"
       columns: ["tl_approved_by"]
 isOneToOne: false
@@ -782,16 +818,138 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"staff": {
+                },"sm_kitty_ledger_entries": {
                   Row: {
-                    "active": boolean,"display_name": string,"id": string
+                    "actor_id": string | null,"actor_name": string | null,"amount": number,"approved_discount": number,"booking_id": string | null,"branch_id": string,"created_at": string,"customer_name": string | null,"dealer_scheme_share": number,"entry_type": string,"id": string,"model": string | null,"month_ym": string,"notes": string | null,"order_number": string | null,"subvention_share": number,"suffix": string | null,"threshold_limit": number,"tkm_share": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"display_name": string,"id": string
+                    "actor_id"?: string | null,"actor_name"?: string | null,"amount"?: number,"approved_discount"?: number,"booking_id"?: string | null,"branch_id": string,"created_at"?: string,"customer_name"?: string | null,"dealer_scheme_share"?: number,"entry_type": string,"id"?: string,"model"?: string | null,"month_ym": string,"notes"?: string | null,"order_number"?: string | null,"subvention_share"?: number,"suffix"?: string | null,"threshold_limit"?: number,"tkm_share"?: number
                   }
                   Update: {
-                    "active"?: boolean,"display_name"?: string,"id"?: string
+                    "actor_id"?: string | null,"actor_name"?: string | null,"amount"?: number,"approved_discount"?: number,"booking_id"?: string | null,"branch_id"?: string,"created_at"?: string,"customer_name"?: string | null,"dealer_scheme_share"?: number,"entry_type"?: string,"id"?: string,"model"?: string | null,"month_ym"?: string,"notes"?: string | null,"order_number"?: string | null,"subvention_share"?: number,"suffix"?: string | null,"threshold_limit"?: number,"tkm_share"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sm_kitty_ledger_entries_actor_id_fkey"
+      columns: ["actor_id"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "sm_kitty_ledger_entries_booking_id_fkey"
+      columns: ["booking_id"]
+isOneToOne: false
+      referencedRelation: "bookings"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "sm_kitty_ledger_entries_branch_id_fkey"
+      columns: ["branch_id"]
+isOneToOne: false
+      referencedRelation: "branches"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sm_kitty_monthly_pools": {
+                  Row: {
+                    "branch_id": string,"carry_forward_enabled": boolean,"created_at": string,"month_ym": string,"notes": string | null,"opening_balance": number,"updated_at": string,"updated_by": string | null,"updated_by_name": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "branch_id": string,"carry_forward_enabled"?: boolean,"created_at"?: string,"month_ym": string,"notes"?: string | null,"opening_balance"?: number,"updated_at"?: string,"updated_by"?: string | null,"updated_by_name"?: string | null
+                  }
+                  Update: {
+                    "branch_id"?: string,"carry_forward_enabled"?: boolean,"created_at"?: string,"month_ym"?: string,"notes"?: string | null,"opening_balance"?: number,"updated_at"?: string,"updated_by"?: string | null,"updated_by_name"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sm_kitty_monthly_pools_branch_id_fkey"
+      columns: ["branch_id"]
+isOneToOne: false
+      referencedRelation: "branches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "sm_kitty_monthly_pools_updated_by_fkey"
+      columns: ["updated_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"sm_monthly_scheme_matrices": {
+                  Row: {
+                    "active": boolean,"branch_id": string,"created_at": string,"id": string,"kitty_allowance": number,"management_budget": number,"model": string,"month_ym": string,"notes": string | null,"scheme_rules": NonNullable<Json>,"sm_limit": number,"so_limit": number,"suffix": string,"tl_limit": number,"updated_at": string,"updated_by": string | null,"updated_by_name": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"branch_id": string,"created_at"?: string,"id"?: string,"kitty_allowance"?: number,"management_budget"?: number,"model": string,"month_ym": string,"notes"?: string | null,"scheme_rules"?: NonNullable<Json>,"sm_limit"?: number,"so_limit"?: number,"suffix"?: string,"tl_limit"?: number,"updated_at"?: string,"updated_by"?: string | null,"updated_by_name"?: string | null
+                  }
+                  Update: {
+                    "active"?: boolean,"branch_id"?: string,"created_at"?: string,"id"?: string,"kitty_allowance"?: number,"management_budget"?: number,"model"?: string,"month_ym"?: string,"notes"?: string | null,"scheme_rules"?: NonNullable<Json>,"sm_limit"?: number,"so_limit"?: number,"suffix"?: string,"tl_limit"?: number,"updated_at"?: string,"updated_by"?: string | null,"updated_by_name"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "sm_monthly_scheme_matrices_branch_id_fkey"
+      columns: ["branch_id"]
+isOneToOne: false
+      referencedRelation: "branches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "sm_monthly_scheme_matrices_updated_by_fkey"
+      columns: ["updated_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"so_whatsapp_notifications": {
+                  Row: {
+                    "booking_id": string,"branch_id": string,"created_at": string,"created_by": string | null,"error_message": string | null,"id": string,"message_preview": string,"placeholders": NonNullable<Json>,"provider": string,"provider_message_id": string | null,"recipient_phone": string | null,"sent_at": string | null,"so_id": string,"so_name": string,"stage": string,"status": string,"template_name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "booking_id": string,"branch_id": string,"created_at"?: string,"created_by"?: string | null,"error_message"?: string | null,"id"?: string,"message_preview": string,"placeholders"?: NonNullable<Json>,"provider"?: string,"provider_message_id"?: string | null,"recipient_phone"?: string | null,"sent_at"?: string | null,"so_id": string,"so_name": string,"stage": string,"status"?: string,"template_name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "booking_id"?: string,"branch_id"?: string,"created_at"?: string,"created_by"?: string | null,"error_message"?: string | null,"id"?: string,"message_preview"?: string,"placeholders"?: NonNullable<Json>,"provider"?: string,"provider_message_id"?: string | null,"recipient_phone"?: string | null,"sent_at"?: string | null,"so_id"?: string,"so_name"?: string,"stage"?: string,"status"?: string,"template_name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "so_whatsapp_notifications_booking_id_fkey"
+      columns: ["booking_id"]
+isOneToOne: false
+      referencedRelation: "bookings"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "so_whatsapp_notifications_branch_id_fkey"
+      columns: ["branch_id"]
+isOneToOne: false
+      referencedRelation: "branches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "so_whatsapp_notifications_created_by_fkey"
+      columns: ["created_by"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "so_whatsapp_notifications_so_id_fkey"
+      columns: ["so_id"]
+isOneToOne: false
+      referencedRelation: "staff"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"staff": {
+                  Row: {
+                    "active": boolean,"display_name": string,"id": string,"whatsapp_number": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"display_name": string,"id": string,"whatsapp_number"?: string | null
+                  }
+                  Update: {
+                    "active"?: boolean,"display_name"?: string,"id"?: string,"whatsapp_number"?: string | null
                   }
                   Relationships: [
                     
@@ -951,6 +1109,9 @@ isOneToOne: false
 "allocate_vehicle_sm":
 { Args: { "p_allocation_ref": string,"p_booking": string,"p_operation": string,"p_revision": number }; Returns: string
                            },
+"apply_sm_schemes_everywhere_month":
+{ Args: { "p_branch": string,"p_month_ym": string,"p_overwrite_caps"?: boolean,"p_scheme_rules": Json,"p_source_model"?: string,"p_source_suffix"?: string }; Returns: Json
+                           },
 "approve_booking_sm":
 { Args: { "p_allocation_ref": string,"p_booking": string,"p_operation": string,"p_revision": number }; Returns: string
                            },
@@ -966,6 +1127,9 @@ isOneToOne: false
 "bulk_update_tl_from_excel":
 { Args: { "p_operation": string,"p_rows": Json }; Returns: Json
                            },
+"bulk_upsert_sm_scheme_matrices":
+{ Args: { "p_branch": string,"p_month_ym": string,"p_overwrite"?: boolean,"p_rows": Json }; Returns: Json
+                           },
 "close_finance_month":
 { Args: { "p_booking_ids"?: (string)[],"p_branch": string,"p_cohort_basis"?: string,"p_notes"?: string,"p_operation": string,"p_period_ym": string,"p_snapshot"?: Json }; Returns: string
                            },
@@ -975,6 +1139,9 @@ isOneToOne: false
 "complete_staff_account":
 { Args: { "p_invitation": string }; Returns: string
                            },
+"copy_sm_scheme_matrix_month":
+{ Args: { "p_branch": string,"p_from_month": string,"p_to_month": string }; Returns: number
+                           },
 "create_staff_invitation":
 { Args: { "p_branch": string,"p_email": string,"p_name": string,"p_operation": string,"p_role": Database["public"]['Enums']["staff_role"],"p_team"?: string }; Returns: string
                            },
@@ -983,6 +1150,9 @@ isOneToOne: false
                            },
 "decide_vehicle_change":
 { Args: { "p_decision": string,"p_notes"?: string,"p_operation": string,"p_request_id": string }; Returns: string
+                           },
+"delete_sm_scheme_matrix":
+{ Args: { "p_matrix_id": string }; Returns: string
                            },
 "dispatch_bo_department":
 { Args: { "p_booking": string,"p_operation": string,"p_revision": number,"p_target_dept": string }; Returns: string
@@ -999,6 +1169,9 @@ isOneToOne: false
 "forward_receipts_to_accounts":
 { Args: { "p_batch_ref"?: string,"p_notes"?: string,"p_operation": string,"p_payment_ids": (string)[] }; Returns: number
                            },
+"get_branch_discount_catalog":
+{ Args: { "p_branch": string,"p_month_ym"?: string }; Returns: Json
+                           },
 "handover_to_bo_sm":
 { Args: { "p_booking": string,"p_operation": string,"p_revision": number }; Returns: string
                            },
@@ -1013,6 +1186,9 @@ isOneToOne: false
                            },
 "issue_gate_pass":
 { Args: { "p_booking": string,"p_document_id"?: string,"p_gate_pass_no": string,"p_odometer": number,"p_officer_name": string,"p_operation": string,"p_revision": number }; Returns: string
+                           },
+"prepare_so_whatsapp_notification":
+{ Args: { "p_allow_retry"?: boolean,"p_booking": string,"p_message_preview": string,"p_placeholders": Json,"p_stage": string,"p_template_name": string }; Returns: Json
                            },
 "receive_sales_file":
 { Args: { "p_booking": string,"p_revision": number }; Returns: string
@@ -1042,7 +1218,7 @@ isOneToOne: false
 { Args: { "p_booking": string,"p_company_name"?: string,"p_complete"?: boolean,"p_document_id"?: string,"p_notes"?: string,"p_operation": string,"p_policy_number"?: string,"p_reason": string,"p_revision": number }; Returns: string
                            },
 "record_fastag_issuance":
-{ Args: { "p_booking": string,"p_fastag_bank": string,"p_fastag_tag_id": string,"p_operation": string,"p_revision": number,"p_security_deposit"?: number,"p_wallet_balance"?: number }; Returns: string
+{ Args: { "p_booking": string,"p_document_id"?: string,"p_fastag_bank": string,"p_fastag_mobile"?: string,"p_fastag_tag_id": string,"p_operation": string,"p_portal_ref"?: string,"p_remarks"?: string,"p_revision": number,"p_security_deposit"?: number,"p_wallet_balance"?: number }; Returns: string
                            },
 "record_final_archive":
 { Args: { "p_booking": string,"p_location": string,"p_operation": string,"p_physical_audit"?: Json,"p_revision": number }; Returns: string
@@ -1065,11 +1241,14 @@ isOneToOne: false
 "record_rto_registration":
 { Args: { "p_booking": string,"p_hsrp_status"?: string,"p_location": string,"p_operation": string,"p_rc_status"?: string,"p_registration_date": string,"p_registration_no": string,"p_revision": number }; Returns: string
                            },
+"record_so_whatsapp_result":
+{ Args: { "p_error_message"?: string,"p_notification_id": string,"p_provider_message_id"?: string,"p_status": string }; Returns: string
+                           },
 "record_vehicle_delivery":
 { Args: { "p_booking": string,"p_document_id"?: string,"p_keys_handed_over"?: boolean,"p_notes"?: string,"p_operation": string,"p_recipient_name": string,"p_relationship"?: string,"p_revision": number }; Returns: string
                            },
 "record_vehicle_invoice":
-{ Args: { "p_booking": string,"p_document_id"?: string,"p_ex_showroom": number,"p_invoice_date": string,"p_invoice_number": string,"p_operation": string,"p_revision": number,"p_tcs"?: number,"p_total_amount": number }; Returns: string
+{ Args: { "p_booking": string,"p_document_id"?: string,"p_ex_showroom"?: number,"p_invoice_date"?: string,"p_invoice_number": string,"p_operation": string,"p_revision": number,"p_tally_entry_date"?: string,"p_tally_narration"?: string,"p_tally_voucher_no"?: string,"p_tcs"?: number,"p_total_amount"?: number }; Returns: string
                            },
 "rematch_stock_block_event":
 { Args: { "p_booking": string,"p_event_id": string,"p_operation": string }; Returns: Json
@@ -1082,6 +1261,9 @@ isOneToOne: false
                            },
 "reserve_booking_document":
 { Args: { "p_booking": string,"p_filename": string,"p_kind": string,"p_mime": string,"p_operation": string,"p_revision": number,"p_sha256": string,"p_size": number }; Returns: string
+                           },
+"return_accounts_tally_fastag_to_bo":
+{ Args: { "p_booking": string,"p_operation": string,"p_revision": number }; Returns: string
                            },
 "return_booking_cashier":
 { Args: { "p_booking": string,"p_operation": string,"p_reason": string,"p_revision": number }; Returns: string
@@ -1103,6 +1285,9 @@ isOneToOne: false
                            },
 "save_bo_form20_data":
 { Args: { "p_booking": string,"p_form20": Json }; Returns: string
+                           },
+"save_bo_vahan_application":
+{ Args: { "p_booking": string,"p_operation": string,"p_revision": number,"p_vahan_app_no": string }; Returns: string
                            },
 "save_booking_draft":
 { Args: { "p_booking"?: string,"p_confirmed": boolean,"p_data": Json,"p_membership": string,"p_operation": string,"p_revision"?: number }; Returns: string
@@ -1155,14 +1340,29 @@ isOneToOne: false
 "trigger_stock_block_tl":
 { Args: { "p_booking": string,"p_operation": string,"p_trigger_ref"?: string }; Returns: Json
                            },
+"update_sm_claim_proof_status":
+{ Args: { "p_booking": string,"p_notes"?: string,"p_status": string }; Returns: string
+                           },
+"update_staff_whatsapp":
+{ Args: { "p_operation": string,"p_staff_id": string,"p_whatsapp_number"?: string }; Returns: string
+                           },
 "upsert_ctdms_order":
 { Args: { "p_booking_date"?: string,"p_branch": string,"p_colour"?: string,"p_communication_address"?: string,"p_contact_person"?: string,"p_customer_code"?: string,"p_customer_name"?: string,"p_email"?: string,"p_enquiry_number"?: string,"p_gst_billing"?: string,"p_interior_colour"?: string,"p_mobile"?: string,"p_model"?: string,"p_order_id": string,"p_pin"?: string,"p_registration_type"?: string,"p_so_name"?: string,"p_suffix"?: string,"p_tl_name"?: string }; Returns: string
+                           },
+"upsert_sm_kitty_pool":
+{ Args: { "p_branch": string,"p_carry_forward"?: boolean,"p_month_ym": string,"p_notes"?: string,"p_opening_balance"?: number }; Returns: string
+                           },
+"upsert_sm_scheme_matrix":
+{ Args: { "p_branch": string,"p_kitty_allowance"?: number,"p_management_budget"?: number,"p_model": string,"p_month_ym": string,"p_notes"?: string,"p_scheme_rules"?: Json,"p_sm_limit"?: number,"p_so_limit"?: number,"p_suffix"?: string,"p_tl_limit"?: number }; Returns: string
+                           },
+"verify_bo_vahan_and_send_road_tax":
+{ Args: { "p_booking": string,"p_operation": string,"p_revision": number }; Returns: string
                            },
 "verify_booking_payment":
 { Args: { "p_operation": string,"p_payment_id": string,"p_proof_document"?: string,"p_receipt_no"?: string }; Returns: string
                            },
 "verify_discount_sm":
-{ Args: { "p_approved_discount"?: number,"p_booking": string,"p_discount_items"?: Json,"p_existing_customer"?: boolean,"p_invoice_deduction"?: number,"p_invoice_treatment"?: string,"p_nippon_share"?: number,"p_operation": string,"p_remarks"?: string,"p_revision": number,"p_tkm_share"?: number }; Returns: string
+{ Args: { "p_approved_discount"?: number,"p_authority_tier"?: string,"p_booking": string,"p_claim_proof_status"?: string,"p_dealer_scheme_share"?: number,"p_discount_items"?: Json,"p_existing_customer"?: boolean,"p_invoice_deduction"?: number,"p_invoice_treatment"?: string,"p_kitty_delta"?: number,"p_matrix_id"?: string,"p_nippon_share"?: number,"p_operation": string,"p_remarks"?: string,"p_revision": number,"p_subvention_share"?: number,"p_threshold_limit"?: number,"p_tkm_share"?: number }; Returns: string
                            },
 "verify_public_gate_pass":
 { Args: { "p_booking_id": string }; Returns: Json

@@ -256,6 +256,16 @@ try {
     'BO cannot proceed to Accounts while Insurance draft is not returned to BO'
   );
 
+  // BO cannot save VAHAN Application No. before Insurance returns file to BO
+  const blockedVahanPreReturn = await bo.rpc('save_bo_vahan_application', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_vahan_app_no: 'KL26092914138925',
+  });
+  check(
+    blockedVahanPreReturn.error?.code === '22023' &&
+      blockedVahanPreReturn.error?.message?.includes('insurance_completion_required'),
+    'BO cannot save VAHAN Application No. while Insurance has not returned to BO'
+  );
+
   // Non-Insurance role cannot return insurance file to BO
   const nonInsReturn = await so.rpc('return_insurance_to_bo', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision,
@@ -370,6 +380,33 @@ try {
     [id]
   )).rows;
   check(Number(ledgerAfterExt[0].insurance_commission) === 0, 'External insurance zeroes finance_ledger_entries.insurance_commission');
+
+  // 11. BO VAHAN Application No. save after Insurance returns to BO
+  const soVahanAttempt = await so.rpc('save_bo_vahan_application', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_vahan_app_no: 'KL26092914138925',
+  });
+  check(soVahanAttempt.error?.code === '42501', 'SO blocked from save_bo_vahan_application');
+
+  const vahanSaveId = ok(await bo.rpc('save_bo_vahan_application', {
+    p_operation: randomUUID(),
+    p_booking: id,
+    p_revision: revision,
+    p_vahan_app_no: 'kl26092914138925',
+  }));
+  check(vahanSaveId === id, 'BO saved VAHAN Application No. after Insurance returned to BO');
+  revision++;
+
+  const vahanPrepCheck = ok(await bo.from('bo_preparations').select('*').eq('booking_id', id).single());
+  check(
+    vahanPrepCheck.vahan_app_no === 'KL26092914138925' &&
+      vahanPrepCheck.vahan_entered_at !== null &&
+      vahanPrepCheck.form20_signed === true &&
+      vahanPrepCheck.disclaimer_signed === true,
+    'save_bo_vahan_application uppercased app no and preserved Form 20 & Disclaimer status'
+  );
 
   console.log(`Passed ${checks} Insurance underwriting, document binding, and policy issuance checks.`);
 } finally {

@@ -29,6 +29,22 @@ export function Form20EditorModal({
   const [formData, setFormData] = useState<Form20Data>(() =>
     getDefaultForm20Data(parsedBooking, allocationRef, branchName, savedForm20)
   );
+  const [prevSyncInputs, setPrevSyncInputs] = useState({
+    savedForm20,
+    bookingDataRaw,
+    allocationRef,
+    branchName,
+  });
+
+  if (
+    prevSyncInputs.savedForm20 !== savedForm20 ||
+    prevSyncInputs.bookingDataRaw !== bookingDataRaw ||
+    prevSyncInputs.allocationRef !== allocationRef ||
+    prevSyncInputs.branchName !== branchName
+  ) {
+    setPrevSyncInputs({ savedForm20, bookingDataRaw, allocationRef, branchName });
+    setFormData(getDefaultForm20Data(parsedBooking, allocationRef, branchName, savedForm20));
+  }
 
   const [isSaving, setIsSaving] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -45,11 +61,6 @@ export function Form20EditorModal({
       setIsGeneratingPdf(false);
     }
   };
-
-  // Sync state if initial savedForm20 changes
-  useEffect(() => {
-    setFormData(getDefaultForm20Data(parsedBooking, allocationRef, branchName, savedForm20));
-  }, [savedForm20, bookingDataRaw, allocationRef, branchName]);
 
   // Handle escape key
   useEffect(() => {

@@ -54,10 +54,20 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
             form20_signed,
             insurance_dispatched_at,
             insurance_completed_at,
+            vahan_app_no,
+            vahan_entered_at,
             accounts_dispatched_at,
+            accounts_returned_at,
+            road_tax_dispatched_at,
             accounts_completed_at,
+            rto_registration_no,
+            reg_completed_at,
+            reg_completion_mode,
             accessories_dispatched_at,
             accessories_completed_at
+          ),
+          accounts_records (
+            road_tax_receipt_no
           ),
           sales_submissions (
             allocation_ref,
@@ -85,62 +95,185 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     },
   );
 
+  const getBoPriority = (b: {
+    prep: {
+      bo_stage1_finalised_at?: string | null;
+      insurance_dispatched_at?: string | null;
+      insurance_completed_at?: string | null;
+      vahan_app_no?: string | null;
+      accounts_dispatched_at?: string | null;
+      accounts_returned_at?: string | null;
+      vahan_docs_verified_at?: string | null;
+      road_tax_dispatched_at?: string | null;
+      accounts_completed_at?: string | null;
+      rto_registration_no?: string | null;
+      reg_completed_at?: string | null;
+    } | null | undefined;
+    acc: { road_tax_receipt_no?: string | null } | null | undefined;
+    docs: Array<{ kind: string; status: string }>;
+    data: { registration_type?: string | null };
+  }) => {
+    const p = b.prep;
+    const isTemp = b.data.registration_type === 'temporary';
+    const hasTax = Boolean(b.acc?.road_tax_receipt_no);
+    const hasPlate = Boolean(p?.rto_registration_no);
+    const readyAccountsSend = Boolean(p?.insurance_completed_at && p?.vahan_app_no);
+    const vahanVerified = Boolean(p?.vahan_docs_verified_at || p?.road_tax_dispatched_at);
+
+    if (p?.accounts_returned_at && !vahanVerified) {
+      return {
+        rank: 1,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: true,
+        tone: 'urgent' as const,
+        label: 'Verify VAHAN & Send Road Tax',
+        sub: 'Tally & FASTag returned from Accounts',
+        tab: 'vahan' as const,
+      };
+    }
+    if (hasTax && !isTemp && !hasPlate) {
+      return {
+        rank: 2,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: true,
+        tone: 'urgent' as const,
+        label: 'Allocate Number Plate',
+        sub: 'Road Tax paid · Permanent reg waiting',
+        tab: 'vahan' as const,
+      };
+    }
+    if (readyAccountsSend && !p?.accounts_dispatched_at) {
+      return {
+        rank: 3,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: true,
+        tone: 'action' as const,
+        label: 'Send Package to Accounts ✓',
+        sub: `VAHAN ${p?.vahan_app_no} + Docs ready`,
+        tab: 'vahan' as const,
+      };
+    }
+    if (p?.insurance_completed_at && !p?.accounts_dispatched_at) {
+      return {
+        rank: 4,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: true,
+        tone: 'action' as const,
+        label: 'Upload Docs & Save VAHAN No.',
+        sub: 'Insurance returned to BO',
+        tab: 'vahan' as const,
+      };
+    }
+    if (!p?.bo_stage1_finalised_at) {
+      return {
+        rank: 5,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: false,
+        tone: 'action' as const,
+        label: 'Finalise Stage 1 Details',
+        sub: 'Verify customer, address & KYC',
+        tab: 'stage1' as const,
+      };
+    }
+    if (!p?.insurance_dispatched_at && !p?.insurance_completed_at) {
+      return {
+        rank: 6,
+        bucket: 'bo_action' as const,
+        isVahanOrPlate: false,
+        tone: 'action' as const,
+        label: 'Dispatch Insurance / PDI / Acc',
+        sub: 'Stage 1 finalised',
+        tab: 'stage1' as const,
+      };
+    }
+    if ((isTemp && (hasTax || p?.reg_completed_at)) || (!isTemp && hasPlate)) {
+      return {
+        rank: 9,
+        bucket: 'completed' as const,
+        isVahanOrPlate: false,
+        tone: 'done' as const,
+        label: isTemp ? 'Temp Reg Completed ✓' : `Plate ${p?.rto_registration_no} ✓`,
+        sub: p?.accounts_completed_at ? 'Accounts Cleared' : 'Registration Completed',
+        tab: 'vahan' as const,
+      };
+    }
+    if (p?.road_tax_dispatched_at && !hasTax) {
+      return {
+        rank: 7,
+        bucket: 'waiting_dept' as const,
+        isVahanOrPlate: true,
+        tone: 'waiting' as const,
+        label: 'Accounts · Paying Road Tax',
+        sub: 'VAHAN verified by BO',
+        tab: 'vahan' as const,
+      };
+    }
+    if (p?.accounts_dispatched_at && !p?.accounts_returned_at) {
+      return {
+        rank: 8,
+        bucket: 'waiting_dept' as const,
+        isVahanOrPlate: false,
+        tone: 'waiting' as const,
+        label: 'Accounts · Tally & FASTag',
+        sub: `VAHAN ${p?.vahan_app_no || 'Sent'}`,
+        tab: 'vahan' as const,
+      };
+    }
+    return {
+      rank: 8,
+      bucket: 'waiting_dept' as const,
+      isVahanOrPlate: false,
+      tone: 'waiting' as const,
+      label: 'Waiting on Insurance Desk',
+      sub: 'Dispatched for policy issuance',
+      tab: 'stage1' as const,
+    };
+  };
+
   const allBookings = (bookingsData || []).map(b => {
     const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
     const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
+    const acc = Array.isArray(b.accounts_records) ? b.accounts_records[0] : b.accounts_records;
     const docs = Array.isArray(b.booking_documents) ? b.booking_documents : [];
     const form20Signed = Boolean(
       prep?.form20_signed || docs.some(d => d.kind === 'form20' && d.status === 'ready')
     );
     const data = bookingData(b.data);
+    const priority = getBoPriority({ prep, acc, docs, data });
     return {
       ...b,
       prep,
       sub,
+      acc,
+      docs,
       form20Signed,
       data,
+      priority,
     };
-  });
+  }).sort((a, b) => a.priority.rank - b.priority.rank);
 
   const totalFiles = allBookings.length;
-  const pdiPendingCount = allBookings.filter(
-    b => !b.prep?.pdi_status || b.prep.pdi_status === 'pending' || b.prep.pdi_status === 'rework' || b.prep.pdi_status === 'failed'
-  ).length;
-  const form20PendingCount = allBookings.filter(b => !b.form20Signed).length;
-  const readyDispatchCount = allBookings.filter(
-    b =>
-      b.prep?.pdi_status === 'passed' &&
-      b.form20Signed &&
-      (!b.prep?.insurance_dispatched_at || !b.prep?.accounts_dispatched_at || !b.prep?.accessories_dispatched_at)
-  ).length;
-  const fullyDispatchedCount = allBookings.filter(
-    b => b.prep?.insurance_dispatched_at && b.prep?.accounts_dispatched_at && b.prep?.accessories_dispatched_at
-  ).length;
+  const boActionCount = allBookings.filter(b => b.priority.bucket === 'bo_action').length;
+  const vahanPlateCount = allBookings.filter(b => b.priority.isVahanOrPlate).length;
+  const waitingDeptCount = allBookings.filter(b => b.priority.bucket === 'waiting_dept').length;
+  const completedCount = allBookings.filter(b => b.priority.bucket === 'completed').length;
 
   let filtered = allBookings;
-  if (activeTab === 'pdi_pending') {
-    filtered = filtered.filter(
-      b => !b.prep?.pdi_status || b.prep.pdi_status === 'pending' || b.prep.pdi_status === 'rework' || b.prep.pdi_status === 'failed'
-    );
-  } else if (activeTab === 'form20_pending' || activeTab === 'vahan_pending') {
-    filtered = filtered.filter(b => !b.form20Signed);
-  } else if (activeTab === 'ready_dispatch') {
-    filtered = filtered.filter(
-      b =>
-        b.prep?.pdi_status === 'passed' &&
-        b.form20Signed &&
-        (!b.prep?.insurance_dispatched_at || !b.prep?.accounts_dispatched_at || !b.prep?.accessories_dispatched_at)
-    );
-  } else if (activeTab === 'dispatched') {
-    filtered = filtered.filter(
-      b => b.prep?.insurance_dispatched_at && b.prep?.accounts_dispatched_at && b.prep?.accessories_dispatched_at
-    );
+  if (activeTab === 'bo_action' || activeTab === 'pdi_pending' || activeTab === 'ready_dispatch') {
+    filtered = filtered.filter(b => b.priority.bucket === 'bo_action');
+  } else if (activeTab === 'vahan_plate' || activeTab === 'form20_pending' || activeTab === 'vahan_pending') {
+    filtered = filtered.filter(b => b.priority.isVahanOrPlate);
+  } else if (activeTab === 'waiting_dept' || activeTab === 'dispatched') {
+    filtered = filtered.filter(b => b.priority.bucket === 'waiting_dept');
+  } else if (activeTab === 'completed') {
+    filtered = filtered.filter(b => b.priority.bucket === 'completed');
   }
 
   if (queryText) {
     filtered = filtered.filter(b =>
       (b.customer_id && b.customer_id.toLowerCase().includes(queryText)) ||
       (b.data.customer_name && b.data.customer_name.toLowerCase().includes(queryText)) ||
+      (b.data.booking_number && b.data.booking_number.toLowerCase().includes(queryText)) ||
       (b.sub?.allocation_ref && b.sub.allocation_ref.toLowerCase().includes(queryText)) ||
       (b.data.model && b.data.model.toLowerCase().includes(queryText)) ||
       (b.so_name && b.so_name.toLowerCase().includes(queryText))
@@ -161,7 +294,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
       <div className={styles.header}>
         <div>
           <h1>Back Office</h1>
-          <p className={styles.branchMeta}>{branchName}</p>
+          <p className={styles.branchMeta}>{branchName} · Sorted by BO priority action</p>
         </div>
       </div>
 
@@ -171,31 +304,31 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
             href={buildTabHref('all')}
             className={`${styles.filterTab} ${activeTab === 'all' ? styles.filterTabActive : ''}`}
           >
-            All <span className={styles.tabBadge}>{totalFiles}</span>
+            All Priority <span className={styles.tabBadge}>{totalFiles}</span>
           </Link>
           <Link
-            href={buildTabHref('pdi_pending')}
-            className={`${styles.filterTab} ${activeTab === 'pdi_pending' ? styles.filterTabActive : ''}`}
+            href={buildTabHref('bo_action')}
+            className={`${styles.filterTab} ${activeTab === 'bo_action' ? styles.filterTabActive : ''}`}
           >
-            PDI Pending <span className={styles.tabBadge}>{pdiPendingCount}</span>
+            Needs BO Action <span className={styles.tabBadge}>{boActionCount}</span>
           </Link>
           <Link
-            href={buildTabHref('form20_pending')}
-            className={`${styles.filterTab} ${(activeTab === 'form20_pending' || activeTab === 'vahan_pending') ? styles.filterTabActive : ''}`}
+            href={buildTabHref('vahan_plate')}
+            className={`${styles.filterTab} ${activeTab === 'vahan_plate' ? styles.filterTabActive : ''}`}
           >
-            Form 20 Pending <span className={styles.tabBadge}>{form20PendingCount}</span>
+            VAHAN &amp; Plate <span className={styles.tabBadge}>{vahanPlateCount}</span>
           </Link>
           <Link
-            href={buildTabHref('ready_dispatch')}
-            className={`${styles.filterTab} ${activeTab === 'ready_dispatch' ? styles.filterTabActive : ''}`}
+            href={buildTabHref('waiting_dept')}
+            className={`${styles.filterTab} ${activeTab === 'waiting_dept' ? styles.filterTabActive : ''}`}
           >
-            Ready <span className={styles.tabBadge}>{readyDispatchCount}</span>
+            Waiting Dept <span className={styles.tabBadge}>{waitingDeptCount}</span>
           </Link>
           <Link
-            href={buildTabHref('dispatched')}
-            className={`${styles.filterTab} ${activeTab === 'dispatched' ? styles.filterTabActive : ''}`}
+            href={buildTabHref('completed')}
+            className={`${styles.filterTab} ${activeTab === 'completed' ? styles.filterTabActive : ''}`}
           >
-            Dispatched <span className={styles.tabBadge}>{fullyDispatchedCount}</span>
+            Completed <span className={styles.tabBadge}>{completedCount}</span>
           </Link>
         </div>
 
@@ -205,7 +338,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
           activeTab={activeTab}
           asParam={asParam}
           ariaLabel="Search Back Office queue"
-          placeholder="Search customer, VIN, model..."
+          placeholder="Search customer, Order ID, VIN..."
           wrapClassName={styles.searchWrap}
           inputClassName={styles.searchInput}
           clearClassName={styles.clearBtn}
@@ -214,12 +347,11 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
 
       <div className={styles.list}>
         <div className={styles.listHeader}>
-          <span>Sl. No.</span>
+          <span>Sl.</span>
           <span>Customer</span>
           <span>Vehicle &amp; VIN</span>
-          <span>PDI</span>
-          <span>Form 20</span>
-          <span>Departments</span>
+          <span>Priority Next Step</span>
+          <span>Stage Track</span>
         </div>
 
         {filtered.length === 0 ? (
@@ -230,8 +362,22 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
           </div>
         ) : (
           filtered.map((b, index) => {
-            const pdiStatus = b.prep?.pdi_status || 'pending';
-            const openHref = `/back-office/${b.id}${asParam ? `?as=${encodeURIComponent(asParam)}` : ''}`;
+            const qs = new URLSearchParams();
+            qs.set('tab', b.priority.tab);
+            if (asParam) qs.set('as', asParam);
+            const openHref = `/back-office/${b.id}?${qs.toString()}`;
+            const toneClass =
+              b.priority.tone === 'done'
+                ? styles.statusPassedText
+                : b.priority.tone === 'urgent'
+                ? styles.statusReworkText
+                : styles.statusPendingText;
+            const dotClass =
+              b.priority.tone === 'done'
+                ? styles.dotPassed
+                : b.priority.tone === 'urgent'
+                ? styles.dotRework
+                : styles.dotPending;
 
             return (
               <Link key={b.id} href={openHref} className={styles.row}>
@@ -263,41 +409,11 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                 </div>
 
                 <div>
-                  {pdiStatus === 'passed' ? (
-                    <span className={`${styles.statusIndicator} ${styles.statusPassedText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotPassed}`} aria-hidden="true" />
-                      Passed
-                    </span>
-                  ) : pdiStatus === 'rework' ? (
-                    <span className={`${styles.statusIndicator} ${styles.statusReworkText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotRework}`} aria-hidden="true" />
-                      Rework
-                    </span>
-                  ) : pdiStatus === 'failed' ? (
-                    <span className={`${styles.statusIndicator} ${styles.statusReworkText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotRework}`} aria-hidden="true" />
-                      Failed
-                    </span>
-                  ) : (
-                    <span className={`${styles.statusIndicator} ${styles.statusPendingText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotPending}`} aria-hidden="true" />
-                      Pending
-                    </span>
-                  )}
-                </div>
-
-                <div>
-                  {b.form20Signed ? (
-                    <span className={`${styles.statusIndicator} ${styles.statusPassedText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotPassed}`} aria-hidden="true" />
-                      Signed
-                    </span>
-                  ) : (
-                    <span className={`${styles.statusIndicator} ${styles.statusPendingText}`}>
-                      <span className={`${styles.statusDot} ${styles.dotPending}`} aria-hidden="true" />
-                      Pending
-                    </span>
-                  )}
+                  <span className={`${styles.statusIndicator} ${toneClass}`}>
+                    <span className={`${styles.statusDot} ${dotClass}`} aria-hidden="true" />
+                    {b.priority.label}
+                  </span>
+                  <span className={styles.subMeta}>{b.priority.sub}</span>
                 </div>
 
                 <div className={styles.deptChips}>
@@ -306,7 +422,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                       b.prep?.bo_stage1_finalised_at ? styles.deptChipDone : styles.deptChipWaiting
                     }`}
                   >
-                    {b.prep?.bo_stage1_finalised_at ? 'Stage 1 · Finalised' : 'Stage 1 · Pending'}
+                    S1
                   </span>
                   <span
                     className={`${styles.deptChip} ${
@@ -317,7 +433,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                         : styles.deptChipIdle
                     }`}
                   >
-                    PDI{b.prep?.pdi_status === 'passed' ? ' · Passed' : b.prep?.pdi_dispatched_at ? ' · Waiting' : ''}
+                    PDI
                   </span>
                   <span
                     className={`${styles.deptChip} ${
@@ -328,26 +444,23 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                         : styles.deptChipIdle
                     }`}
                   >
-                    Insurance
-                    {b.prep?.insurance_completed_at
-                      ? ((Array.isArray(b.insurance_policies) ? b.insurance_policies[0] : b.insurance_policies)
-                          ?.insurance_channel === 'external'
-                          ? ' · External'
-                          : ' · Issued')
-                      : b.prep?.insurance_dispatched_at
-                      ? ' · Waiting'
-                      : ''}
+                    Ins
                   </span>
+                  {b.prep?.vahan_app_no && (
+                    <span className={`${styles.deptChip} ${styles.deptChipDone}`}>
+                      VAHAN
+                    </span>
+                  )}
                   <span
                     className={`${styles.deptChip} ${
-                      b.prep?.accounts_completed_at
+                      b.prep?.accounts_completed_at || b.prep?.accounts_returned_at
                         ? styles.deptChipDone
                         : b.prep?.accounts_dispatched_at
                         ? styles.deptChipWaiting
                         : styles.deptChipIdle
                     }`}
                   >
-                    Accounts{b.prep?.accounts_completed_at ? ' · Cleared' : b.prep?.accounts_dispatched_at ? ' · Waiting' : ''}
+                    Acc
                   </span>
                   <span
                     className={`${styles.deptChip} ${
@@ -358,7 +471,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                         : styles.deptChipIdle
                     }`}
                   >
-                    Accessories{b.prep?.accessories_completed_at ? ' · Done' : b.prep?.accessories_dispatched_at ? ' · Waiting' : ''}
+                    Accessories
                   </span>
                 </div>
               </Link>

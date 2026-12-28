@@ -27,7 +27,7 @@ export default async function AccountsFilePage({
   const [bookingRes, docsRes, paymentsRes, policyRes, accountsRes, accessoriesRes, deliveryRes, ledgerRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(accounts_dispatched_at,accounts_completed_at,form20_data)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(accounts_dispatched_at,accounts_returned_at,vahan_docs_verified_at,road_tax_dispatched_at,accounts_completed_at,vahan_app_no,vahan_entered_at,form20_data)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -42,12 +42,12 @@ export default async function AccountsFilePage({
       .order('created_at', { ascending: false }),
     session.client
       .from('insurance_policies')
-      .select('status,company_name,policy_number,policy_start_date,policy_end_date')
+      .select('status,company_name,policy_number,policy_start_date,policy_end_date,tally_ref')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
       .from('accounts_records')
-      .select('id,status,invoice_number,invoice_date,ex_showroom_amount,tcs_amount,total_invoice_amount,invoice_document_id,fastag_tag_id,fastag_bank,fastag_security_deposit,fastag_wallet_balance,road_tax_receipt_no,road_tax_amount,road_tax_payment_mode,road_tax_paid_date,road_tax_document_id')
+      .select('id,status,invoice_number,invoice_date,ex_showroom_amount,tcs_amount,total_invoice_amount,invoice_document_id,tally_voucher_no,tally_entry_date,tally_narration,fastag_tag_id,fastag_bank,fastag_security_deposit,fastag_wallet_balance,fastag_mobile,fastag_portal_ref,fastag_remarks,fastag_document_id,road_tax_receipt_no,road_tax_amount,road_tax_payment_mode,road_tax_paid_date,road_tax_document_id')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
@@ -79,7 +79,12 @@ export default async function AccountsFilePage({
   const prep = rawPrep
     ? {
         accounts_dispatched_at: rawPrep.accounts_dispatched_at,
+        accounts_returned_at: rawPrep.accounts_returned_at,
+        vahan_docs_verified_at: rawPrep.vahan_docs_verified_at,
+        road_tax_dispatched_at: rawPrep.road_tax_dispatched_at,
         accounts_completed_at: rawPrep.accounts_completed_at,
+        vahan_app_no: rawPrep.vahan_app_no,
+        vahan_entered_at: rawPrep.vahan_entered_at,
         form20_data: (rawPrep.form20_data ?? null) as Partial<Form20Data> | null,
       }
     : null;
@@ -93,10 +98,18 @@ export default async function AccountsFilePage({
   const form20Doc = form20DocRaw ? { id: form20DocRaw.id, version: form20DocRaw.version } : null;
   const policyDocRaw = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
   const policyDoc = policyDocRaw ? { id: policyDocRaw.id, version: policyDocRaw.version } : null;
+  const saleLetterDocRaw = docs.find(d => d.kind === 'sale_letter' && d.status === 'ready');
+  const saleLetterDoc = saleLetterDocRaw ? { id: saleLetterDocRaw.id, version: saleLetterDocRaw.version } : null;
+  const disclaimerDocRaw = docs.find(d => d.kind === 'disclaimer' && d.status === 'ready');
+  const disclaimerDoc = disclaimerDocRaw ? { id: disclaimerDocRaw.id, version: disclaimerDocRaw.version } : null;
+  const vahanAckDocRaw = docs.find(d => d.kind === 'vahan_ack' && d.status === 'ready');
+  const vahanAckDoc = vahanAckDocRaw ? { id: vahanAckDocRaw.id, version: vahanAckDocRaw.version } : null;
   const invoiceDocRaw = docs.find(d => d.kind === 'vehicle_invoice' && d.status === 'ready');
-  const invoiceDoc = invoiceDocRaw ? { id: invoiceDocRaw.id, version: invoiceDocRaw.version } : null;
+  const invoiceDoc = invoiceDocRaw ? { id: invoiceDocRaw.id, version: invoiceDocRaw.version, filename: invoiceDocRaw.filename } : null;
+  const fastagDocRaw = docs.find(d => d.kind === 'fastag_document' && d.status === 'ready');
+  const fastagDoc = fastagDocRaw ? { id: fastagDocRaw.id, version: fastagDocRaw.version, filename: fastagDocRaw.filename } : null;
   const roadTaxDocRaw = docs.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
-  const roadTaxDoc = roadTaxDocRaw ? { id: roadTaxDocRaw.id, version: roadTaxDocRaw.version } : null;
+  const roadTaxDoc = roadTaxDocRaw ? { id: roadTaxDocRaw.id, version: roadTaxDocRaw.version, filename: roadTaxDocRaw.filename } : null;
 
   return (
     <AccountsSplitWorkspace
@@ -113,7 +126,11 @@ export default async function AccountsFilePage({
       panDoc={panDoc}
       form20Doc={form20Doc}
       policyDoc={policyDoc}
+      saleLetterDoc={saleLetterDoc}
+      disclaimerDoc={disclaimerDoc}
+      vahanAckDoc={vahanAckDoc}
       invoiceDoc={invoiceDoc}
+      fastagDoc={fastagDoc}
       roadTaxDoc={roadTaxDoc}
       prep={prep}
       policy={policyRes.data}

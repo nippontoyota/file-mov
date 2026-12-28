@@ -37,6 +37,8 @@ async function loginDemo(email) {
 const BRANCH_KALAMASSERY = 'b1000000-0000-0000-0000-000000000001';
 const createdBookingIds = [];
 const createdEventIds = [];
+const createdMatrixIds = [];
+const createdPoolKeys = [];
 
 try {
   const sm = await loginDemo('sm@test.com');
@@ -237,6 +239,163 @@ try {
     'SM rejected when partial invoice deduction equals or exceeds total discount',
   );
 
+  // 1b. SM-only Monthly Scheme Matrix & KITTY Pool RPCs
+  const testMonthYm = '2099-12';
+  const soMatrixAttempt = await so.rpc('upsert_sm_scheme_matrix', {
+    p_branch: BRANCH_KALAMASSERY,
+    p_month_ym: testMonthYm,
+    p_model: 'HyCross',
+    p_suffix: 'ZX(7S)',
+  });
+  check(Boolean(soMatrixAttempt.error && soMatrixAttempt.error.message.includes('forbidden')), 'SO rejected from upsert_sm_scheme_matrix');
+
+  const boPoolAttempt = await bo.rpc('upsert_sm_kitty_pool', {
+    p_branch: BRANCH_KALAMASSERY,
+    p_month_ym: testMonthYm,
+    p_opening_balance: 50000,
+  });
+  check(Boolean(boPoolAttempt.error && boPoolAttempt.error.message.includes('forbidden')), 'BO rejected from upsert_sm_kitty_pool');
+
+  const testMatrixId = ok(
+    await sm.rpc('upsert_sm_scheme_matrix', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_model: 'HyCross',
+      p_suffix: 'ZX(7S)',
+      p_so_limit: 10000,
+      p_tl_limit: 20000,
+      p_sm_limit: 30000,
+      p_management_budget: 35000,
+      p_kitty_allowance: 30000,
+      p_scheme_rules: [
+        { key: 'ntl', label: 'NTL', max_amount: 10000, tkm_pct: 50, requires_proof: false, auto_apply_all_units: true },
+        { key: 'loyalty_bonus', label: 'Loyalty Bonus', max_amount: 10000, tkm_pct: 50, requires_proof: true, proof_label: 'Old RC Book' },
+      ],
+    }),
+  );
+  if (testMatrixId) createdMatrixIds.push(testMatrixId);
+
+  const soBulkAttempt = await so.rpc('bulk_upsert_sm_scheme_matrices', {
+    p_branch: BRANCH_KALAMASSERY,
+    p_month_ym: testMonthYm,
+    p_rows: [
+      { model: 'Glanza', suffix: 'V AMT', so_limit: 5000, tl_limit: 10000, sm_limit: 15000, management_budget: 20000, kitty_allowance: 15000 },
+    ],
+    p_overwrite: true,
+  });
+  check(Boolean(soBulkAttempt.error && soBulkAttempt.error.message.includes('forbidden')), 'SO rejected from bulk_upsert_sm_scheme_matrices');
+
+  const bulkRows = [
+    {
+      model: 'Glanza',
+      suffix: 'V AMT',
+      so_limit: 5000,
+      tl_limit: 10000,
+      sm_limit: 15000,
+      management_budget: 20000,
+      kitty_allowance: 15000,
+      scheme_rules: [{ key: 'ntl', label: 'NTL', max_amount: 5000, tkm_pct: 50, requires_proof: false, auto_apply_all_units: true }],
+    },
+    {
+      model: 'Fortuner',
+      suffix: '4x2 AT',
+      so_limit: 12000,
+      tl_limit: 25000,
+      sm_limit: 35000,
+      management_budget: 45000,
+      kitty_allowance: 35000,
+      scheme_rules: [{ key: 'loyalty_bonus', label: 'Loyalty Bonus', max_amount: 15000, tkm_pct: 50, requires_proof: true, proof_label: 'Old RC Book' }],
+    },
+  ];
+  const bulkFirst = ok(
+    await sm.rpc('bulk_upsert_sm_scheme_matrices', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_rows: bulkRows,
+      p_overwrite: true,
+    }),
+  );
+  check(bulkFirst.inserted === 2 && bulkFirst.updated === 0 && bulkFirst.skipped === 0, 'bulk_upsert_sm_scheme_matrices inserted 2 new rows');
+
+  const bulkSkip = ok(
+    await sm.rpc('bulk_upsert_sm_scheme_matrices', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_rows: bulkRows,
+      p_overwrite: false,
+    }),
+  );
+  check(bulkSkip.inserted === 0 && bulkSkip.updated === 0 && bulkSkip.skipped === 2, 'bulk_upsert_sm_scheme_matrices skipped 2 existing rows when p_overwrite=false');
+
+  const bulkUpdate = ok(
+    await sm.rpc('bulk_upsert_sm_scheme_matrices', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_rows: bulkRows,
+      p_overwrite: true,
+    }),
+  );
+  check(bulkUpdate.inserted === 0 && bulkUpdate.updated === 2 && bulkUpdate.skipped === 0, 'bulk_upsert_sm_scheme_matrices updated 2 existing rows when p_overwrite=true');
+
+  // Verify SO can read non-sensitive catalog via get_branch_discount_catalog without exposing SM/Management budgets
+  const soCatalog = ok(
+    await so.rpc('get_branch_discount_catalog', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+    }),
+  );
+  check(Array.isArray(soCatalog) && soCatalog.length === 3, 'SO read 3 active rules via safe get_branch_discount_catalog');
+  check(
+    soCatalog[0].management_budget === undefined && soCatalog[0].kitty_allowance === undefined && soCatalog[0].so_limit !== undefined,
+    'get_branch_discount_catalog omits confidential SM/Management/KITTY budgets from SO projection',
+  );
+
+  // Verify SO is blocked from apply_sm_schemes_everywhere_month while SM propagates custom scheme cleanly
+  const soPropAttempt = await so.rpc('apply_sm_schemes_everywhere_month', {
+    p_branch: BRANCH_KALAMASSERY,
+    p_month_ym: testMonthYm,
+    p_scheme_rules: [{ key: 'doctor_bonus', label: 'Doctor Bonus', max_amount: 8000, tkm_pct: 50, pinned_to_so: true, enabled: true }],
+  });
+  check(Boolean(soPropAttempt.error && soPropAttempt.error.message.includes('forbidden')), 'SO rejected from apply_sm_schemes_everywhere_month');
+
+  const smPropRes = ok(
+    await sm.rpc('apply_sm_schemes_everywhere_month', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_scheme_rules: [
+        { key: 'ntl', label: 'NTL', max_amount: 99999, tkm_pct: 50, requires_proof: false, auto_apply_all_units: true, pinned_to_so: true, enabled: true },
+        { key: 'doctor_bonus', label: 'Doctor Bonus', description: 'Medical ID', max_amount: 8000, tkm_pct: 50, requires_proof: true, proof_label: 'Medical ID', pinned_to_so: true, enabled: true },
+      ],
+      p_source_model: 'HyCross',
+      p_source_suffix: 'ZX(7S)',
+      p_overwrite_caps: false,
+    }),
+  );
+  check(smPropRes.updated_rules === 2, 'SM apply_sm_schemes_everywhere_month updated the other 2 rules in month');
+
+  const glanzaAfterProp = await pool.query(
+    `select scheme_rules from public.sm_monthly_scheme_matrices where branch_id = $1 and month_ym = $2 and lower(model) = 'glanza'`,
+    [BRANCH_KALAMASSERY, testMonthYm],
+  );
+  const glanzaRules = glanzaAfterProp.rows[0]?.scheme_rules || [];
+  const glanzaNtl = glanzaRules.find((r) => r.key === 'ntl');
+  const glanzaDoc = glanzaRules.find((r) => r.key === 'doctor_bonus');
+  check(
+    Number(glanzaNtl?.max_amount) === 5000 && glanzaDoc?.label === 'Doctor Bonus' && Number(glanzaDoc?.max_amount) === 8000 && glanzaDoc?.pinned_to_so === true,
+    'apply_sm_schemes_everywhere_month added Doctor Bonus to Glanza while preserving Glanza existing NTL cap (5000)',
+  );
+
+  ok(
+    await sm.rpc('upsert_sm_kitty_pool', {
+      p_branch: BRANCH_KALAMASSERY,
+      p_month_ym: testMonthYm,
+      p_opening_balance: 25000,
+      p_carry_forward: false,
+      p_notes: 'Automated test pool',
+    }),
+  );
+  createdPoolKeys.push({ branchId: BRANCH_KALAMASSERY, monthYm: testMonthYm });
+
   ok(
     await sm.rpc('verify_discount_sm', {
       p_operation: randomUUID(),
@@ -253,25 +412,44 @@ try {
         { key: 'ntl', label: 'NTL', amount: 8000 },
         { key: 'loyalty_bonus', label: 'Loyalty Bonus', amount: 7000 },
       ],
+      p_matrix_id: testMatrixId,
+      p_authority_tier: 'within_tl',
+      p_threshold_limit: 30000,
+      p_dealer_scheme_share: 5000,
+      p_kitty_delta: 15000,
+      p_subvention_share: 0,
+      p_claim_proof_status: 'pending_proof',
     }),
   );
 
   const { rows: splitRowsB } = await pool.query(
     `select s.approved_discount, s.sm_tkm_share, s.sm_nippon_share,
+            s.sm_authority_tier, s.sm_kitty_delta, s.sm_claim_proof_status, s.sm_matrix_id,
             s.discount_invoice_treatment, s.discount_invoice_deduction, s.discount_off_invoice, s.discount_items,
-            f.tkm_target, f.dealer_discount
+            f.tkm_target, f.dealer_discount,
+            k.amount as kitty_ledger_amount, k.entry_type as kitty_entry_type
      from public.sales_submissions s
      left join public.finance_ledger_entries f on f.booking_id = s.booking_id
+     left join public.sm_kitty_ledger_entries k on k.booking_id = s.booking_id
      where s.booking_id = $1`,
     [bookingB],
   );
   check(Number(splitRowsB[0].sm_tkm_share) === 10000, 'Booking B persisted SM TKM Share = 10000');
   check(Number(splitRowsB[0].sm_nippon_share) === 5000, 'Booking B persisted SM Nippon Share = 5000');
+  check(splitRowsB[0].sm_matrix_id === testMatrixId, 'Booking B linked to monthly scheme matrix snapshot');
+  check(splitRowsB[0].sm_authority_tier === 'within_tl', 'Booking B recorded authority tier');
+  check(Number(splitRowsB[0].sm_kitty_delta) === 15000, 'Booking B recorded +15000 saved to KITTY');
+  check(splitRowsB[0].sm_claim_proof_status === 'pending_proof', 'Booking B flagged Old RC Book proof pending');
+  check(Number(splitRowsB[0].kitty_ledger_amount) === 15000 && splitRowsB[0].kitty_entry_type === 'deal_surplus', 'KITTY ledger atomically recorded +15000 deal_surplus');
   check(splitRowsB[0].discount_invoice_treatment === 'partial', 'Booking B recorded partial invoice treatment');
   check(Number(splitRowsB[0].discount_invoice_deduction) === 9000, 'Booking B recorded Rs. 9,000 invoice deduction');
   check(Number(splitRowsB[0].discount_off_invoice) === 6000, 'Booking B recorded Rs. 6,000 off-invoice balance');
   check(Array.isArray(splitRowsB[0].discount_items) && splitRowsB[0].discount_items.length === 2, 'Booking B persisted structured discount_items');
   check(Number(splitRowsB[0].tkm_target) === 10000 && Number(splitRowsB[0].dealer_discount) === 5000, 'Side 3 finance_ledger_entries synced tkm_target = 10000 & dealer_discount = 5000');
+
+  ok(await sm.rpc('update_sm_claim_proof_status', { p_booking: bookingB, p_status: 'proof_ready', p_notes: 'Old RC Book verified' }));
+  const { rows: claimUpdated } = await pool.query('select sm_claim_proof_status from public.sales_submissions where booking_id = $1', [bookingB]);
+  check(claimUpdated[0].sm_claim_proof_status === 'proof_ready', 'SM updated Old RC Book proof status to proof_ready');
 
   const { rows: afterDiscountB } = await pool.query('select state from public.bookings where id = $1', [bookingB]);
   check(afterDiscountB[0].state === 'sm_review', 'Booking B stays in sm_review while awaiting stock block match');
@@ -325,12 +503,20 @@ try {
     await pool.query('delete from public.stock_block_events where id = any($1::uuid[])', [createdEventIds]);
   }
   if (createdBookingIds.length > 0) {
+    await pool.query('delete from public.sm_kitty_ledger_entries where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.finance_ledger_entries where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.bo_preparations where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.booking_payments where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.sales_submissions where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.booking_versions where booking_id = any($1::uuid[])', [createdBookingIds]);
     await pool.query('delete from public.bookings where id = any($1::uuid[])', [createdBookingIds]);
+  }
+  if (createdMatrixIds.length > 0) {
+    await pool.query('delete from public.sm_monthly_scheme_matrices where id = any($1::uuid[])', [createdMatrixIds]);
+  }
+  await pool.query('delete from public.sm_monthly_scheme_matrices where branch_id = $1 and month_ym = $2', [BRANCH_KALAMASSERY, '2099-12']);
+  for (const pk of createdPoolKeys) {
+    await pool.query('delete from public.sm_kitty_monthly_pools where branch_id = $1 and month_ym = $2', [pk.branchId, pk.monthYm]);
   }
   await pool.end();
 }

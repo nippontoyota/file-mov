@@ -256,7 +256,8 @@ export async function forwardAccessoriesToAccounts(_: ActionState, form: FormDat
 }
 
 export async function recordRTORegistration(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
@@ -265,7 +266,7 @@ export async function recordRTORegistration(_: ActionState, form: FormData): Pro
     return { error: 'Refresh the file before saving RTO registration details.' };
   }
 
-  const registrationNo = textField(form, 'registration_no', 32);
+  const registrationNo = textField(form, 'registration_no', 32).toUpperCase();
   const registrationDate = textField(form, 'registration_date', 10) || new Date().toISOString().split('T')[0];
   const location = textField(form, 'location', 64) || 'Ernakulam RTO (KL-07)';
   const hsrpStatus = textField(form, 'hsrp_status', 32) || 'fitted';
@@ -288,9 +289,11 @@ export async function recordRTORegistration(_: ActionState, form: FormData): Pro
 
   revalidatePath('/bookings');
   revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
+  revalidatePath('/sales-manager');
   revalidatePath(`/bookings/${id}`);
-  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
-  return { success: 'Official RTO Registration & HSRP status recorded.' };
+  invalidateTags(CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager);
+  return { success: `Number plate ${registrationNo} allocated & registration completed.` };
 }
 
 export async function fillDemoAccessories(_: ActionState, form: FormData): Promise<ActionState> {

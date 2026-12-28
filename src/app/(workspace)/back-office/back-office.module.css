@@ -142,7 +142,7 @@
 
 .listHeader {
   display: grid;
-  grid-template-columns: 52px 1.45fr 1.7fr 0.75fr 0.75fr 2.75fr;
+  grid-template-columns: 48px 1.4fr 1.55fr 1.65fr 2.4fr;
   gap: 14px;
   padding: 12px 20px;
   background: #f8fafc;
@@ -156,9 +156,9 @@
 
 .row {
   display: grid;
-  grid-template-columns: 52px 1.45fr 1.7fr 0.75fr 0.75fr 2.75fr;
+  grid-template-columns: 48px 1.4fr 1.55fr 1.65fr 2.4fr;
   gap: 14px;
-  padding: 16px 20px;
+  padding: 15px 20px;
   border-bottom: 1px solid var(--line);
   align-items: center;
   text-decoration: none;

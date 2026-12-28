@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { SearchSelect } from '@/components/search-select';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
-import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { toast } from '@/components/toast';
 import { boFinaliseStage1Action } from '@/modules/back-office/actions';
 import {
@@ -21,12 +20,6 @@ import {
   toyotaModels,
 } from '@/modules/bookings/options';
 import styles from './bo-stage1-editor.module.css';
-
-interface DocRef {
-  id: string;
-  filename?: string | null;
-  version?: number;
-}
 
 function FieldCopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -59,9 +52,6 @@ export function BoStage1Editor({
   isFinalised,
   finalisedByName,
   finalisedAt,
-  aadhaarDoc,
-  panDoc,
-  customerPhotoDoc,
   asRole = 'bo',
 }: {
   bookingId: string;
@@ -70,9 +60,6 @@ export function BoStage1Editor({
   isFinalised: boolean;
   finalisedByName?: string | null;
   finalisedAt?: string | null;
-  aadhaarDoc?: DocRef | null;
-  panDoc?: DocRef | null;
-  customerPhotoDoc?: DocRef | null;
   asRole?: string;
 }) {
   const router = useRouter();
@@ -149,7 +136,6 @@ export function BoStage1Editor({
                   timeStyle: 'short',
                 })}`
               : ''}
-            {' — PDI, Insurance, and Accessories unlocked.'}
           </div>
           <button
             type="button"
@@ -162,48 +148,11 @@ export function BoStage1Editor({
       ) : (
         <div className={styles.pendingBanner}>
           <span>
-            Verify KYC scans and Registration Stage 1 fields (use <strong>Copy</strong> to paste into CTDMS/VAHAN), enter the{' '}
-            <strong>CTDMS Invoice No.</strong> below, and click <strong>Finalise &amp; Save Stage 1</strong>.
+            Verify registration fields below, enter the <strong>CTDMS Invoice No.</strong>, and click{' '}
+            <strong>Finalise &amp; Save Stage 1</strong>.
           </span>
         </div>
       )}
-
-      {/* KYC & Owner Scans for Serious Verification */}
-      <div className={styles.kycDocBar}>
-        <span className={styles.kycDocLabel}>KYC &amp; Registration Scans</span>
-        <div className={styles.kycDocChips}>
-          {aadhaarDoc ? (
-            <DocumentPreviewModal
-              documentId={aadhaarDoc.id}
-              label={`Aadhaar${aadhaarDoc.version ? ` (v${aadhaarDoc.version})` : ''}`}
-              title="Aadhaar Card"
-              subtitle={s1.customer_name || 'Customer'}
-            />
-          ) : (
-            <span className={styles.missingDocBadge}>Aadhaar Missing</span>
-          )}
-          {panDoc ? (
-            <DocumentPreviewModal
-              documentId={panDoc.id}
-              label={`PAN${panDoc.version ? ` (v${panDoc.version})` : ''}`}
-              title="PAN Card"
-              subtitle={s1.customer_name || 'Customer'}
-            />
-          ) : (
-            <span className={styles.missingDocBadge}>PAN Missing</span>
-          )}
-          {customerPhotoDoc ? (
-            <DocumentPreviewModal
-              documentId={customerPhotoDoc.id}
-              label={`Customer Photo${customerPhotoDoc.version ? ` (v${customerPhotoDoc.version})` : ''}`}
-              title="Customer Photograph"
-              subtitle={s1.customer_name || 'Customer'}
-            />
-          ) : (
-            <span className={styles.missingDocBadge}>Photo Missing</span>
-          )}
-        </div>
-      </div>
 
       <form onSubmit={handleSaveFinalise} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className={styles.sectionCard}>
@@ -330,7 +279,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Car Model *</span>
-                <FieldCopyButton value={s1.model} label="Car Model" />
               </div>
               {canEdit ? (
                 <SearchSelect
@@ -349,7 +297,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Suffix *</span>
-                <FieldCopyButton value={s1.suffix} label="Suffix" />
               </div>
               {canEdit ? (
                 <SearchSelect
@@ -368,7 +315,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Colour *</span>
-                <FieldCopyButton value={s1.colour} label="Colour" />
               </div>
               {canEdit ? (
                 <SearchSelect
@@ -558,7 +504,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Nominee Name</span>
-                <FieldCopyButton value={s1.nominee_name} label="Nominee Name" />
               </div>
               <input
                 className={styles.input}
@@ -571,7 +516,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Nominee Age</span>
-                <FieldCopyButton value={s1.nominee_age} label="Nominee Age" />
               </div>
               <input
                 className={styles.input}
@@ -584,7 +528,6 @@ export function BoStage1Editor({
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
                 <span>Nominee Relation</span>
-                <FieldCopyButton value={s1.nominee_relation} label="Nominee Relation" />
               </div>
               <input
                 className={styles.input}
@@ -595,7 +538,7 @@ export function BoStage1Editor({
             </div>
           </div>
 
-          <div className={styles.grid3}>
+          <div className={styles.grid2}>
             <div className={styles.fieldLabel}>
               <span>Confirmed Delivery Date</span>
               <DatePickerPopover
@@ -616,42 +559,31 @@ export function BoStage1Editor({
                 options={DELIVERY_TIME_SLOTS.map((t) => ({ value: t, label: t }))}
               />
             </div>
-            <div className={styles.fieldLabel}>
-              <div className={styles.fieldHeadRow}>
-                <span>Discount Details</span>
-                <FieldCopyButton value={s1.discount_details} label="Discount Details" />
-              </div>
-              <input
-                className={styles.input}
-                disabled={!canEdit}
-                value={s1.discount_details}
-                onChange={(e) => setS1({ ...s1, discount_details: e.target.value })}
-              />
-            </div>
           </div>
         </div>
 
-        {/* CTDMS Invoice No. — Mandatory link entered before Finalise & Save */}
-        <div className={styles.ctdmsCard}>
-          <div className={styles.ctdmsHeader}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <strong style={{ fontSize: 13, color: '#0c4a6e' }}>CTDMS Invoice Linking</strong>
-              <span className={styles.ctdmsBadge}>Required Before Finalise</span>
+        {/* CTDMS Invoice No. — Editable/Mandatory before Finalise */}
+        {(!isFinalised || canEdit) && (
+          <div className={styles.ctdmsCard}>
+            <div className={styles.ctdmsHeader}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 13, color: '#0c4a6e' }}>CTDMS Invoice No. *</strong>
+                {!isFinalised && <span className={styles.ctdmsBadge}>Required Before Finalise</span>}
+              </div>
             </div>
-            <FieldCopyButton value={s1.ctdms_invoice_no || ''} label="CTDMS Invoice No." />
+            <label className={styles.fieldLabel}>
+              <input
+                required
+                aria-label="CTDMS Invoice No."
+                className={`${styles.input} ${styles.monoInput}`}
+                disabled={!canEdit}
+                placeholder="Paste exact CTDMS Invoice No. (e.g. INV-KL07-26-004182)"
+                value={s1.ctdms_invoice_no || ''}
+                onChange={(e) => setS1({ ...s1, ctdms_invoice_no: e.target.value.toUpperCase() })}
+              />
+            </label>
           </div>
-          <label className={styles.fieldLabel}>
-            CTDMS Invoice No. *
-            <input
-              required
-              className={`${styles.input} ${styles.monoInput}`}
-              disabled={!canEdit}
-              placeholder="Paste exact CTDMS Invoice No. (e.g. INV-KL07-26-004182)"
-              value={s1.ctdms_invoice_no || ''}
-              onChange={(e) => setS1({ ...s1, ctdms_invoice_no: e.target.value.toUpperCase() })}
-            />
-          </label>
-        </div>
+        )}
 
         {canEdit && (
           <div className={styles.footerActions}>
