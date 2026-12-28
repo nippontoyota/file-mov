@@ -90,7 +90,10 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
         .is('deleted_at', null)
         .in('state', ['bo_review', 'allocated'])
         .order('updated_at', { ascending: false });
-      if (error) throw new Error('Back Office queue unavailable');
+      if (error) {
+        console.error('[back-office/page] query error:', error);
+        throw new Error('Back Office queue unavailable');
+      }
       return data || [];
     },
   );

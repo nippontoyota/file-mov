@@ -77,7 +77,10 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
     query = query.or(`customer_id.ilike.%${sanitized}%,data->>customer_name.ilike.%${sanitized}%,data->>booking_number.ilike.%${sanitized}%`);
   }
   const result = await query;
-  if(result.error) throw new Error('Booking list unavailable');
+  if(result.error) {
+    console.error('[bookings/page] query error:', result.error);
+    throw new Error('Booking list unavailable');
+  }
   const canCreate=session.memberships.some(m=>m.role==='SO');
   const asQuery = asParam ? `?as=${asParam}` : '';
   const title=session.memberships.some(m=>m.role==='BO') ? 'Back Office files' :

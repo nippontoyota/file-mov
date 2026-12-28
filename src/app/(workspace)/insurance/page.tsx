@@ -81,7 +81,10 @@ export default async function InsurancePage({ searchParams }: { searchParams: Pr
         .is('deleted_at', null)
         .in('state', ['bo_review', 'allocated', 'delivered', 'archived'])
         .order('updated_at', { ascending: false });
-      if (error) throw new Error('Insurance queue unavailable');
+      if (error) {
+        console.error('[insurance/page] query error:', error);
+        throw new Error('Insurance queue unavailable');
+      }
       return data || [];
     },
   );

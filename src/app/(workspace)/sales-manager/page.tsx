@@ -149,7 +149,10 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
         .is('deleted_at', null)
         .order('updated_at', { ascending: false });
 
-      if (bookingsRes.error) throw new Error('Sales Manager queue unavailable');
+      if (bookingsRes.error) {
+        console.error('[sales-manager/page] query error:', bookingsRes.error);
+        throw new Error('Sales Manager queue unavailable');
+      }
       return bookingsRes.data || [];
     },
   );

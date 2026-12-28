@@ -81,7 +81,10 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
         .is('deleted_at', null)
         .in('state', ['bo_review', 'allocated', 'delivered', 'archived'])
         .order('updated_at', { ascending: false });
-      if (error) throw new Error('Accounts queue unavailable');
+      if (error) {
+        console.error('[accounts/page] query error:', error);
+        throw new Error('Accounts queue unavailable');
+      }
       return data || [];
     },
   );
