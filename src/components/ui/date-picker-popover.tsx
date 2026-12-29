@@ -4,10 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface DatePickerPopoverProps {
   id?: string;
+  name?: string;
   label?: string;
   value: string; // YYYY-MM-DD
   onChange: (next: string) => void;
   disabled?: boolean;
+  missing?: boolean;
   placeholder?: string;
 }
 
@@ -30,10 +32,12 @@ function toYmd(dt: Date): string {
 
 export function DatePickerPopover({
   id,
+  name,
   label,
   value,
   onChange,
   disabled = false,
+  missing = false,
   placeholder = 'Pick a date',
 }: DatePickerPopoverProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -73,11 +77,12 @@ export function DatePickerPopover({
 
   return (
     <div ref={rootRef} style={{ position: 'relative', width: '100%' }}>
+      {name && <input type="hidden" name={name} value={value} />}
       <button
         id={id}
         type="button"
         disabled={disabled}
-        aria-label={label || 'Likely Delivery Date'}
+        aria-label={label || 'Select date'}
         aria-expanded={open}
         onClick={() => {
           if (disabled) return;
@@ -90,8 +95,8 @@ export function DatePickerPopover({
           minHeight: '38px',
           padding: '0 10px',
           borderRadius: '7px',
-          border: '1.5px solid #cbd5e1',
-          background: disabled ? '#f1f5f9' : '#ffffff',
+          border: missing ? '1.5px solid #fda4af' : '1px solid #cbd5e1',
+          background: disabled ? '#f1f5f9' : missing ? '#fff5f5' : '#fafbfc',
           color: parsed ? '#0f172a' : '#64748b',
           fontSize: '13.5px',
           fontWeight: parsed ? 600 : 450,
@@ -102,6 +107,7 @@ export function DatePickerPopover({
           boxSizing: 'border-box',
           cursor: disabled ? 'not-allowed' : 'pointer',
           textAlign: 'left',
+          margin: 0,
         }}
       >
         <span>{displayLabel}</span>
@@ -116,7 +122,7 @@ export function DatePickerPopover({
       {open && !disabled && (
         <div
           role="dialog"
-          aria-label="Choose delivery date"
+          aria-label={label ? `Choose ${label}` : 'Choose date'}
           style={{
             position: 'absolute',
             top: 'calc(100% + 6px)',
@@ -193,6 +199,31 @@ export function DatePickerPopover({
                 </button>
               );
             })}
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
+            <button
+              type="button"
+              onClick={() => {
+                onChange(todayYmd);
+                setOpen(false);
+              }}
+              style={{ border: 0, background: 'transparent', color: '#2563eb', fontSize: '11.5px', fontWeight: 650, cursor: 'pointer', minHeight: 0, padding: '2px 4px' }}
+            >
+              Today
+            </button>
+            {value && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange('');
+                  setOpen(false);
+                }}
+                style={{ border: 0, background: 'transparent', color: '#64748b', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', minHeight: 0, padding: '2px 4px' }}
+              >
+                Clear
+              </button>
+            )}
           </div>
         </div>
       )}

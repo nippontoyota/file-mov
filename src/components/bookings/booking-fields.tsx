@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { motion, MotionConfig } from 'framer-motion';
 import { SearchSelect } from '@/components/search-select';
+import { DatePickerPopover } from '@/components/ui/date-picker-popover';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { bookingFields, bookingGroups, registrationCopies, type BookingData } from '@/modules/bookings/fields';
 import { DiscountBreakdownBox } from './discount-breakdown-box';
 import { resolveDiscountBoxCatalog, type SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
@@ -35,12 +38,12 @@ const SO_EXPECTED_FIELD_KEYS = new Set([
 
 const FIELD_SPANS: Record<string, { lg: number; md: number }> = {
   booking_number: { lg: 4, md: 4 },
-  booking_date: { lg: 3, md: 4 },
+  booking_date: { lg: 4, md: 4 },
   enquiry_number: { lg: 4, md: 4 },
-  customer_code: { lg: 3, md: 4 },
-  tl_name: { lg: 4, md: 4 },
+  customer_code: { lg: 4, md: 4 },
+  tl_name: { lg: 5, md: 4 },
   gst_billing: { lg: 3, md: 2 },
-  registration_type: { lg: 3, md: 2 },
+  registration_type: { lg: 7, md: 6 },
   customer_name: { lg: 6, md: 6 },
   mobile: { lg: 4, md: 6 },
   email: { lg: 6, md: 6 },
@@ -86,6 +89,7 @@ export function BookingFields({
   hideGroupHeading?: boolean;
   discountMatrices?: readonly SmMonthlyMatrixRow[];
 }) {
+  const uid = useId();
   const [values, setValues] = useState(data);
   const [same, setSame] = useState(data.registration_same === 'yes');
   const [prevData, setPrevData] = useState(data);
@@ -238,6 +242,106 @@ export function BookingFields({
               };
               const span = FIELD_SPANS[field.key] || { lg: 8, md: 6 };
               const missing = isFieldMissing(field.key, value);
+
+              if (field.key === 'registration_type') {
+                const isPerm = value === 'permanent';
+                const isTemp = value === 'temporary';
+                return (
+                  <div
+                    key={field.key}
+                    role="group"
+                    aria-label={field.label}
+                    className={`${styles.fieldCell} ${missing ? styles.fieldCellMissing : ''}`}
+                    style={{ '--span-lg': String(span.lg), '--span-md': String(span.md) } as CSSProperties}
+                  >
+                    <span className={styles.fieldCellHead}>
+                      <span>
+                        {field.label}
+                        {editable && <strong className={styles.requiredStar} aria-hidden="true">*</strong>}
+                      </span>
+                      {missing && <span className={styles.missedBadge}>Missed</span>}
+                    </span>
+                    <input type="hidden" name={field.key} value={value} />
+                    {readOnly ? (
+                      <div style={{ marginTop: '5px', minHeight: '38px', display: 'flex', alignItems: 'center' }}>
+                        <RegistrationTypePill type={value} showMissing />
+                      </div>
+                    ) : (
+                      <MotionConfig reducedMotion="user">
+                        <div className={`${styles.regTypeTrack} ${missing ? styles.regTypeTrackMissing : ''}`}>
+                          <button
+                            type="button"
+                            aria-pressed={isPerm}
+                            className={`${styles.regTypeSegBtn} ${isPerm ? styles.regTypeSegBtnActivePerm : ''}`}
+                            onClick={() => update('registration_type', 'permanent')}
+                          >
+                            {isPerm && (
+                              <motion.span
+                                layoutId={`reg-type-pill-${uid}`}
+                                className={`${styles.regTypePillBg} ${styles.regTypePillBgPerm}`}
+                                transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className={styles.regTypeSegLabel}>Permanent</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-pressed={isTemp}
+                            className={`${styles.regTypeSegBtn} ${isTemp ? styles.regTypeSegBtnActiveTemp : ''}`}
+                            onClick={() => update('registration_type', 'temporary')}
+                          >
+                            {isTemp && (
+                              <motion.span
+                                layoutId={`reg-type-pill-${uid}`}
+                                className={`${styles.regTypePillBg} ${styles.regTypePillBgTemp}`}
+                                transition={{ type: 'spring', stiffness: 480, damping: 36, mass: 0.65 }}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className={styles.regTypeSegLabel}>Temporary</span>
+                          </button>
+                        </div>
+                      </MotionConfig>
+                    )}
+                  </div>
+                );
+              }
+
+              if ('type' in field && field.type === 'date') {
+                return (
+                  <div
+                    key={field.key}
+                    className={`${styles.fieldCell} ${missing ? styles.fieldCellMissing : ''}`}
+                    style={
+                      {
+                        '--span-lg': String(span.lg),
+                        '--span-md': String(span.md),
+                      } as CSSProperties
+                    }
+                  >
+                    <span className={styles.fieldCellHead}>
+                      <span>
+                        {field.label}
+                        {editable && isRequiredField && <strong className={styles.requiredStar} aria-hidden="true">*</strong>}
+                      </span>
+                      {missing && <span className={styles.missedBadge}>Missed</span>}
+                    </span>
+                    <div style={{ marginTop: '5px' }}>
+                      <DatePickerPopover
+                        name={field.key}
+                        label={field.label}
+                        value={value}
+                        onChange={(next) => update(field.key, next)}
+                        disabled={readOnly}
+                        missing={missing}
+                        placeholder="Pick a date"
+                      />
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <label

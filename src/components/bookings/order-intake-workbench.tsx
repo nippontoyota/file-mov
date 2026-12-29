@@ -8,6 +8,7 @@ import {
   syncCtdmsOrderAction,
 } from '@/modules/integrations/actions';
 import { DraftEditor } from '@/components/bookings/draft-editor';
+import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { toast } from '@/components/toast';
 import type { BookingData } from '@/modules/bookings/fields';
 import type { BookingSuggestions } from '@/modules/bookings/options';
@@ -394,15 +395,17 @@ export function OrderIntakeWorkbench({
                   className={`${styles.modalInput} ${styles.mono}`}
                 />
               </label>
-              <label className={styles.modalField}>
-                Booking Date
-                <input
-                  type="date"
-                  value={syncDate}
-                  onChange={(e) => setSyncDate(e.target.value)}
-                  className={styles.modalInput}
-                />
-              </label>
+              <div className={styles.modalField}>
+                <span>Booking Date</span>
+                <div style={{ marginTop: '4px' }}>
+                  <DatePickerPopover
+                    label="Booking Date"
+                    value={syncDate}
+                    onChange={setSyncDate}
+                    placeholder="Pick booking date"
+                  />
+                </div>
+              </div>
             </div>
 
             <label className={styles.modalField}>

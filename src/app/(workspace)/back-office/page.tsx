@@ -26,7 +26,6 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
   if (!boMembership) redirect('/workspace');
 
   const branchId = boMembership.branch_id;
-  const branchName = boMembership.branches?.name || 'Showroom';
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
 
@@ -59,6 +58,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
             vahan_entered_at,
             accounts_dispatched_at,
             accounts_returned_at,
+            vahan_docs_verified_at,
             road_tax_dispatched_at,
             accounts_completed_at,
             rto_registration_no,
@@ -89,7 +89,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
         `)
         .eq('branch_id', branchId)
         .is('deleted_at', null)
-        .in('state', ['bo_review', 'allocated'])
+        .in('state', ['bo_review', 'allocated', 'delivered', 'archived'])
         .order('updated_at', { ascending: false });
       if (error) {
         console.error('[back-office/page] query error:', error);
@@ -99,7 +99,10 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     },
   );
 
+  type BoBucket = 'stage1' | 'vahan' | 'plate' | 'waiting_dept' | 'completed';
+
   const getBoPriority = (b: {
+    state?: string;
     prep: {
       bo_stage1_finalised_at?: string | null;
       insurance_dispatched_at?: string | null;
@@ -124,11 +127,25 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     const readyAccountsSend = Boolean(p?.insurance_completed_at && p?.vahan_app_no);
     const vahanVerified = Boolean(p?.vahan_docs_verified_at || p?.road_tax_dispatched_at);
 
+    if (
+      b.state === 'delivered' ||
+      b.state === 'archived' ||
+      (isTemp && (hasTax || p?.reg_completed_at)) ||
+      (!isTemp && hasPlate)
+    ) {
+      return {
+        rank: 9,
+        bucket: 'completed' as BoBucket,
+        tone: 'done' as const,
+        label: isTemp ? 'Temp Reg Completed ✓' : `Plate ${p?.rto_registration_no || 'Allocated'} ✓`,
+        sub: p?.accounts_completed_at ? 'Accounts Cleared' : 'Registration Completed',
+        tab: 'vahan' as const,
+      };
+    }
     if (p?.accounts_returned_at && !vahanVerified) {
       return {
         rank: 1,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: true,
+        bucket: 'vahan' as BoBucket,
         tone: 'urgent' as const,
         label: 'Verify VAHAN & Send Road Tax',
         sub: 'Tally & FASTag returned from Accounts',
@@ -138,8 +155,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (hasTax && !isTemp && !hasPlate) {
       return {
         rank: 2,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: true,
+        bucket: 'plate' as BoBucket,
         tone: 'urgent' as const,
         label: 'Allocate Number Plate',
         sub: 'Road Tax paid · Permanent reg waiting',
@@ -149,8 +165,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (readyAccountsSend && !p?.accounts_dispatched_at) {
       return {
         rank: 3,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: true,
+        bucket: 'vahan' as BoBucket,
         tone: 'action' as const,
         label: 'Send Package to Accounts ✓',
         sub: `VAHAN ${p?.vahan_app_no} + Docs ready`,
@@ -160,10 +175,9 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (p?.insurance_completed_at && !p?.accounts_dispatched_at) {
       return {
         rank: 4,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: true,
+        bucket: 'vahan' as BoBucket,
         tone: 'action' as const,
-        label: 'Upload Docs & Save VAHAN No.',
+        label: 'Enter VAHAN App No.',
         sub: 'Insurance returned to BO',
         tab: 'vahan' as const,
       };
@@ -171,8 +185,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (!p?.bo_stage1_finalised_at) {
       return {
         rank: 5,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: false,
+        bucket: 'stage1' as BoBucket,
         tone: 'action' as const,
         label: 'Finalise Stage 1 Details',
         sub: 'Verify customer, address & KYC',
@@ -182,32 +195,19 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (!p?.insurance_dispatched_at && !p?.insurance_completed_at) {
       return {
         rank: 6,
-        bucket: 'bo_action' as const,
-        isVahanOrPlate: false,
+        bucket: 'stage1' as BoBucket,
         tone: 'action' as const,
         label: 'Dispatch Insurance / PDI / Acc',
         sub: 'Stage 1 finalised',
         tab: 'stage1' as const,
       };
     }
-    if ((isTemp && (hasTax || p?.reg_completed_at)) || (!isTemp && hasPlate)) {
-      return {
-        rank: 9,
-        bucket: 'completed' as const,
-        isVahanOrPlate: false,
-        tone: 'done' as const,
-        label: isTemp ? 'Temp Reg Completed ✓' : `Plate ${p?.rto_registration_no} ✓`,
-        sub: p?.accounts_completed_at ? 'Accounts Cleared' : 'Registration Completed',
-        tab: 'vahan' as const,
-      };
-    }
     if (p?.road_tax_dispatched_at && !hasTax) {
       return {
         rank: 7,
-        bucket: 'waiting_dept' as const,
-        isVahanOrPlate: true,
+        bucket: 'waiting_dept' as BoBucket,
         tone: 'waiting' as const,
-        label: 'Accounts · Paying Road Tax',
+        label: 'With Accounts · Road Tax Due',
         sub: 'VAHAN verified by BO',
         tab: 'vahan' as const,
       };
@@ -215,20 +215,18 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     if (p?.accounts_dispatched_at && !p?.accounts_returned_at) {
       return {
         rank: 8,
-        bucket: 'waiting_dept' as const,
-        isVahanOrPlate: false,
+        bucket: 'waiting_dept' as BoBucket,
         tone: 'waiting' as const,
-        label: 'Accounts · Tally & FASTag',
+        label: 'With Accounts · Tally & FASTag',
         sub: `VAHAN ${p?.vahan_app_no || 'Sent'}`,
         tab: 'vahan' as const,
       };
     }
     return {
       rank: 8,
-      bucket: 'waiting_dept' as const,
-      isVahanOrPlate: false,
+      bucket: 'waiting_dept' as BoBucket,
       tone: 'waiting' as const,
-      label: 'Waiting on Insurance Desk',
+      label: 'With Insurance Desk',
       sub: 'Dispatched for policy issuance',
       tab: 'stage1' as const,
     };
@@ -243,7 +241,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
       prep?.form20_signed || docs.some(d => d.kind === 'form20' && d.status === 'ready')
     );
     const data = bookingData(b.data);
-    const priority = getBoPriority({ prep, acc, docs, data });
+    const priority = getBoPriority({ state: b.state, prep, acc, docs, data });
     return {
       ...b,
       prep,
@@ -256,17 +254,26 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     };
   }).sort((a, b) => a.priority.rank - b.priority.rank);
 
-  const totalFiles = allBookings.length;
-  const boActionCount = allBookings.filter(b => b.priority.bucket === 'bo_action').length;
-  const vahanPlateCount = allBookings.filter(b => b.priority.isVahanOrPlate).length;
+  const activeBookingsCount = allBookings.filter(b => b.priority.bucket !== 'completed').length;
+  const stage1Count = allBookings.filter(b => b.priority.bucket === 'stage1').length;
+  const vahanCount = allBookings.filter(b => b.priority.bucket === 'vahan').length;
+  const plateCount = allBookings.filter(b => b.priority.bucket === 'plate').length;
   const waitingDeptCount = allBookings.filter(b => b.priority.bucket === 'waiting_dept').length;
   const completedCount = allBookings.filter(b => b.priority.bucket === 'completed').length;
 
   let filtered = allBookings;
-  if (activeTab === 'bo_action' || activeTab === 'pdi_pending' || activeTab === 'ready_dispatch') {
-    filtered = filtered.filter(b => b.priority.bucket === 'bo_action');
-  } else if (activeTab === 'vahan_plate' || activeTab === 'form20_pending' || activeTab === 'vahan_pending') {
-    filtered = filtered.filter(b => b.priority.isVahanOrPlate);
+  if (activeTab === 'all') {
+    filtered = filtered.filter(b => b.priority.bucket !== 'completed');
+  } else if (activeTab === 'stage1' || activeTab === 'bo_action' || activeTab === 'pdi_pending' || activeTab === 'ready_dispatch') {
+    filtered = filtered.filter(b =>
+      activeTab === 'bo_action'
+        ? b.priority.bucket === 'stage1' || b.priority.bucket === 'vahan' || b.priority.bucket === 'plate'
+        : b.priority.bucket === 'stage1'
+    );
+  } else if (activeTab === 'vahan' || activeTab === 'vahan_plate' || activeTab === 'form20_pending' || activeTab === 'vahan_pending') {
+    filtered = filtered.filter(b => b.priority.bucket === 'vahan');
+  } else if (activeTab === 'plate') {
+    filtered = filtered.filter(b => b.priority.bucket === 'plate');
   } else if (activeTab === 'waiting_dept' || activeTab === 'dispatched') {
     filtered = filtered.filter(b => b.priority.bucket === 'waiting_dept');
   } else if (activeTab === 'completed') {
@@ -298,7 +305,6 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
       <div className={styles.header}>
         <div>
           <h1>Back Office</h1>
-          <p className={styles.branchMeta}>{branchName} · Sorted by BO priority action</p>
         </div>
       </div>
 
@@ -308,25 +314,31 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
             href={buildTabHref('all')}
             className={`${styles.filterTab} ${activeTab === 'all' ? styles.filterTabActive : ''}`}
           >
-            All Priority <span className={styles.tabBadge}>{totalFiles}</span>
+            Active <span className={styles.tabBadge}>{activeBookingsCount}</span>
           </Link>
           <Link
-            href={buildTabHref('bo_action')}
-            className={`${styles.filterTab} ${activeTab === 'bo_action' ? styles.filterTabActive : ''}`}
+            href={buildTabHref('stage1')}
+            className={`${styles.filterTab} ${activeTab === 'stage1' ? styles.filterTabActive : ''}`}
           >
-            Needs BO Action <span className={styles.tabBadge}>{boActionCount}</span>
+            Stage 1 &amp; Dispatch <span className={styles.tabBadge}>{stage1Count}</span>
           </Link>
           <Link
-            href={buildTabHref('vahan_plate')}
-            className={`${styles.filterTab} ${activeTab === 'vahan_plate' ? styles.filterTabActive : ''}`}
+            href={buildTabHref('vahan')}
+            className={`${styles.filterTab} ${activeTab === 'vahan' ? styles.filterTabActive : ''}`}
           >
-            VAHAN &amp; Plate <span className={styles.tabBadge}>{vahanPlateCount}</span>
+            VAHAN &amp; Accounts <span className={styles.tabBadge}>{vahanCount}</span>
+          </Link>
+          <Link
+            href={buildTabHref('plate')}
+            className={`${styles.filterTab} ${activeTab === 'plate' ? styles.filterTabActive : ''}`}
+          >
+            Number Plate <span className={styles.tabBadge}>{plateCount}</span>
           </Link>
           <Link
             href={buildTabHref('waiting_dept')}
             className={`${styles.filterTab} ${activeTab === 'waiting_dept' ? styles.filterTabActive : ''}`}
           >
-            Waiting Dept <span className={styles.tabBadge}>{waitingDeptCount}</span>
+            With Other Depts <span className={styles.tabBadge}>{waitingDeptCount}</span>
           </Link>
           <Link
             href={buildTabHref('completed')}
@@ -458,9 +470,9 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
                   )}
                   <span
                     className={`${styles.deptChip} ${
-                      b.prep?.accounts_completed_at || b.prep?.accounts_returned_at
+                      b.prep?.accounts_completed_at || b.acc?.road_tax_receipt_no
                         ? styles.deptChipDone
-                        : b.prep?.accounts_dispatched_at
+                        : b.prep?.accounts_dispatched_at || b.prep?.accounts_returned_at
                         ? styles.deptChipWaiting
                         : styles.deptChipIdle
                     }`}
