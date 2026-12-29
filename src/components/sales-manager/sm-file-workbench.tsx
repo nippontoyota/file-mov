@@ -219,6 +219,7 @@ export function SmFileWorkbench({
       .values(),
   );
   const customerPhotoDoc = documents.find(d => d.kind === 'customer_photo' && d.status === 'ready');
+  const dlDoc = documents.find(d => d.kind === 'driving_licence' && d.status === 'ready');
   const registrationUnlocked = hasVerifiedPostAdvance;
   const regStage1Defaults = buildDefaultStage1({
     bookingData: data,
@@ -227,6 +228,7 @@ export function SmFileWorkbench({
     tlConfirmedDeliveryDate: sub?.tl_confirmed_delivery_date,
     savedStage1: savedRegS1,
     customerPhotoDocId: customerPhotoDoc?.id || null,
+    drivingLicenceDocId: dlDoc?.id || null,
   });
   const regStage2Defaults = buildDefaultStage2({
     bookingData: data,
@@ -598,6 +600,7 @@ export function SmFileWorkbench({
                       aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
                       panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
                       customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+                      dlDoc={dlDoc ? { id: dlDoc.id, filename: dlDoc.filename, version: dlDoc.version } : null}
                       verifiedPayments={verifiedRegPayments}
                       accessoriesBillB={0}
                       discountMatrices={matchedMatrix ? [matchedMatrix] : undefined}

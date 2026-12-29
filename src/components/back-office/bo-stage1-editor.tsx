@@ -7,9 +7,11 @@ import { SearchSelect } from '@/components/search-select';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { toast } from '@/components/toast';
 import { boFinaliseStage1Action } from '@/modules/back-office/actions';
+import { formatHypothecation, parseHypothecation, useBankBranchRegistry } from '@/lib/bank-branch-store';
 import {
   DELIVERY_TIME_SLOTS,
   KERALA_RTO_OPTIONS,
+  join4AddressLines,
   type RegistrationStage1Data,
 } from '@/modules/bookings/registration';
 import {
@@ -70,6 +72,12 @@ export function BoStage1Editor({
   const [isEditing, setIsEditing] = useState(!isFinalised);
   const [isPending, startTransition] = useTransition();
 
+  const currentBankBranch = parseHypothecation(s1.hypothecation, s1.hypothecation_bank, s1.hypothecation_branch);
+  const { bankOptions, branchOptions, rememberBank, rememberBranch } = useBankBranchRegistry({
+    selectedBank: currentBankBranch.bank,
+    includeCashOption: true,
+  });
+
   const suffixOptions = (modelSuffixes[s1.model] || defaultSuffixChoices).map((v) => ({
     value: v,
     label: v,
@@ -95,11 +103,39 @@ export function BoStage1Editor({
     }
 
     startTransition(async () => {
+      if (currentBankBranch.bank) rememberBank(currentBankBranch.bank);
+      if (currentBankBranch.branch) rememberBranch(currentBankBranch.bank, currentBankBranch.branch);
+      const pLines = [
+        s1.perm_addr_1 || '',
+        s1.perm_addr_2 || '',
+        s1.perm_addr_3 || '',
+        s1.perm_addr_4 || '',
+      ];
+      const permJoined = join4AddressLines(pLines) || s1.permanent_address;
+      const tLines = s1.temporary_same_as_permanent
+        ? pLines
+        : [s1.temp_addr_1 || '', s1.temp_addr_2 || '', s1.temp_addr_3 || '', s1.temp_addr_4 || ''];
+      const tempJoined = s1.temporary_same_as_permanent
+        ? permJoined
+        : join4AddressLines(tLines) || s1.temporary_address;
       const payload: RegistrationStage1Data = {
         ...s1,
-        ctdms_invoice_no: String(s1.ctdms_invoice_no || '').trim().toUpperCase(),
-        temporary_address: s1.temporary_same_as_permanent ? s1.permanent_address : s1.temporary_address,
+        perm_addr_1: pLines[0],
+        perm_addr_2: pLines[1],
+        perm_addr_3: pLines[2],
+        perm_addr_4: pLines[3],
+        permanent_address: permJoined,
+        temp_addr_1: tLines[0],
+        temp_addr_2: tLines[1],
+        temp_addr_3: tLines[2],
+        temp_addr_4: tLines[3],
+        temporary_address: tempJoined,
         temporary_pin: s1.temporary_same_as_permanent ? s1.permanent_pin : s1.temporary_pin,
+        hypothecation: formatHypothecation(currentBankBranch.bank, currentBankBranch.branch) || s1.hypothecation,
+        hypothecation_bank: currentBankBranch.bank,
+        hypothecation_branch: currentBankBranch.branch,
+        ctdms_invoice_no: String(s1.ctdms_invoice_no || '').trim().toUpperCase(),
+        mobile_fastag: s1.mobile_aadhaar,
       };
       const res = await boFinaliseStage1Action({
         bookingId,
@@ -190,11 +226,13 @@ export function BoStage1Editor({
                 <span>RTO Name *</span>
                 <FieldCopyButton value={s1.rto_name} label="RTO Name" />
               </div>
-              <InHouseSelect
+              <SearchSelect
                 name="bo_rto_name"
                 label="RTO Name *"
-                size="sm"
                 disabled={!canEdit}
+                allowCustom
+                required
+                placeholder="Search RTO (e.g. KL-41 Aluva)"
                 value={s1.rto_name}
                 onChange={(val) => setS1({ ...s1, rto_name: val })}
                 options={KERALA_RTO_OPTIONS.map((r) => ({ value: r, label: r }))}
@@ -204,19 +242,56 @@ export function BoStage1Editor({
 
           <div className={styles.grid2}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className={styles.fieldLabel}>
-                <div className={styles.fieldHeadRow}>
-                  <span>Permanent Address *</span>
-                  <FieldCopyButton value={s1.permanent_address} label="Permanent Address" />
-                </div>
-                <textarea
-                  required
-                  className={styles.textarea}
-                  disabled={!canEdit}
-                  value={s1.permanent_address}
-                  onChange={(e) => setS1({ ...s1, permanent_address: e.target.value })}
-                />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 650, color: '#334155' }}>Permanent Address *</span>
+                <FieldCopyButton value={s1.permanent_address} label="Permanent Address" />
               </div>
+              {([
+                ['perm_addr_1', 'Line 1 *', true],
+                ['perm_addr_2', 'Line 2 *', true],
+                ['perm_addr_3', 'Line 3', false],
+                ['perm_addr_4', 'Line 4', false],
+              ] as const).map(([key, labelText, req], idx) => (
+                <div key={key} className={styles.fieldLabel}>
+                  <div className={styles.fieldHeadRow}>
+                    <span>{labelText}</span>
+                    <FieldCopyButton value={s1[key] || ''} label={`Permanent ${labelText}`} />
+                  </div>
+                  <input
+                    required={req}
+                    className={styles.input}
+                    disabled={!canEdit}
+                    value={s1[key] || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setS1((prev) => {
+                        const lines = [
+                          prev.perm_addr_1 || '',
+                          prev.perm_addr_2 || '',
+                          prev.perm_addr_3 || '',
+                          prev.perm_addr_4 || '',
+                        ];
+                        lines[idx] = val;
+                        const joined = join4AddressLines(lines);
+                        return {
+                          ...prev,
+                          [key]: val,
+                          permanent_address: joined,
+                          ...(prev.temporary_same_as_permanent
+                            ? {
+                                temp_addr_1: lines[0],
+                                temp_addr_2: lines[1],
+                                temp_addr_3: lines[2],
+                                temp_addr_4: lines[3],
+                                temporary_address: joined,
+                              }
+                            : {}),
+                        };
+                      });
+                    }}
+                  />
+                </div>
+              ))}
               <div className={styles.fieldLabel}>
                 <div className={styles.fieldHeadRow}>
                   <span>Permanent PIN *</span>
@@ -228,34 +303,85 @@ export function BoStage1Editor({
                   className={styles.input}
                   disabled={!canEdit}
                   value={s1.permanent_pin}
-                  onChange={(e) => setS1({ ...s1, permanent_pin: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                  onChange={(e) => {
+                    const next = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setS1((prev) => ({
+                      ...prev,
+                      permanent_pin: next,
+                      temporary_pin: prev.temporary_same_as_permanent ? next : prev.temporary_pin,
+                    }));
+                  }}
                 />
               </div>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 11.5, fontWeight: 650, color: '#334155' }}>Temporary Address</span>
-                  <FieldCopyButton value={effectiveTempAddr} label="Temporary Address" />
+                  <label className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit}
+                      checked={s1.temporary_same_as_permanent}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setS1((prev) => ({
+                          ...prev,
+                          temporary_same_as_permanent: checked,
+                          temp_addr_1: checked ? (prev.perm_addr_1 || '') : prev.temp_addr_1,
+                          temp_addr_2: checked ? (prev.perm_addr_2 || '') : prev.temp_addr_2,
+                          temp_addr_3: checked ? (prev.perm_addr_3 || '') : prev.temp_addr_3,
+                          temp_addr_4: checked ? (prev.perm_addr_4 || '') : prev.temp_addr_4,
+                          temporary_address: checked ? prev.permanent_address : prev.temporary_address,
+                          temporary_pin: checked ? prev.permanent_pin : prev.temporary_pin,
+                        }));
+                      }}
+                    />
+                    Same as Permanent
+                  </label>
                 </div>
-                <label className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    disabled={!canEdit}
-                    checked={s1.temporary_same_as_permanent}
-                    onChange={(e) => setS1({ ...s1, temporary_same_as_permanent: e.target.checked })}
-                  />
-                  Same as Permanent
-                </label>
+                <FieldCopyButton value={effectiveTempAddr} label="Temporary Address" />
               </div>
-              <textarea
-                className={styles.textarea}
-                aria-label="Temporary Address"
-                disabled={!canEdit || s1.temporary_same_as_permanent}
-                value={effectiveTempAddr}
-                onChange={(e) => setS1({ ...s1, temporary_address: e.target.value })}
-              />
+              {([
+                ['temp_addr_1', 'perm_addr_1', 'Line 1', false],
+                ['temp_addr_2', 'perm_addr_2', 'Line 2', false],
+                ['temp_addr_3', 'perm_addr_3', 'Line 3', false],
+                ['temp_addr_4', 'perm_addr_4', 'Line 4', false],
+              ] as const).map(([key, permKey, labelText], idx) => {
+                const lineVal = s1.temporary_same_as_permanent ? (s1[permKey] || '') : (s1[key] || '');
+                return (
+                  <div key={key} className={styles.fieldLabel}>
+                    <div className={styles.fieldHeadRow}>
+                      <span>{labelText}</span>
+                      <FieldCopyButton value={lineVal} label={`Temporary ${labelText}`} />
+                    </div>
+                    <input
+                      className={styles.input}
+                      aria-label={`Temporary Address ${labelText}`}
+                      disabled={!canEdit || s1.temporary_same_as_permanent}
+                      value={lineVal}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setS1((prev) => {
+                          const lines = [
+                            prev.temp_addr_1 || '',
+                            prev.temp_addr_2 || '',
+                            prev.temp_addr_3 || '',
+                            prev.temp_addr_4 || '',
+                          ];
+                          lines[idx] = val;
+                          return {
+                            ...prev,
+                            [key]: val,
+                            temporary_address: join4AddressLines(lines),
+                          };
+                        });
+                      }}
+                    />
+                  </div>
+                );
+              })}
               <div className={styles.fieldLabel}>
                 <div className={styles.fieldHeadRow}>
                   <span>Temporary PIN</span>
@@ -274,88 +400,52 @@ export function BoStage1Editor({
         </div>
 
         <div className={styles.sectionCard}>
-          <h3 className={styles.sectionTitle}>Vehicle, Contact &amp; Statutory IDs</h3>
-          <div className={styles.grid3}>
+          <h3 className={styles.sectionTitle}>Contact &amp; Statutory IDs</h3>
+          <div className={styles.grid2}>
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Car Model *</span>
-              </div>
-              {canEdit ? (
-                <SearchSelect
-                  name="bo_model"
-                  label="Model"
-                  allowCustom
-                  value={s1.model}
-                  onChange={(val) => setS1({ ...s1, model: val })}
-                  options={toyotaModels.map((m) => ({ value: m, label: m }))}
-                />
-              ) : (
-                <input className={styles.input} disabled value={s1.model} />
-              )}
-            </div>
-
-            <div className={styles.fieldLabel}>
-              <div className={styles.fieldHeadRow}>
-                <span>Suffix *</span>
-              </div>
-              {canEdit ? (
-                <SearchSelect
-                  name="bo_suffix"
-                  label="Suffix"
-                  allowCustom
-                  value={s1.suffix}
-                  onChange={(val) => setS1({ ...s1, suffix: val })}
-                  options={suffixOptions}
-                />
-              ) : (
-                <input className={styles.input} disabled value={s1.suffix} />
-              )}
-            </div>
-
-            <div className={styles.fieldLabel}>
-              <div className={styles.fieldHeadRow}>
-                <span>Colour *</span>
-              </div>
-              {canEdit ? (
-                <SearchSelect
-                  name="bo_colour"
-                  label="Colour"
-                  allowCustom
-                  value={s1.colour}
-                  onChange={(val) => setS1({ ...s1, colour: val })}
-                  options={colourOptions}
-                />
-              ) : (
-                <input className={styles.input} disabled value={s1.colour} />
-              )}
-            </div>
-          </div>
-
-          <div className={styles.grid3}>
-            <div className={styles.fieldLabel}>
-              <div className={styles.fieldHeadRow}>
-                <span>Customer Mobile (Aadhaar) *</span>
-                <FieldCopyButton value={s1.mobile_aadhaar} label="Customer Mobile" />
+                <span>Phone Number (Aadhaar &amp; FASTag) *</span>
+                <FieldCopyButton value={s1.mobile_aadhaar} label="Phone Number" />
               </div>
               <input
                 required
                 className={styles.input}
                 disabled={!canEdit}
                 value={s1.mobile_aadhaar}
-                onChange={(e) => setS1({ ...s1, mobile_aadhaar: e.target.value })}
+                onChange={(e) =>
+                  setS1({ ...s1, mobile_aadhaar: e.target.value, mobile_fastag: e.target.value })
+                }
               />
             </div>
 
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Mobile (FASTag)</span>
-                <FieldCopyButton value={s1.mobile_fastag} label="FASTag Mobile" />
+                <span>E-mail</span>
+                <FieldCopyButton value={s1.email} label="Email" />
               </div>
               <input
+                type="email"
                 className={styles.input}
                 disabled={!canEdit}
-                value={s1.mobile_fastag}
-                onChange={(e) => setS1({ ...s1, mobile_fastag: e.target.value })}
+                value={s1.email}
+                onChange={(e) => setS1({ ...s1, email: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className={styles.grid3}>
+            <div className={styles.fieldLabel}>
+              <div className={styles.fieldHeadRow}>
+                <span>Aadhaar Number</span>
+                <FieldCopyButton value={s1.aadhaar_no} label="Aadhaar Number" />
+              </div>
+              <input
+                maxLength={14}
+                className={`${styles.input} ${styles.monoInput}`}
+                disabled={!canEdit}
+                placeholder="e.g. 1234 5678 9012"
+                value={s1.aadhaar_no}
+                onChange={(e) => setS1({ ...s1, aadhaar_no: e.target.value })}
               />
             </div>
 
@@ -372,22 +462,6 @@ export function BoStage1Editor({
                 onChange={(e) => setS1({ ...s1, pan_no: e.target.value.toUpperCase() })}
               />
             </div>
-          </div>
-
-          <div className={styles.grid2}>
-            <div className={styles.fieldLabel}>
-              <div className={styles.fieldHeadRow}>
-                <span>E-mail</span>
-                <FieldCopyButton value={s1.email} label="Email" />
-              </div>
-              <input
-                type="email"
-                className={styles.input}
-                disabled={!canEdit}
-                value={s1.email}
-                onChange={(e) => setS1({ ...s1, email: e.target.value })}
-              />
-            </div>
 
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
@@ -398,15 +472,15 @@ export function BoStage1Editor({
                 className={styles.input}
                 disabled={!canEdit}
                 value={s1.driving_licence_no}
-                onChange={(e) => setS1({ ...s1, driving_licence_no: e.target.value })}
+                onChange={(e) => setS1({ ...s1, driving_licence_no: e.target.value.toUpperCase() })}
               />
             </div>
           </div>
         </div>
 
         <div className={styles.sectionCard}>
-          <h3 className={styles.sectionTitle}>Finance, Insurance &amp; Delivery Schedule</h3>
-          <div className={styles.grid2}>
+          <h3 className={styles.sectionTitle}>Finance &amp; Nominee Details</h3>
+          <div className={styles.grid3}>
             <div className={styles.fieldLabel}>
               <span>Finance Type</span>
               <div className={styles.pillToggleRow}>
@@ -428,18 +502,101 @@ export function BoStage1Editor({
             </div>
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Hypothecation (with Branch)</span>
-                <FieldCopyButton value={s1.hypothecation} label="Hypothecation" />
+                <span>Bank / Financier</span>
+                <FieldCopyButton value={currentBankBranch.bank} label="Bank" />
               </div>
-              <input
-                className={styles.input}
+              <SearchSelect
+                name="bo_hypothecation_bank"
+                label="Bank / Financier"
+                options={bankOptions.map((v) => ({ value: v, label: v }))}
+                value={currentBankBranch.bank}
+                allowCustom
                 disabled={!canEdit}
-                value={s1.hypothecation}
-                onChange={(e) => setS1({ ...s1, hypothecation: e.target.value })}
+                placeholder="Select bank or CASH PURCHASE"
+                onAddCustom={rememberBank}
+                onChange={(nextBank) => {
+                  const nextIsCash = nextBank.trim().toUpperCase() === 'CASH PURCHASE';
+                  const nextBranch = nextIsCash ? '' : currentBankBranch.branch;
+                  setS1({
+                    ...s1,
+                    hypothecation_bank: nextBank,
+                    hypothecation_branch: nextBranch,
+                    hypothecation: formatHypothecation(nextBank, nextBranch),
+                  });
+                }}
+              />
+            </div>
+            <div className={styles.fieldLabel}>
+              <div className={styles.fieldHeadRow}>
+                <span>Branch</span>
+                <FieldCopyButton value={currentBankBranch.branch} label="Branch" />
+              </div>
+              <SearchSelect
+                name="bo_hypothecation_branch"
+                label="Branch"
+                options={branchOptions.map((v) => ({ value: v, label: v }))}
+                value={currentBankBranch.bank.toUpperCase() === 'CASH PURCHASE' ? '' : currentBankBranch.branch}
+                allowCustom
+                disabled={!canEdit || currentBankBranch.bank.toUpperCase() === 'CASH PURCHASE'}
+                placeholder={
+                  currentBankBranch.bank.toUpperCase() === 'CASH PURCHASE'
+                    ? 'Not required for Cash'
+                    : 'Type branch or pick saved'
+                }
+                onAddCustom={(newBranch) => rememberBranch(currentBankBranch.bank, newBranch)}
+                onChange={(nextBranch) => {
+                  setS1({
+                    ...s1,
+                    hypothecation_bank: currentBankBranch.bank,
+                    hypothecation_branch: nextBranch,
+                    hypothecation: formatHypothecation(currentBankBranch.bank, nextBranch),
+                  });
+                }}
               />
             </div>
           </div>
 
+          <div className={styles.grid3}>
+            <div className={styles.fieldLabel}>
+              <div className={styles.fieldHeadRow}>
+                <span>Nominee Name</span>
+              </div>
+              <input
+                className={styles.input}
+                disabled={!canEdit}
+                value={s1.nominee_name}
+                onChange={(e) => setS1({ ...s1, nominee_name: e.target.value })}
+              />
+            </div>
+
+            <div className={styles.fieldLabel}>
+              <div className={styles.fieldHeadRow}>
+                <span>Nominee Age</span>
+              </div>
+              <input
+                className={styles.input}
+                disabled={!canEdit}
+                value={s1.nominee_age}
+                onChange={(e) => setS1({ ...s1, nominee_age: e.target.value })}
+              />
+            </div>
+
+            <div className={styles.fieldLabel}>
+              <div className={styles.fieldHeadRow}>
+                <span>Nominee Relation</span>
+              </div>
+              <input
+                className={styles.input}
+                disabled={!canEdit}
+                value={s1.nominee_relation}
+                onChange={(e) => setS1({ ...s1, nominee_relation: e.target.value })}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.sectionCard}>
+          <h3 className={styles.sectionTitle}>Insurance</h3>
           <div className={styles.grid3}>
             <div className={styles.fieldLabel}>
               <span>Insurance Provider</span>
@@ -499,45 +656,69 @@ export function BoStage1Editor({
               </div>
             </div>
           </div>
+        </div>
 
+        <div className={styles.vehicleHighlightCard}>
+          <h3 className={styles.sectionTitle}>Vehicle Details</h3>
           <div className={styles.grid3}>
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Nominee Name</span>
+                <span>Car Model *</span>
               </div>
-              <input
-                className={styles.input}
-                disabled={!canEdit}
-                value={s1.nominee_name}
-                onChange={(e) => setS1({ ...s1, nominee_name: e.target.value })}
-              />
+              {canEdit ? (
+                <SearchSelect
+                  name="bo_model"
+                  label="Model"
+                  allowCustom
+                  value={s1.model}
+                  onChange={(val) => setS1({ ...s1, model: val })}
+                  options={toyotaModels.map((m) => ({ value: m, label: m }))}
+                />
+              ) : (
+                <input className={styles.input} disabled value={s1.model} />
+              )}
             </div>
 
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Nominee Age</span>
+                <span>Suffix *</span>
               </div>
-              <input
-                className={styles.input}
-                disabled={!canEdit}
-                value={s1.nominee_age}
-                onChange={(e) => setS1({ ...s1, nominee_age: e.target.value })}
-              />
+              {canEdit ? (
+                <SearchSelect
+                  name="bo_suffix"
+                  label="Suffix"
+                  allowCustom
+                  value={s1.suffix}
+                  onChange={(val) => setS1({ ...s1, suffix: val })}
+                  options={suffixOptions}
+                />
+              ) : (
+                <input className={styles.input} disabled value={s1.suffix} />
+              )}
             </div>
 
             <div className={styles.fieldLabel}>
               <div className={styles.fieldHeadRow}>
-                <span>Nominee Relation</span>
+                <span>Colour *</span>
               </div>
-              <input
-                className={styles.input}
-                disabled={!canEdit}
-                value={s1.nominee_relation}
-                onChange={(e) => setS1({ ...s1, nominee_relation: e.target.value })}
-              />
+              {canEdit ? (
+                <SearchSelect
+                  name="bo_colour"
+                  label="Colour"
+                  allowCustom
+                  value={s1.colour}
+                  onChange={(val) => setS1({ ...s1, colour: val })}
+                  options={colourOptions}
+                />
+              ) : (
+                <input className={styles.input} disabled value={s1.colour} />
+              )}
             </div>
           </div>
+        </div>
 
+        <div className={styles.sectionCard}>
+          <h3 className={styles.sectionTitle}>Likely Delivery Date &amp; Time (Optional)</h3>
           <div className={styles.grid2}>
             <div className={styles.fieldLabel}>
               <span>Confirmed Delivery Date</span>

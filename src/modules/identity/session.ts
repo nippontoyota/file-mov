@@ -19,6 +19,7 @@ const ROLE_EMAILS: Record<string, string> = {
   fin: "fin@test.com",
   finance: "fin@test.com",
   cashier: "cashier@test.com",
+  ax: "accessories@test.com",
   accs: "accessories@test.com",
   accessories: "accessories@test.com",
   sec: "security@test.com",

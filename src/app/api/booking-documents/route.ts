@@ -27,7 +27,7 @@ export async function POST(request:Request) {
     if(!id){
       const booking=String(form.get('booking'));const operation=String(form.get('operation'));const kind=String(form.get('kind'));
       const file=form.get('file');
-      if(!uuid.test(booking) || !uuid.test(operation) || !['aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate','customer_photo','form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','payment_receipt','cashier_receipt','vehicle_change_letter'].includes(kind) || !(file instanceof File)) throw new Error('Choose a supported document (PDF, JPEG, or PNG).');
+      if(!uuid.test(booking) || !uuid.test(operation) || !['aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate','customer_photo','form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','temp_registration_certificate','payment_receipt','cashier_receipt','vehicle_change_letter'].includes(kind) || !(file instanceof File)) throw new Error('Choose a supported document (PDF, JPEG, or PNG).');
       if(['form20','form21','form22','form34'].includes(kind)){
         const {data:prep}=await client.from('bo_preparations').select('pdi_status').eq('booking_id',booking).maybeSingle();
         if(prep?.pdi_status!=='passed') return Response.json({error:'Complete and pass PDI Inspection before uploading statutory forms.'},{status:409});

@@ -3,6 +3,8 @@ import { notFound, redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { uuid } from '@/lib/errors';
+import type { RegistrationStage1Data } from '@/modules/bookings/registration';
+import type { Form20Data } from '@/modules/back-office/form20-types';
 import { AccessoriesFileWorkbench } from '@/components/accessories/accessories-file-workbench';
 
 export const metadata: Metadata = { title: 'Accessories' };
@@ -29,7 +31,7 @@ export default async function AccessoriesFilePage({
     session.client
       .from('bookings')
       .select(
-        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,tl_special_request,tl_special_request_notes)',
+        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,engine_no,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(bo_stage1_finalised_at,bo_stage1_finalised_by_name,accessories_dispatched_at,form20_data)',
       )
       .eq('id', id)
       .maybeSingle(),
@@ -52,8 +54,12 @@ export default async function AccessoriesFilePage({
   const b = bookingRes.data;
   const parsed = bookingData(b.data);
   const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
+  const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
+  const s1 = (sub?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
+  const f20 = (prep?.form20_data || null) as Partial<Form20Data> | null;
+
   const roleSet = new Set(session.memberships.map(m => m.role));
-  const effectiveRole = asParam === 'accessories' || asParam === 'accs' ? 'Accessories' : membership.role;
+  const effectiveRole = asParam === 'accessories' || asParam === 'accs' || asParam === 'ax' ? 'Accessories' : membership.role;
   const canEdit = effectiveRole === 'Accessories' || roleSet.has('Accessories') || roleSet.has('Admin');
   const canSignMargin = canEdit || roleSet.has('SM');
 
@@ -61,13 +67,18 @@ export default async function AccessoriesFilePage({
     <AccessoriesFileWorkbench
       bookingId={b.id}
       revision={b.revision}
-      customerName={parsed.customer_name || 'Customer'}
+      customerName={s1?.customer_name || parsed.customer_name || 'Customer'}
+      customerPhone={s1?.mobile_aadhaar || parsed.mobile || s1?.mobile_fastag || ''}
       orderId={parsed.booking_number || b.id.slice(0, 8)}
-      branchName={b.branches?.name || 'Showroom'}
-      modelLine={[parsed.model, parsed.suffix_1, parsed.colour_1].filter(Boolean).join(' · ')}
-      allocationRef={sub?.allocation_ref || null}
+      carModel={s1?.model || parsed.model || ''}
+      suffix={s1?.suffix || parsed.suffix_1 || ''}
+      colour={s1?.colour || parsed.colour_1 || ''}
+      allocationRef={sub?.allocation_ref || f20?.chassis_no || null}
+      engineNo={sub?.engine_no || f20?.engine_no || null}
       specialRequest={Boolean(sub?.tl_special_request)}
       specialRequestNotes={sub?.tl_special_request_notes || null}
+      boFinalisedByName={prep?.bo_stage1_finalised_by_name || null}
+      dispatchedAt={prep?.accessories_dispatched_at || null}
       asParam={asParam || undefined}
       canEdit={canEdit}
       canSignMargin={canSignMargin}

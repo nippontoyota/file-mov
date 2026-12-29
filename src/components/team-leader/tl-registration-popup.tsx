@@ -46,6 +46,7 @@ export interface PendingTlRegistrationItem {
   aadhaarDoc: TlPopupDocRef | null;
   panDoc: TlPopupDocRef | null;
   customerPhotoDoc: TlPopupDocRef | null;
+  dlDoc?: TlPopupDocRef | null;
 }
 
 function inr(v: number): string {
@@ -287,6 +288,7 @@ export function TlRegistrationPopup({
                         hasAadhaar: Boolean(item.aadhaarDoc),
                         hasPan: Boolean(item.panDoc),
                         hasCustomerPhoto: Boolean(item.customerPhotoDoc),
+                        hasDrivingLicence: Boolean(item.dlDoc),
                       });
 
                       return (
@@ -454,10 +456,10 @@ export function TlRegistrationPopup({
                                           : ''}
                                       </div>
                                       <div style={{ color: '#475569' }}>
-                                        Mob: {item.stage1.mobile_aadhaar || '—'} · FASTag: {item.stage1.mobile_fastag || '—'}
+                                        Phone (Aadhaar &amp; FASTag): {item.stage1.mobile_aadhaar || '—'}
                                       </div>
                                       <div style={{ color: '#475569' }}>
-                                        Email: {item.stage1.email || '—'} · PAN: <strong>{item.stage1.pan_no || '—'}</strong>
+                                        Email: {item.stage1.email || '—'} · Aadhaar: <strong>{item.stage1.aadhaar_no || '—'}</strong> · PAN: <strong>{item.stage1.pan_no || '—'}</strong>
                                       </div>
                                       <div style={{ color: '#475569' }}>
                                         Perm Addr: {item.stage1.permanent_address || '—'} ({item.stage1.permanent_pin || '—'})
@@ -494,11 +496,16 @@ export function TlRegistrationPopup({
                                     </div>
                                   </div>
 
-                                  {/* KYC Quick Previews */}
+                                  {/* KYC Quick Previews (Photo → Aadhaar → PAN → DL) */}
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                                     <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#475569' }}>
                                       Mandatory KYC:
                                     </span>
+                                    {item.customerPhotoDoc ? (
+                                      <DocumentPreviewModal documentId={item.customerPhotoDoc.id} label="Customer Photo ✓" title="Customer Photo" />
+                                    ) : (
+                                      <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: 700 }}>Photo Missing</span>
+                                    )}
                                     {item.aadhaarDoc ? (
                                       <DocumentPreviewModal documentId={item.aadhaarDoc.id} label="Aadhaar ✓" title="Aadhaar Card" />
                                     ) : (
@@ -509,10 +516,10 @@ export function TlRegistrationPopup({
                                     ) : (
                                       <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: 700 }}>PAN Missing</span>
                                     )}
-                                    {item.customerPhotoDoc ? (
-                                      <DocumentPreviewModal documentId={item.customerPhotoDoc.id} label="Customer Photo ✓" title="Customer Photo" />
+                                    {item.dlDoc ? (
+                                      <DocumentPreviewModal documentId={item.dlDoc.id} label="Driving Licence ✓" title="Driving Licence" />
                                     ) : (
-                                      <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: 700 }}>Photo Missing</span>
+                                      <span style={{ fontSize: '11px', color: '#dc2626', fontWeight: 700 }}>DL Missing</span>
                                     )}
                                   </div>
 

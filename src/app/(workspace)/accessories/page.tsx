@@ -3,10 +3,12 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { requireStaff } from '@/modules/identity/session';
 import { Icon } from '@/components/workspace/icon';
+import { QueueAutoSearch } from '@/components/workspace/queue-auto-search';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { bookingData } from '@/modules/bookings/fields';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache-tags';
-import styles from './accessories.module.css';
+import type { RegistrationStage1Data } from '@/modules/bookings/registration';
+import styles from '../back-office/back-office.module.css';
 
 export const metadata: Metadata = { title: 'Accessories' };
 
@@ -16,24 +18,24 @@ interface SearchParams {
   as?: string;
 }
 
+const GRID_TEMPLATE = '64px minmax(200px, 1.35fr) minmax(190px, 1.2fr) minmax(160px, 1fr) 150px 150px';
+
 export default async function AccessoriesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
   const asParam = params.as || '';
   const session = await requireStaff(asParam || 'accessories');
   const accessoriesMembership = session.memberships.find(m =>
-    ['Accessories', 'BO', 'SO', 'TL', 'SM', 'Accounts', 'Cashier', 'Admin'].includes(m.role)
+    ['Accessories', 'BO', 'SO', 'TL', 'SM', 'Accounts', 'Cashier', 'Admin'].includes(m.role),
   );
   if (!accessoriesMembership) redirect('/workspace');
 
   const branchId = accessoriesMembership.branch_id;
-  const branchName = accessoriesMembership.branches?.name || 'Showroom';
   const activeTab = params.tab || 'all';
   const queryText = (params.q || '').trim().toLowerCase();
-  const asQuery = asParam ? `?as=${asParam}` : '';
 
   const bookingsData = await cachedQuery(
     ['accessories-queue', branchId, session.user.id, accessoriesMembership.role],
-    [CACHE_TAGS.queues.accessories],
+    [CACHE_TAGS.queues.accessories, CACHE_TAGS.queues.backOffice],
     30,
     async () => {
       const { data, error } = await session.client
@@ -47,14 +49,17 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
           so_name,
           data,
           bo_preparations (
+            bo_stage1_finalised_at,
             accessories_dispatched_at,
             accessories_completed_at
           ),
           sales_submissions (
             allocation_ref,
+            engine_no,
             allocated_at,
             tl_special_request,
-            tl_special_request_notes
+            tl_special_request_notes,
+            registration_stage1_data
           ),
           accessories_records (
             id,
@@ -85,246 +90,220 @@ export default async function AccessoriesPage({ searchParams }: { searchParams: 
     },
   );
 
-  const allDispatched = (bookingsData || []).map(b => {
-    const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
-    const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
-    const acc = Array.isArray(b.accessories_records) ? b.accessories_records[0] : b.accessories_records;
-    const data = bookingData(b.data);
-    return {
-      ...b,
-      prep,
-      sub,
-      acc,
-      data,
-    };
-  }).filter(b => Boolean(b.prep?.accessories_dispatched_at || b.acc));
+  const allDispatched = (bookingsData || [])
+    .map(b => {
+      const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
+      const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
+      const acc = Array.isArray(b.accessories_records) ? b.accessories_records[0] : b.accessories_records;
+      const data = bookingData(b.data);
+      const s1 = (sub?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
+      return {
+        ...b,
+        prep,
+        sub,
+        acc,
+        data,
+        s1,
+      };
+    })
+    .filter(b => Boolean(b.prep?.accessories_dispatched_at || b.acc));
 
-  // Compute metrics
-  const totalFiles = allDispatched.length;
-  const fittingPendingCount = allDispatched.filter(b => !b.acc || b.acc.stock_status === 'pending' || b.acc.stock_status === 'partial_stock').length;
-  const billPendingCount = allDispatched.filter(b => !b.acc?.bill_number).length;
-  const marginPendingCount = allDispatched.filter(b => Boolean(b.acc?.bill_number) && !b.acc?.margin_signed).length;
-  const forwardedCount = allDispatched.filter(b => Boolean(b.acc?.bo_forwarded_at) || b.acc?.status === 'forwarded_bo' || b.acc?.status === 'completed').length;
+  const isCompleted = (b: (typeof allDispatched)[number]) =>
+    Boolean(b.acc?.margin_signed || b.acc?.bo_forwarded_at || b.acc?.status === 'forwarded_bo' || b.acc?.status === 'completed');
 
-  // Filter based on active tab
-  let filtered = allDispatched;
-  if (activeTab === 'fitting_pending') {
-    filtered = filtered.filter(b => !b.acc || b.acc.stock_status === 'pending' || b.acc.stock_status === 'partial_stock');
-  } else if (activeTab === 'unsigned_margin') {
-    filtered = filtered.filter(b => Boolean(b.acc?.bill_number) && !b.acc?.margin_signed);
-  } else if (activeTab === 'ready_so') {
-    filtered = filtered.filter(b => Boolean(b.acc?.margin_signed) && !b.acc?.bo_forwarded_at);
-  } else if (activeTab === 'forwarded') {
-    filtered = filtered.filter(b => Boolean(b.acc?.bo_forwarded_at) || b.acc?.status === 'forwarded_bo' || b.acc?.status === 'completed');
-  }
+  const isFitmentPending = (b: (typeof allDispatched)[number]) =>
+    !isCompleted(b) && (!b.acc || !b.acc.stock_status || b.acc.stock_status === 'pending' || b.acc.stock_status === 'partial_stock');
 
-  // Text search
-  if (queryText) {
-    filtered = filtered.filter(b =>
-      b.data.booking_number?.toLowerCase().includes(queryText) ||
-      b.data.customer_name?.toLowerCase().includes(queryText) ||
-      b.data.model?.toLowerCase().includes(queryText) ||
-      b.acc?.bill_number?.toLowerCase().includes(queryText)
+  const isBillOrMarginPending = (b: (typeof allDispatched)[number]) =>
+    !isCompleted(b) && !isFitmentPending(b);
+
+  const fitmentPendingCount = allDispatched.filter(isFitmentPending).length;
+  const billMarginCount = allDispatched.filter(isBillOrMarginPending).length;
+  const completedCount = allDispatched.filter(isCompleted).length;
+
+  const tabFiltered = allDispatched.filter(b => {
+    if (activeTab === 'fitting_pending') return isFitmentPending(b);
+    if (activeTab === 'bill_margin') return isBillOrMarginPending(b);
+    if (activeTab === 'completed') return isCompleted(b);
+    return true;
+  });
+
+  const filtered = tabFiltered.filter(b => {
+    if (!queryText) return true;
+    const customer = (b.s1?.customer_name || b.data.customer_name || '').toLowerCase();
+    const phone = (b.s1?.mobile_aadhaar || b.data.mobile || b.s1?.mobile_fastag || '').toLowerCase();
+    const order = (b.data.booking_number || '').toLowerCase();
+    const vin = (b.sub?.allocation_ref || '').toLowerCase();
+    const model = (b.s1?.model || b.data.model || '').toLowerCase();
+    const bill = (b.acc?.bill_number || '').toLowerCase();
+    return (
+      customer.includes(queryText) ||
+      phone.includes(queryText) ||
+      order.includes(queryText) ||
+      vin.includes(queryText) ||
+      model.includes(queryText) ||
+      bill.includes(queryText)
     );
-  }
+  });
+
+  const buildTabHref = (tabKey?: string) => {
+    const qs = new URLSearchParams();
+    if (tabKey && tabKey !== 'all') qs.set('tab', tabKey);
+    if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (asParam) qs.set('as', asParam);
+    const str = qs.toString();
+    return str ? `/accessories?${str}` : '/accessories';
+  };
+  const asHref = asParam ? `?as=${encodeURIComponent(asParam)}` : '';
 
   return (
-    <>
-      <div className={styles.container}>
-        <div className={styles.header}>
-          <div>
-            <span className={styles.eyebrow}>Accessories Operations</span>
-            <h1>Accessories Desk</h1>
-            <p>
-              Pre-delivery accessory checklist, fitment tracking, stock verification, commercial billing, and margin sign-off for {branchName}.
-            </p>
-          </div>
+    <div className={styles.container}>
+      <div className={styles.header}>
+        <div>
+          <h1>Accessories</h1>
         </div>
+      </div>
 
-        {/* Metric summary cards */}
-        <div className={styles.metricsGrid}>
-          <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>Total Files</span>
-            <span className={styles.metricValue}>{totalFiles}</span>
-            <span className={styles.metricSub}>Dispatched to Accessories</span>
-          </div>
-          <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>Fitment / Stock Pending</span>
-            <span className={styles.metricValue}>{fittingPendingCount}</span>
-            <span className={styles.metricSub}>Partial or unverified</span>
-          </div>
-          <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>Bill Pending</span>
-            <span className={styles.metricValue}>{billPendingCount}</span>
-            <span className={styles.metricSub}>Tax invoice unrecorded</span>
-          </div>
-          <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>Margin Unsigned</span>
-            <span className={styles.metricValue}>{marginPendingCount}</span>
-            <span className={styles.metricSub}>Requires sign-off</span>
-          </div>
-          <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>Forwarded to Accounts</span>
-            <span className={styles.metricValue}>{forwardedCount}</span>
-            <span className={styles.metricSub}>Completed files</span>
-          </div>
-        </div>
-
-        {/* Filter bar */}
+      <div className={styles.toolbarRow}>
         <div className={styles.filterBar}>
-          <div className={styles.tabs}>
-            <Link
-              href="/accessories?tab=all"
-              className={`${styles.tabItem} ${activeTab === 'all' ? styles.tabItemActive : ''}`}
-            >
-              All Files ({totalFiles})
-            </Link>
-            <Link
-              href="/accessories?tab=fitting_pending"
-              className={`${styles.tabItem} ${activeTab === 'fitting_pending' ? styles.tabItemActive : ''}`}
-            >
-              Fitment Pending ({fittingPendingCount})
-            </Link>
-            <Link
-              href="/accessories?tab=unsigned_margin"
-              className={`${styles.tabItem} ${activeTab === 'unsigned_margin' ? styles.tabItemActive : ''}`}
-            >
-              Margin Unsigned ({marginPendingCount})
-            </Link>
-            <Link
-              href="/accessories?tab=ready_so"
-              className={`${styles.tabItem} ${activeTab === 'ready_so' ? styles.tabItemActive : ''}`}
-            >
-              Ready for SO / BO
-            </Link>
-            <Link
-              href="/accessories?tab=forwarded"
-              className={`${styles.tabItem} ${activeTab === 'forwarded' ? styles.tabItemActive : ''}`}
-            >
-              Forwarded ({forwardedCount})
-            </Link>
-          </div>
-
-          <form method="GET" action="/accessories" className={styles.searchBox}>
-            <input type="hidden" name="tab" value={activeTab} />
-            <input
-              type="text"
-              name="q"
-              defaultValue={queryText}
-              placeholder="Search by order, customer, model..."
-              className={styles.searchInput}
-            />
-          </form>
+          <Link href={buildTabHref('all')} className={`${styles.filterTab} ${activeTab === 'all' ? styles.filterTabActive : ''}`}>
+            All <span className={styles.tabBadge}>{allDispatched.length}</span>
+          </Link>
+          <Link href={buildTabHref('fitting_pending')} className={`${styles.filterTab} ${activeTab === 'fitting_pending' ? styles.filterTabActive : ''}`}>
+            Fitment Pending <span className={styles.tabBadge}>{fitmentPendingCount}</span>
+          </Link>
+          <Link href={buildTabHref('bill_margin')} className={`${styles.filterTab} ${activeTab === 'bill_margin' ? styles.filterTabActive : ''}`}>
+            Bill &amp; Margin <span className={styles.tabBadge}>{billMarginCount}</span>
+          </Link>
+          <Link href={buildTabHref('completed')} className={`${styles.filterTab} ${activeTab === 'completed' ? styles.filterTabActive : ''}`}>
+            Completed <span className={styles.tabBadge}>{completedCount}</span>
+          </Link>
         </div>
 
-        {/* Files queue */}
+        <QueueAutoSearch
+          basePath="/accessories"
+          placeholder="Search customer, phone, Order ID, VIN..."
+          initialQuery={params.q || ''}
+          activeTab={activeTab}
+          asParam={asParam}
+          ariaLabel="Search Accessories queue"
+          wrapClassName={styles.searchWrap}
+          inputClassName={styles.searchInput}
+          clearClassName={styles.clearBtn}
+        />
+      </div>
+
+      <div className={styles.list}>
+        <div className={styles.listHeader} style={{ gridTemplateColumns: GRID_TEMPLATE }}>
+          <span style={{ textAlign: 'center' }}>Sl. No.</span>
+          <span>Customer &amp; Phone</span>
+          <span>Vehicle &amp; Colour</span>
+          <span>VIN &amp; Engine</span>
+          <span>Commercial Bill</span>
+          <span>Status</span>
+        </div>
+
         {filtered.length === 0 ? (
-          <div className={styles.emptyState}>
-            <p>No booking files match this filter at the Accessories desk.</p>
+          <div className={styles.empty}>
+            <Icon name="tools" style={{ width: '28px', height: '28px', opacity: 0.45 }} />
+            <h3>No vehicles in Accessories queue</h3>
+            <p>Vehicles appear here once Back Office finalises Stage 1 and dispatches them to Accessories.</p>
           </div>
         ) : (
-          <div className={styles.list}>
-            {filtered.map(b => {
-              const stockStatus = b.acc?.stock_status || 'pending';
-              const itemsList = Array.isArray(b.acc?.items) ? b.acc.items : [];
-              const hasBill = Boolean(b.acc?.bill_number);
-              const marginSigned = Boolean(b.acc?.margin_signed);
-              const forwarded = Boolean(b.acc?.bo_forwarded_at);
+          filtered.map((b, idx) => {
+            const customerName = b.s1?.customer_name || b.data.customer_name || 'Customer';
+            const customerPhone = b.s1?.mobile_aadhaar || b.data.mobile || b.s1?.mobile_fastag || '';
+            const model = b.s1?.model || b.data.model || '—';
+            const suffix = b.s1?.suffix || b.data.suffix_1 || '';
+            const colour = b.s1?.colour || b.data.colour_1 || '—';
+            const done = isCompleted(b);
+            const hasBill = Boolean(b.acc?.bill_number);
+            const stockStatus = b.acc?.stock_status || 'pending';
 
-              return (
-                <div key={b.id} className={styles.card}>
-                  <div className={styles.cardTop}>
-                    <div className={styles.bookingInfo}>
-                      <Link href={`/accessories/${b.id}${asQuery}`} className={styles.orderNumber}>
-                        Order {b.data.booking_number || 'File'}
-                      </Link>
-                      <span className={styles.customerMeta}>
-                        {b.data.customer_name || 'Customer'}
-                      </span>
-                      <span className={styles.vehicleSpec}>
-                        {b.data.model || 'Model'} {b.data.suffix_1 || ''} - {b.data.colour_1 || 'Colour'}
-                        {b.sub?.allocation_ref ? ` (VIN / Alloc: ${b.sub.allocation_ref})` : ''}
-                      </span>
+            const statusLabel = done
+              ? 'Synced'
+              : hasBill
+              ? 'Margin Sign-Off'
+              : stockStatus === 'full_stock'
+              ? 'Bill Pending'
+              : stockStatus === 'partial_stock'
+              ? 'Partial Stock'
+              : 'Pending';
+
+            const isGreen = done;
+            const isWarn = !done && stockStatus === 'partial_stock';
+
+            return (
+              <Link
+                key={b.id}
+                href={`/accessories/${b.id}${asHref}`}
+                className={styles.row}
+                style={{ gridTemplateColumns: GRID_TEMPLATE }}
+              >
+                <span className={styles.slCol}>{idx + 1}</span>
+                <div className={styles.customerCol}>
+                  <strong>{customerName}</strong>
+                  <small>
+                    Order {b.data.booking_number || b.id.slice(0, 8)}
+                    {customerPhone ? ` · ${customerPhone}` : ''}
+                  </small>
+                  {b.sub?.tl_special_request && (
+                    <div style={{ marginTop: 4 }}>
+                      <SpecialRequestBadge active notes={b.sub.tl_special_request_notes} compact />
                     </div>
-
-                    <div className={styles.statusBadges}>
-                      {b.sub?.tl_special_request && (
-                        <SpecialRequestBadge active notes={b.sub.tl_special_request_notes} compact />
-                      )}
-                      {stockStatus === 'full_stock' ? (
-                        <span className={`${styles.badge} ${styles.badgeSuccess}`}>Full Stock</span>
-                      ) : stockStatus === 'partial_stock' ? (
-                        <span className={`${styles.badge} ${styles.badgeWarning}`}>Partial Stock</span>
-                      ) : (
-                        <span className={`${styles.badge} ${styles.badgeNeutral}`}>Stock Pending</span>
-                      )}
-
-                      {hasBill ? (
-                        <span className={`${styles.badge} ${styles.badgeSuccess}`}>Billed</span>
-                      ) : (
-                        <span className={`${styles.badge} ${styles.badgeWarning}`}>Bill Pending</span>
-                      )}
-
-                      {marginSigned ? (
-                        <span className={`${styles.badge} ${styles.badgeSuccess}`}>Margin Signed</span>
-                      ) : (
-                        <span className={`${styles.badge} ${styles.badgeNeutral}`}>Margin Unsigned</span>
-                      )}
-
-                      {forwarded ? (
-                        <span className={`${styles.badge} ${styles.badgeSuccess}`}>Forwarded to Accounts</span>
-                      ) : (
-                        <span className={`${styles.badge} ${styles.badgeNeutral}`}>In Accessories</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className={styles.cardGrid}>
-                    <div className={styles.gridItem}>
-                      <span className={styles.gridLabel}>Checklist Items</span>
-                      <span className={styles.gridValue}>
-                        {itemsList.length > 0 ? `${itemsList.length} items logged` : 'Checklist not recorded'}
-                      </span>
-                    </div>
-
-                    <div className={styles.gridItem}>
-                      <span className={styles.gridLabel}>Commercial Bill</span>
-                      <span className={styles.gridValue}>
-                        {b.acc?.bill_number ? `${b.acc.bill_number} (Rs. ${(b.acc.total_bill_amount || 0).toLocaleString('en-IN')})` : 'Not recorded'}
-                      </span>
-                    </div>
-
-                    <div className={styles.gridItem}>
-                      <span className={styles.gridLabel}>Parts / Labour</span>
-                      <span className={styles.gridValue}>
-                        {b.acc?.bill_number ? `Parts: Rs. ${(b.acc.parts_amount || 0).toLocaleString('en-IN')} | Lab: Rs. ${(b.acc.labour_amount || 0).toLocaleString('en-IN')}` : '-'}
-                      </span>
-                    </div>
-
-                    <div className={styles.gridItem}>
-                      <span className={styles.gridLabel}>Profit / Margin</span>
-                      <span className={styles.gridValue}>
-                        {b.acc?.bill_number ? `Rs. ${(b.acc.profit_loss_amount || 0).toLocaleString('en-IN')} (${b.acc.margin_percentage || 0}%)` : '-'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className={styles.cardFooter}>
-                    <span className={styles.timestamp}>
-                      Dispatched by BO: {b.prep?.accessories_dispatched_at ? new Date(b.prep.accessories_dispatched_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Pending'}
-                    </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <Link href={`/accessories/${b.id}${asQuery}`} className={styles.actionButton}>
-                        Open Workbench <Icon name="arrow" />
-                      </Link>
-                    </div>
-                  </div>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+                <div className={styles.vehicleCol}>
+                  <strong>
+                    {model}
+                    {suffix ? ` (${suffix})` : ''}
+                  </strong>
+                  <small style={{ color: '#475569' }}>{colour}</small>
+                </div>
+                <div className={styles.vehicleCol}>
+                  <span className={styles.vinCode} style={{ display: 'block' }}>{b.sub?.allocation_ref || '—'}</span>
+                  <small style={{ color: '#475569', display: 'block', marginTop: 2 }}>{b.sub?.engine_no || '—'}</small>
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: '#0f172a' }}>
+                  {b.acc?.bill_number ? (
+                    <>
+                      <span style={{ display: 'block', fontFamily: 'monospace', fontSize: 12.5 }}>{b.acc.bill_number}</span>
+                      <small style={{ color: '#475569', fontWeight: 500 }}>
+                        ₹{Number(b.acc.total_bill_amount || 0).toLocaleString('en-IN')}
+                      </small>
+                    </>
+                  ) : (
+                    <span style={{ color: '#64748b', fontWeight: 500 }}>Not billed</span>
+                  )}
+                </div>
+                <div>
+                  <span
+                    className={`${styles.statusIndicator} ${
+                      isGreen
+                        ? styles.statusPassedText
+                        : isWarn
+                        ? styles.statusReworkText
+                        : styles.statusPendingText
+                    }`}
+                  >
+                    <span
+                      className={`${styles.statusDot} ${
+                        isGreen
+                          ? styles.dotPassed
+                          : isWarn
+                          ? styles.dotRework
+                          : styles.dotPending
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {statusLabel}
+                  </span>
+                </div>
+              </Link>
+            );
+          })
         )}
       </div>
-    </>
+    </div>
   );
 }

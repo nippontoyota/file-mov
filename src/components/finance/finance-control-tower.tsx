@@ -593,7 +593,7 @@ export function FinanceControlTower({
                       <td>
                         {b.financeType === 'in_house' ? (
                           <div className={styles.cellStack}>
-                            <span className={`${styles.pill} ${styles.pillGreen}`}>In-House · Ideal</span>
+                            <span className={`${styles.pill} ${styles.pillGreen}`}>In-House</span>
                             <span className={styles.cellSub}>
                               {b.hasInHouseDo ? 'DO Sent' : 'DO Pending'}
                             </span>

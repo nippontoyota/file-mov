@@ -426,6 +426,23 @@ A request to adjust a label or fix an implementation bug within an agreed rule d
 - **Trace / dependencies:** Updates engineering default `A-04` for assigned-SO registration milestone alerts; R-06, R-11, R-13.
 
 
+## 29. Temporary Registration Certificate Gate in Back Office: CHG-26
+
+- **Date / status:** 2026-12-29; confirmed by the user and implemented locally.
+- **Evidence / authority:** User instructed that after Accounts completes Road Tax payment and returns the file to Back Office, Back Office must upload the Temporary Registration Certificate for Temporary Registration bookings — only then is Temporary Registration considered complete (superseding the Road Tax auto-completion rule in `CHG-25` while leaving all `perm_waiting_plate` and Permanent plate rules unchanged).
+- **Before / after:**
+  - Migration `supabase/migrations/20261229000400_bo_temp_reg_certificate_gate.sql`:
+    - Adds `'temp_registration_certificate'` to `booking_documents_kind_check`, `private.lock_booking_for_document`, and `private.document_object_insert` (active branch `BO` / `Admin` while booking is not archived).
+    - Adds `temp_cert_document_id` to `public.bo_preparations`.
+    - Updates `public.record_road_tax_payment` so recording Road Tax **no longer** sets `reg_completed_at`, `reg_completion_mode = 'temporary'`, or `rc_status = 'temporary_completed'` on Temporary bookings.
+    - Adds `public.complete_temp_registration(p_operation, p_booking, p_revision, p_document_id, p_temp_reg_no)` requiring active `BO`/`Admin`, `registration_type = 'temporary'`, recorded `road_tax_receipt_no`, and a ready/finalized `'temp_registration_certificate'` document before marking `reg_completion_mode = 'temporary'`, `rc_status = 'temporary_completed'`, and `reg_completed_at = now()`, plus logging `rto.temporary_registration_completed`.
+  - Notification alignment (`src/modules/accounts/actions.ts`, `src/modules/back-office/actions.ts`): `recordRoadTaxPayment` skips `temp_reg_completed` for Temporary bookings; `completeTempRegistrationAction` fires `notifyAssignedSoStage({ stage: 'temp_reg_completed' })` once BO uploads the certificate and completes registration.
+  - UI & queue alignment: `BoVahanApplicationPane`, `BoSplitWorkspace`, `/back-office`, `/sales-manager` (`SmTempRegistrationsPanel`), and `/bookings/[id]` keep Temporary bookings waiting after Road Tax until `temp_registration_certificate` is uploaded and completed, and surface the certificate alongside the Road Tax receipt on SM's Temporary Registrations view.
+- **Consequences for existing records:** Pre-existing bookings already marked `reg_completed_at IS NOT NULL` retain their completed state; new or pending Temporary bookings with Road Tax paid (`reg_completed_at IS NULL`) wait in Back Office until BO uploads the Temporary Registration Certificate.
+- **Trace / dependencies:** Updates `CHG-25` Temporary trigger timing; R-06, R-11, R-13.
+
+
+
 
 
 

@@ -131,7 +131,20 @@ export function BoSplitWorkspace({
                   <span className={splitStyles.topDossierDivider} aria-hidden="true" />
 
                   <span className={splitStyles.topDossierChip}>
-                    <span className={splitStyles.topDossierKey}>KYC</span>
+                    <span className={splitStyles.topDossierKey}>KYC (4)</span>
+                    {(() => {
+                      const photoDoc = docs.find(d => d.kind === 'customer_photo' && d.status === 'ready');
+                      return photoDoc ? (
+                        <DocumentPreviewModal
+                          documentId={String(photoDoc.id)}
+                          label="Photo"
+                          title="Customer Photograph"
+                          subtitle={customerName || 'Customer'}
+                        />
+                      ) : (
+                        <span className={splitStyles.topMissingBadge}>Photo Missing</span>
+                      );
+                    })()}
                     {aadhaarDoc ? (
                       <DocumentPreviewModal
                         documentId={aadhaarDoc.id}
@@ -153,19 +166,26 @@ export function BoSplitWorkspace({
                       <span className={splitStyles.topMissingBadge}>PAN Missing</span>
                     )}
                     {(() => {
-                      const photoDoc = docs.find(d => d.kind === 'customer_photo' && d.status === 'ready');
-                      return photoDoc ? (
+                      const dlDoc = docs.find(d => d.kind === 'driving_licence' && d.status === 'ready');
+                      return dlDoc ? (
                         <DocumentPreviewModal
-                          documentId={String(photoDoc.id)}
-                          label="Photo"
-                          title="Customer Photograph"
+                          documentId={String(dlDoc.id)}
+                          label="Driving Licence"
+                          title="Driving Licence"
                           subtitle={customerName || 'Customer'}
                         />
-                      ) : null;
+                      ) : (
+                        <span className={splitStyles.topMissingBadge}>DL Missing</span>
+                      );
                     })()}
                     {Array.from(
                       docs
-                        .filter(d => d.status === 'ready' && EXTRA_KYC_KIND_SET.has(String(d.kind)))
+                        .filter(
+                          d =>
+                            d.status === 'ready' &&
+                            String(d.kind) !== 'driving_licence' &&
+                            EXTRA_KYC_KIND_SET.has(String(d.kind)),
+                        )
                         .reduce((acc, doc) => {
                           const k = String(doc.kind);
                           if (!acc.has(k)) acc.set(k, doc);

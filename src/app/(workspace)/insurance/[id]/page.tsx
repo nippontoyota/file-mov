@@ -70,6 +70,7 @@ export default async function InsuranceFilePage({
   const aadhaarDoc = docs.find(d => d.kind === 'aadhaar' && d.status === 'ready') ?? null;
   const panDoc = docs.find(d => d.kind === 'pan' && d.status === 'ready') ?? null;
   const customerPhotoDoc = docs.find(d => d.kind === 'customer_photo' && d.status === 'ready') ?? null;
+  const dlDoc = docs.find(d => d.kind === 'driving_licence' && d.status === 'ready') ?? null;
   const form20DocRaw = docs.find(d => d.kind === 'form20' && d.status === 'ready');
   const form20Doc = form20DocRaw ? { id: form20DocRaw.id, version: form20DocRaw.version } : null;
   const policyDocRaw = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
@@ -89,6 +90,7 @@ export default async function InsuranceFilePage({
       aadhaarDoc={aadhaarDoc}
       panDoc={panDoc}
       customerPhotoDoc={customerPhotoDoc}
+      dlDoc={dlDoc}
       form20Doc={form20Doc}
       policyDoc={policyDoc}
       prep={prep}

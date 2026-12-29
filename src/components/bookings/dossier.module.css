@@ -345,7 +345,49 @@
   border-top: 1px dashed #e5e7eb;
 }
 
-/* Flat 2-Column KYC & Payments Strip inside Unified Dossier */
+/* Flat KYC Strip inside Unified Dossier */
+.dossierSingleStrip {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.flatDocGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.flatDocGrid .docRow {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  min-width: 0;
+}
+
+.flatDocGrid .docRow > div:first-child {
+  min-width: 0;
+}
+
+.flatDocGrid .docRowMeta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1060px) {
+  .flatDocGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .flatDocGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .dossierDualStrip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

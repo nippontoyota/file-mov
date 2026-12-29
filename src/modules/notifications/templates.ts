@@ -15,7 +15,7 @@ export const SO_WHATSAPP_STAGE_META: Record<
   temp_reg_completed: {
     label: '2. Road Tax Paid & Temp Reg Completed',
     shortLabel: 'Temp Reg Completed',
-    description: 'Combined notification when Road Tax is paid and Temporary Registration completes.',
+    description: 'Notifies assigned SO after Back Office uploads the Temporary Registration Certificate and completes Temporary Registration.',
   },
   perm_waiting_plate: {
     label: '2. Road Tax Paid & Waiting for Plate',

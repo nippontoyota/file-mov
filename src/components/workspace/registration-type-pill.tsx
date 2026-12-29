@@ -34,8 +34,7 @@ export function RegistrationTypePill({
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: compact ? '4px' : '5px',
-          padding: compact ? '2px 7px' : '3px 10px',
+          padding: compact ? '2px 8px' : '3px 10px',
           borderRadius: '999px',
           border: '1px solid #fca5a5',
           background: '#fef2f2',
@@ -47,12 +46,12 @@ export function RegistrationTypePill({
           whiteSpace: 'nowrap',
         }}
       >
-        Reg Type Missing
+        Registration Type Missing
       </span>
     );
   }
 
-  const label = isTemporary ? 'Temporary Reg' : 'Permanent Reg';
+  const label = isTemporary ? 'Temporary Registration' : 'Permanent Registration';
 
   return (
     <span
@@ -64,7 +63,6 @@ export function RegistrationTypePill({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: compact ? '5px' : '6px',
         padding: compact ? '2px 8px' : '3px 10px',
         borderRadius: '999px',
         border: isTemporary ? '1.5px solid #f59e0b' : '1.5px solid #818cf8',
@@ -80,17 +78,7 @@ export function RegistrationTypePill({
           : '0 1px 2px rgba(99, 102, 241, 0.14)',
       }}
     >
-      <span
-        aria-hidden="true"
-        style={{
-          width: compact ? '6px' : '7px',
-          height: compact ? '6px' : '7px',
-          borderRadius: '999px',
-          background: isTemporary ? '#d97706' : '#4f46e5',
-          flexShrink: 0,
-        }}
-      />
-      <span>{label}</span>
+      {label}
     </span>
   );
 }

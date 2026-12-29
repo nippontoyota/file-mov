@@ -164,6 +164,18 @@ try {
   }));
   revision++;
 
+  // Attach Customer Photo & Driving Licence for 4-doc Insurance gate & dispatch to Insurance
+  for (const kind of ['customer_photo', 'driving_licence']) {
+    const kDocId = ok(await bo.rpc('reserve_booking_document', {
+      p_operation: randomUUID(), p_booking: id, p_revision: revision,
+      p_kind: kind, p_filename: `${kind}.pdf`, p_mime: 'application/pdf',
+      p_size: pdf.length, p_sha256: hash,
+    }));
+    await bo.storage.from('booking-documents').upload(kDocId, pdf, { contentType: 'application/pdf' });
+    ok(await bo.rpc('finalize_booking_document', { p_document: kDocId, p_revision: revision, p_attestation: proof(kDocId, hash) }));
+    revision++;
+  }
+
   // Dispatch to Insurance
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',

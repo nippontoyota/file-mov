@@ -6,7 +6,6 @@ export const FINANCE_TYPE_META: Record<
 > = {
   in_house: {
     label: 'In-House Finance',
-    tag: 'Ideal',
     hint: 'Arranged via Nippon Toyota tie-up financiers; eligible for payout commission & subvention.',
   },
   cash: {

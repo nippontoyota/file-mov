@@ -213,6 +213,7 @@ export function SmExpandableQueue({
                 .values(),
             );
             const photoDoc = item.documents.find((d) => d.kind === 'customer_photo' && d.status === 'ready') || null;
+            const dlDoc = item.documents.find((d) => d.kind === 'driving_licence' && d.status === 'ready') || null;
 
             const verifiedPayments = item.payments.filter(
               (p) => p.status === 'verified' && Boolean(p.receipt_document_id),
@@ -229,6 +230,7 @@ export function SmExpandableQueue({
               tlConfirmedDeliveryDate: item.sub?.tl_confirmed_delivery_date,
               savedStage1: s1,
               customerPhotoDocId: photoDoc?.id || null,
+              drivingLicenceDocId: dlDoc?.id || null,
             });
             const regStage2 = buildDefaultStage2({
               bookingData: item.data,
@@ -428,6 +430,7 @@ export function SmExpandableQueue({
                             aadhaarDoc={aadhaarDoc}
                             panDoc={panDoc}
                             customerPhotoDoc={photoDoc}
+                            dlDoc={dlDoc}
                             verifiedPayments={verifiedPayments}
                             accessoriesBillB={0}
                             discountMatrices={matrices}

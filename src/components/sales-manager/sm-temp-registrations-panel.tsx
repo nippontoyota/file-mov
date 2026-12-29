@@ -27,6 +27,7 @@ export interface SmCompletedTempRegistrationItem {
   completedIstLabel: string;
   bucket: TempRegRecencyBucket;
   roadTaxDocId: string | null;
+  tempCertDocId?: string | null;
 }
 
 type BucketFilter = 'all' | TempRegRecencyBucket;
@@ -115,7 +116,7 @@ export function SmTempRegistrationsPanel({
               border: '1px solid #86efac',
             }}
           >
-            Temporary Only · Road Tax Paid
+            Temporary Only · Certificate Uploaded &amp; Tax Verified
           </span>
         </div>
 
@@ -229,6 +230,14 @@ export function SmTempRegistrationsPanel({
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {item.tempCertDocId && (
+                        <DocumentPreviewModal
+                          documentId={item.tempCertDocId}
+                          label="Temp Certificate"
+                          title="Temporary Registration Certificate"
+                          subtitle={`${item.customerName} · ${item.orderId}`}
+                        />
+                      )}
                       {item.roadTaxDocId && (
                         <DocumentPreviewModal
                           documentId={item.roadTaxDocId}

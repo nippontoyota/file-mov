@@ -5,6 +5,7 @@ import { motion, MotionConfig } from 'framer-motion';
 import { SearchSelect } from '@/components/search-select';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
+import { useBankBranchRegistry } from '@/lib/bank-branch-store';
 import { bookingFields, bookingGroups, registrationCopies, type BookingData } from '@/modules/bookings/fields';
 import { DiscountBreakdownBox } from './discount-breakdown-box';
 import { resolveDiscountBoxCatalog, type SmMonthlyMatrixRow } from '@/modules/bookings/discounts';
@@ -14,7 +15,6 @@ import {
   modelColours,
   modelSuffixes,
   modelInteriors,
-  financierSuggestions,
   nomineeRelationOptions,
   defaultColourChoices,
   defaultSuffixChoices,
@@ -54,10 +54,11 @@ const FIELD_SPANS: Record<string, { lg: number; md: number }> = {
   suffix_1: { lg: 6, md: 6 },
   colour_1: { lg: 7, md: 6 },
   interior_colour: { lg: 5, md: 6 },
-  purchase_mode: { lg: 4, md: 6 },
-  financier_name: { lg: 5, md: 6 },
-  nominee_name: { lg: 5, md: 6 },
-  nominee_relation: { lg: 4, md: 6 },
+  purchase_mode: { lg: 5, md: 4 },
+  financier_name: { lg: 5, md: 4 },
+  financier_branch: { lg: 4, md: 4 },
+  nominee_name: { lg: 5, md: 4 },
+  nominee_relation: { lg: 5, md: 4 },
   requested_discount: { lg: 3, md: 6 },
   existing_customer: { lg: 3, md: 6 },
   likely_delivery_date: { lg: 4, md: 6 },
@@ -111,6 +112,12 @@ export function BookingFields({
     setValues(previous => ({ ...previous, [key]: value }));
   }
 
+  const { bankOptions, branchOptions, rememberBank, rememberBranch } = useBankBranchRegistry({
+    serverBanks: suggestions.financier_name || [],
+    serverBranches: suggestions.financier_branch || [],
+    selectedBank: effective.financier_name || '',
+  });
+
   function choices(key: string) {
     if (key === 'model' || key === 'registration_model') {
       return [...new Set([...toyotaModels, ...(suggestions.model || [])])];
@@ -137,7 +144,10 @@ export function BookingFields({
       return [...new Set([...base, ...(suggestions.suffix_1 || []), ...(suggestions.registration_suffix || [])])];
     }
     if (key === 'financier_name') {
-      return [...new Set([...financierSuggestions, ...(suggestions.financier_name || [])])];
+      return bankOptions;
+    }
+    if (key === 'financier_branch') {
+      return branchOptions;
     }
     if (key === 'nominee_relation') {
       return [...new Set([...nomineeRelationOptions, ...(suggestions.nominee_relation || [])])];
@@ -229,7 +239,7 @@ export function BookingFields({
                     ...field.options.map(([value, label]) => ({ value, label })),
                   ]
                 : choices(field.key).map(value => ({ value, label: value }));
-              const suggest = ['model', 'suffix_1', 'colour_1', 'interior_colour', 'tl_name', 'financier_name', 'nominee_relation', 'registration_model', 'registration_suffix', 'registration_colour'].includes(field.key);
+              const suggest = ['model', 'suffix_1', 'colour_1', 'interior_colour', 'tl_name', 'financier_name', 'financier_branch', 'nominee_relation', 'registration_model', 'registration_suffix', 'registration_colour'].includes(field.key);
               const value = effective[field.key] || '';
               const isRequiredField = Object.prototype.hasOwnProperty.call(requiredBookingFields, field.key);
               const fieldPlaceholders: Record<string, string> = {
@@ -239,6 +249,8 @@ export function BookingFields({
                 mobile: 'e.g. 9847013013',
                 email: 'e.g. customer@example.com',
                 nominee_name: 'e.g. Full name of nominee',
+                financier_name: 'Select bank or financier',
+                financier_branch: 'Type branch or pick saved',
               };
               const span = FIELD_SPANS[field.key] || { lg: 8, md: 6 };
               const missing = isFieldMissing(field.key, value);
@@ -362,7 +374,23 @@ export function BookingFields({
                     {missing && <span className={styles.missedBadge}>Missed</span>}
                   </span>
                   {!readOnly && ('options' in field || suggest) ? (
-                    <SearchSelect name={field.key} label={field.label} options={options} allowCustom={!('options' in field)} value={value} onChange={v => update(field.key, v)} missing={missing} />
+                    <SearchSelect
+                      name={field.key}
+                      label={field.label}
+                      options={options}
+                      allowCustom={!('options' in field)}
+                      value={value}
+                      placeholder={fieldPlaceholders[field.key]}
+                      onChange={v => update(field.key, v)}
+                      onAddCustom={
+                        field.key === 'financier_branch'
+                          ? (branch) => rememberBranch(effective.financier_name || '', branch)
+                          : field.key === 'financier_name'
+                          ? rememberBank
+                          : undefined
+                      }
+                      missing={missing}
+                    />
                   ) : multiline ? (
                     <textarea aria-label={field.label} name={field.key} value={value} onChange={event => update(field.key, event.target.value)} maxLength={2000} rows={2} readOnly={readOnly} disabled={!editable} />
                   ) : (

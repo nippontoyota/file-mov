@@ -352,9 +352,11 @@ export function DiscountBreakdownBox({
             >
               + Add Discount
             </button>
-            <span style={{ fontSize: '11px', color: '#64748b' }}>
-              Select additional schemes (Loyalty, Corporate, MSS/MSO, Rural, etc.)
-            </span>
+            {!compact && (
+              <span style={{ fontSize: '11px', color: '#64748b' }}>
+                Select additional schemes (Loyalty, Corporate, MSS/MSO, Rural, etc.)
+              </span>
+            )}
           </div>
         )
       )}

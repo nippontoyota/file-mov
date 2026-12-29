@@ -458,6 +458,14 @@ export async function allocateVehicleSM(_: ActionState, form: FormData): Promise
     if (msg.includes('vahan_entry_required_for_insurance')) {
       return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
     }
+    if (msg.includes('insurance_4_kyc_docs_required')) {
+      const missingPart = msg.split('insurance_4_kyc_docs_required:')[1]?.trim();
+      return {
+        error: missingPart
+          ? `All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance. Missing: ${missingPart}.`
+          : 'All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance.',
+      };
+    }
     if (msg.includes('insurance_dispatch_required_before_accounts')) {
       return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
     }
@@ -475,7 +483,7 @@ export async function allocateVehicleSM(_: ActionState, form: FormData): Promise
   revalidatePath(`/sales-manager/${id}`);
   revalidatePath('/back-office');
   revalidatePath(`/back-office/${id}`);
-  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice);
+  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice, CACHE_TAGS.suggestions);
   return { success: 'Vehicle allocated and OBF certified.' };
 }
 
@@ -513,6 +521,14 @@ export async function recordIntimation(_: ActionState, form: FormData): Promise<
     }
     if (msg.includes('vahan_entry_required_for_insurance')) {
       return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
+    }
+    if (msg.includes('insurance_4_kyc_docs_required')) {
+      const missingPart = msg.split('insurance_4_kyc_docs_required:')[1]?.trim();
+      return {
+        error: missingPart
+          ? `All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance. Missing: ${missingPart}.`
+          : 'All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance.',
+      };
     }
     if (msg.includes('insurance_dispatch_required_before_accounts')) {
       return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
@@ -563,6 +579,14 @@ export async function handoverToBO(_: ActionState, form: FormData): Promise<Acti
     if (msg.includes('vahan_entry_required_for_insurance')) {
       return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
     }
+    if (msg.includes('insurance_4_kyc_docs_required')) {
+      const missingPart = msg.split('insurance_4_kyc_docs_required:')[1]?.trim();
+      return {
+        error: missingPart
+          ? `All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance. Missing: ${missingPart}.`
+          : 'All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance.',
+      };
+    }
     if (msg.includes('insurance_dispatch_required_before_accounts')) {
       return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
     }
@@ -580,7 +604,7 @@ export async function handoverToBO(_: ActionState, form: FormData): Promise<Acti
   revalidatePath(`/sales-manager/${id}`);
   revalidatePath('/back-office');
   revalidatePath(`/back-office/${id}`);
-  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice);
+  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice, CACHE_TAGS.suggestions);
   return { success: 'File handed over to Back Office.' };
 }
 
@@ -756,6 +780,14 @@ export async function dispatchBODepartment(_: ActionState, form: FormData): Prom
     if (msg.includes('vahan_entry_required_for_insurance')) {
       return { error: 'VAHAN Application Reference Number must be entered before dispatching to Insurance.' };
     }
+    if (msg.includes('insurance_4_kyc_docs_required')) {
+      const missingPart = msg.split('insurance_4_kyc_docs_required:')[1]?.trim();
+      return {
+        error: missingPart
+          ? `All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance. Missing: ${missingPart}.`
+          : 'All 4 KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) are required before sending to Insurance.',
+      };
+    }
     if (msg.includes('insurance_dispatch_required_before_accounts')) {
       return { error: 'Step 1 (Insurance) must be dispatched before Accounts.' };
     }
@@ -860,7 +892,7 @@ export async function saveRegistrationStage1Action(input: {
       return { error: 'Cashier must verify the Bank DO or Customer Part Payment with an Official Receipt first.' };
     }
     if (msg.includes('mandatory_registration_docs_missing')) {
-      return { error: 'Verified Aadhaar, PAN, and Customer Photo upload are all mandatory before saving Stage 1.' };
+      return { error: 'Customer Photo, Aadhaar, PAN, and Driving Licence upload are all mandatory before saving Stage 1.' };
     }
     if (msg.includes('registration_identity_required')) {
       return { error: 'Customer Name, RTO Name, Permanent Address, and 6-digit PIN are required.' };
@@ -869,13 +901,13 @@ export async function saveRegistrationStage1Action(input: {
       return { error: 'Temporary PIN must be 6 digits.' };
     }
     if (msg.includes('contact_pan_required')) {
-      return { error: 'Mobile No. (Aadhaar), E-mail, and PAN No. are required.' };
+      return { error: 'Phone Number (Aadhaar & FASTag), E-mail, and PAN No. are required.' };
     }
     if (msg.includes('nominee_required')) {
       return { error: 'Nominee Name and Relation are required.' };
     }
-    if (msg.includes('delivery_datetime_required') || msg.includes('invalid_delivery_date')) {
-      return { error: 'Select both Final Delivery Date and Delivery Time.' };
+    if (msg.includes('invalid_delivery_date')) {
+      return { error: 'Select a valid Likely Delivery Date.' };
     }
     return { error: safeError(res.error) };
   }
@@ -888,7 +920,7 @@ export async function saveRegistrationStage1Action(input: {
   revalidatePath(`/accounts/${input.bookingId}`);
   revalidatePath(`/finance/${input.bookingId}`);
   revalidatePath(`/insurance/${input.bookingId}`);
-  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice);
+  invalidateTags(CACHE_TAGS.queues.bookings, CACHE_TAGS.queues.salesManager, CACHE_TAGS.queues.backOffice, CACHE_TAGS.suggestions);
   return { message: 'Stage 1 Registration & Delivery Date saved. Proceed to Stage 2 Customer Ledger.' };
 }
 

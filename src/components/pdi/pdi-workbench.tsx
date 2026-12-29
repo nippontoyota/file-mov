@@ -68,8 +68,10 @@ export function PdiWorkbench({
   const carModel = s1?.model || data.model || '';
   const suffix = s1?.suffix || data.suffix_1 || '';
   const colour = s1?.colour || data.colour_1 || '';
-  const initialDeliveryDate =
+  const initialRawDeliveryDate =
     submission?.tl_confirmed_delivery_date || s1?.delivery_date || data.likely_delivery_date || '';
+  const initialDateMatch = /^(\d{4}-\d{2}-\d{2})/.exec(initialRawDeliveryDate.trim());
+  const initialDeliveryDate = initialDateMatch ? initialDateMatch[1] : '';
 
   const initialSavedStatus =
     prep?.pdi_status === 'passed' ||
@@ -78,15 +80,56 @@ export function PdiWorkbench({
       ? prep.pdi_status
       : '';
 
+  const initialSaved = Boolean(
+    prep?.pdi_completed_at ||
+      prep?.pdi_status === 'passed' ||
+      prep?.pdi_status === 'rework' ||
+      prep?.pdi_status === 'failed',
+  );
+
   const [status, setStatus] = useState<'passed' | 'rework' | 'failed' | ''>(initialSavedStatus);
   const [deliveryDate, setDeliveryDate] = useState(initialDeliveryDate);
   const [inspector, setInspector] = useState(prep?.pdi_inspector_name || '');
   const [notes, setNotes] = useState(prep?.pdi_notes || '');
 
+  const propInspector = prep?.pdi_inspector_name || '';
+  const propNotes = prep?.pdi_notes || '';
+  const serverPropKey = `${initialSaved}|${initialSavedStatus}|${initialDeliveryDate}|${propInspector}|${propNotes}`;
+  const [savedOverride, setSavedOverride] = useState<{
+    propKey: string;
+    snapshot: {
+      hasSaved: boolean;
+      status: 'passed' | 'rework' | 'failed' | '';
+      deliveryDate: string;
+      inspector: string;
+      notes: string;
+    };
+  } | null>(null);
+
+  const savedSnapshot =
+    savedOverride && savedOverride.propKey === serverPropKey
+      ? savedOverride.snapshot
+      : {
+          hasSaved: initialSaved,
+          status: initialSavedStatus,
+          deliveryDate: initialDeliveryDate,
+          inspector: propInspector,
+          notes: propNotes,
+        };
+
+  const isDirty =
+    status !== savedSnapshot.status ||
+    deliveryDate !== savedSnapshot.deliveryDate ||
+    inspector.trim() !== savedSnapshot.inspector.trim() ||
+    notes.trim() !== savedSnapshot.notes.trim();
+
+  const isSavedAndClean = savedSnapshot.hasSaved && !isDirty;
+
   const backHref = asParam ? `/pdi?as=${encodeURIComponent(asParam)}` : '/pdi';
 
   function handleSavePdi(e: React.FormEvent) {
     e.preventDefault();
+    if (isSavedAndClean) return;
     if (!status) {
       toast.error('Select the PDI Inspection Outcome.');
       return;
@@ -96,12 +139,14 @@ export function PdiWorkbench({
       return;
     }
     startTransition(async () => {
+      const trimmedInspector = inspector.trim();
+      const trimmedNotes = notes.trim();
       const res = await recordPdiInspectionAction({
         bookingId: booking.id,
         revision: booking.revision,
         status,
-        inspector: inspector.trim(),
-        notes,
+        inspector: trimmedInspector,
+        notes: trimmedNotes,
         likelyDeliveryDate: deliveryDate,
         asRole: asParam || 'pdi',
       });
@@ -109,26 +154,53 @@ export function PdiWorkbench({
         toast.error(res.error);
         return;
       }
+      setSavedOverride({
+        propKey: serverPropKey,
+        snapshot: {
+          hasSaved: true,
+          status,
+          deliveryDate,
+          inspector: trimmedInspector,
+          notes: trimmedNotes,
+        },
+      });
       toast.success(res.message || 'PDI inspection saved.');
       router.refresh();
     });
   }
 
+  const effectiveStatus = isSavedAndClean ? savedSnapshot.status : prep?.pdi_status;
   const pdiStatusLabel =
-    prep?.pdi_status === 'passed'
+    effectiveStatus === 'passed'
       ? 'Passed'
-      : prep?.pdi_status === 'rework'
+      : effectiveStatus === 'rework'
       ? 'Rework Required'
-      : prep?.pdi_status === 'failed'
+      : effectiveStatus === 'failed'
       ? 'Failed'
       : 'Pending Inspection';
 
   const statusBadgeClass =
-    prep?.pdi_status === 'passed'
+    effectiveStatus === 'passed'
       ? styles.badgePassed
-      : prep?.pdi_status === 'rework' || prep?.pdi_status === 'failed'
+      : effectiveStatus === 'rework' || effectiveStatus === 'failed'
       ? styles.badgeRework
       : styles.badgePending;
+
+  const savedButtonLabel =
+    savedSnapshot.status === 'passed'
+      ? 'PDI Passed · Saved ✓'
+      : savedSnapshot.status === 'rework'
+      ? 'Rework Required · Saved ✓'
+      : savedSnapshot.status === 'failed'
+      ? 'Failed Inspection · Saved ✓'
+      : 'PDI Inspection Saved ✓';
+
+  const savedButtonClass =
+    savedSnapshot.status === 'passed'
+      ? styles.saveBtnSavedPassed
+      : savedSnapshot.status === 'rework'
+      ? styles.saveBtnSavedRework
+      : styles.saveBtnSavedFailed;
 
   return (
     <div className={styles.pageWrap}>
@@ -202,13 +274,16 @@ export function PdiWorkbench({
             <div className={styles.factItem}>
               <span className={styles.kvLabel}>Likely Delivery Date</span>
               <span className={styles.kvValue}>
-                {deliveryDate
-                  ? new Date(deliveryDate).toLocaleDateString('en-IN', {
-                      day: '2-digit',
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                  : '—'}
+                {(() => {
+                  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((deliveryDate || '').trim());
+                  if (!m) return '—';
+                  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+                  return dt.toLocaleDateString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  });
+                })()}
               </span>
             </div>
           </div>
@@ -276,8 +351,29 @@ export function PdiWorkbench({
             </div>
 
             <div className={styles.footerRow}>
-              <button type="submit" disabled={isPending} className={styles.saveBtn}>
-                {isPending ? 'Saving PDI...' : 'Save PDI Inspection ✓'}
+              {isSavedAndClean ? (
+                <span className={styles.savedHint}>
+                  Synced to Back Office · Edit any field above to update
+                </span>
+              ) : (
+                <span />
+              )}
+              <button
+                type="submit"
+                disabled={isPending || isSavedAndClean}
+                className={
+                  isSavedAndClean ? `${styles.saveBtn} ${savedButtonClass}` : styles.saveBtn
+                }
+              >
+                {isPending
+                  ? savedSnapshot.hasSaved
+                    ? 'Updating PDI...'
+                    : 'Saving PDI...'
+                  : isSavedAndClean
+                  ? savedButtonLabel
+                  : savedSnapshot.hasSaved
+                  ? 'Update PDI Inspection ✓'
+                  : 'Save PDI Inspection ✓'}
               </button>
             </div>
           </form>

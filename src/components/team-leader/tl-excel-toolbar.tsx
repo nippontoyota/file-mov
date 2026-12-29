@@ -48,61 +48,61 @@ export function TlExcelToolbar({ feedPath, asParam }: TlExcelToolbarProps) {
 
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
         <a
           href={`/api/exports/tl-pipeline?format=xlsx${asParam ? `&as=${encodeURIComponent(asParam)}` : ''}`}
           style={{
-            height: '36px',
-            padding: '0 14px',
+            height: '34px',
+            padding: '0 12px',
             borderRadius: '7px',
-            border: '1px solid #cbd5e1',
+            border: '1px solid #e2e8f0',
             background: '#ffffff',
-            color: '#0f172a',
+            color: '#334155',
             fontSize: '12.5px',
-            fontWeight: 650,
+            fontWeight: 600,
             textDecoration: 'none',
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
+            gap: '5px',
           }}
         >
-          Export Excel (.xlsx)
+          Export .xlsx
         </a>
 
         <button
           type="button"
           onClick={() => setImportOpen(true)}
           style={{
-            height: '36px',
-            padding: '0 14px',
+            height: '34px',
+            padding: '0 12px',
             borderRadius: '7px',
-            border: '1px solid #cbd5e1',
+            border: '1px solid #e2e8f0',
             background: '#ffffff',
-            color: '#0f172a',
+            color: '#334155',
             fontSize: '12.5px',
-            fontWeight: 650,
+            fontWeight: 600,
             cursor: 'pointer',
           }}
         >
-          Import Excel (.xlsx / .csv)
+          Import
         </button>
 
         <button
           type="button"
           onClick={() => setLinkOpen(true)}
           style={{
-            height: '36px',
-            padding: '0 14px',
+            height: '34px',
+            padding: '0 12px',
             borderRadius: '7px',
-            border: '1px solid #15803d',
-            background: '#ecfdf5',
+            border: '1px solid #bbf7d0',
+            background: '#f0fdf4',
             color: '#15803d',
             fontSize: '12.5px',
             fontWeight: 650,
             cursor: 'pointer',
           }}
         >
-          Excel Live Auto-Link
+          Excel Link
         </button>
       </div>
 

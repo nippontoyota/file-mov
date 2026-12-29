@@ -31,6 +31,8 @@ const aliasMap: Record<string, string> = {
   finance: "fin@test.com",
   "finance@test.com": "fin@test.com",
   cashier: "cashier@test.com",
+  ax: "accessories@test.com",
+  "ax@test.com": "accessories@test.com",
   accs: "accessories@test.com",
   accessories: "accessories@test.com",
   sec: "security@test.com",

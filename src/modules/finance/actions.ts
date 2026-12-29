@@ -357,7 +357,7 @@ export async function saveFinanceDealType(input: {
     id: data || input.bookingId,
     message:
       input.financeType === 'in_house'
-        ? 'Classified as In-House Finance (Ideal).'
+        ? 'Classified as In-House Finance.'
         : input.financeType === 'cash'
         ? 'Saved Cash Purchase classification & reason.'
         : `Saved Outer Finance (${cleanBank}) conversion details.`,

@@ -7,6 +7,7 @@ import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { ActionForm } from '@/components/action-form';
 import { toast } from '@/components/toast';
 import {
+  completeTempRegistrationAction,
   saveBoVahanApplicationAction,
   uploadBoStatutoryDocAction,
   verifyBoVahanAndSendRoadTaxAction,
@@ -150,6 +151,7 @@ export function BoVahanApplicationPane({
   vehicleInvoiceDoc,
   fastagDoc,
   roadTaxDoc,
+  tempCertDoc,
   form20Doc,
   form21Doc,
   form22Doc,
@@ -158,6 +160,8 @@ export function BoVahanApplicationPane({
   stage2ExShowroom,
   stage2TotalA,
   registrationType = 'permanent',
+  regCompletedAt,
+  regCompletionMode,
   rtoRegistrationNo,
   rtoRegistrationDate,
   rtoLocation,
@@ -190,6 +194,7 @@ export function BoVahanApplicationPane({
   vehicleInvoiceDoc?: DocRef | null;
   fastagDoc?: DocRef | null;
   roadTaxDoc?: DocRef | null;
+  tempCertDoc?: DocRef | null;
   form20Doc?: DocRef | null;
   form21Doc?: DocRef | null;
   form22Doc?: DocRef | null;
@@ -198,6 +203,8 @@ export function BoVahanApplicationPane({
   stage2ExShowroom?: number | string | null;
   stage2TotalA?: number | string | null;
   registrationType?: 'temporary' | 'permanent';
+  regCompletedAt?: string | null;
+  regCompletionMode?: string | null;
   rtoRegistrationNo?: string | null;
   rtoRegistrationDate?: string | null;
   rtoLocation?: string | null;
@@ -215,6 +222,9 @@ export function BoVahanApplicationPane({
   const [uploadingKind, setUploadingKind] = useState<BoStatutoryDocKind | null>(null);
   const saleLetterInputRef = useRef<HTMLInputElement | null>(null);
   const disclaimerInputRef = useRef<HTMLInputElement | null>(null);
+  const tempCertInputRef = useRef<HTMLInputElement | null>(null);
+  const [selectedTempCertFile, setSelectedTempCertFile] = useState<File | null>(null);
+  const [tempRegNoInput, setTempRegNoInput] = useState(rtoRegistrationNo || '');
   const [appNoInput, setAppNoInput] = useState(vahanAppNo || '');
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
   const [vahanDocsChecked, setVahanDocsChecked] = useState(Boolean(vahanDocsVerifiedAt || roadTaxDispatchedAt));
@@ -232,6 +242,7 @@ export function BoVahanApplicationPane({
   const verifiedTotalDisplay = inr(accountsRecord?.total_invoice_amount ?? stage2TotalA);
   const isTemporaryReg = registrationType === 'temporary';
   const hasPermanentPlate = Boolean(rtoRegistrationNo && rtoRegistrationNo.trim());
+  const isTempRegDone = isTemporaryReg && Boolean(regCompletedAt || regCompletionMode === 'temporary');
   const todayIso = new Date().toISOString().split('T')[0];
 
   useEffect(() => {
@@ -246,13 +257,15 @@ export function BoVahanApplicationPane({
   const isVahanAppSaved = Boolean(vahanAppNo && vahanAppNo.trim());
   const isReadyForAccounts = Boolean(isInsuranceReturned && isVahanAppSaved);
 
+  const needsTempCertUpload = Boolean(roadTaxReceiptNo && isTemporaryReg && !isTempRegDone);
   const needsPlateAllocation = Boolean(roadTaxReceiptNo && !isTemporaryReg && !hasPermanentPlate);
+  const needsFinalRegCompletion = needsTempCertUpload || needsPlateAllocation;
   const needsVahanRoadTaxVerify = Boolean(accountsReturnedAt && !isVahanDocsVerified);
   const needsVahanAndDocsEntry = Boolean(isInsuranceReturned && (!isVahanAppSaved || !isAccountsDispatched));
 
   function computePriorityOpenSet(): Record<SectionKey, boolean> {
     return {
-      plate: needsPlateAllocation,
+      plate: needsFinalRegCompletion,
       vahan_verify: needsVahanRoadTaxVerify,
       handoff: needsVahanAndDocsEntry,
       docs: needsVahanAndDocsEntry || needsVahanRoadTaxVerify,
@@ -261,7 +274,7 @@ export function BoVahanApplicationPane({
     };
   }
 
-  const prioritySignature = `${needsPlateAllocation}-${needsVahanRoadTaxVerify}-${needsVahanAndDocsEntry}-${Boolean(vahanAppNo)}`;
+  const prioritySignature = `${needsFinalRegCompletion}-${isTempRegDone}-${needsVahanRoadTaxVerify}-${needsVahanAndDocsEntry}-${Boolean(vahanAppNo)}`;
   const [prevSig, setPrevSig] = useState(prioritySignature);
   const [openSections, setOpenSections] = useState<Record<SectionKey, boolean>>(computePriorityOpenSet);
 
@@ -442,11 +455,45 @@ export function BoVahanApplicationPane({
     vahanAckDoc,
     vehicleInvoiceDoc,
     fastagDoc,
+    tempCertDoc,
     form20Doc,
     form21Doc,
     form22Doc,
     form34Doc,
   ].filter(Boolean).length;
+
+  function handleCompleteTempRegistration(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (isPending) return;
+    if (!selectedTempCertFile && !tempCertDoc?.id) {
+      toast.error('Upload the Temporary Registration Certificate (PDF, JPEG, or PNG) first.');
+      return;
+    }
+
+    const fd = new FormData();
+    fd.set('operation', operationId);
+    fd.set('booking', bookingId);
+    fd.set('revision', String(revision));
+    fd.set('as_role', asRole);
+    fd.set('temp_reg_no', tempRegNoInput.trim());
+    if (selectedTempCertFile) {
+      fd.set('temp_cert_file', selectedTempCertFile);
+    } else if (tempCertDoc?.id) {
+      fd.set('temp_cert_doc_id', tempCertDoc.id);
+    }
+
+    startTransition(async () => {
+      const res = await completeTempRegistrationAction(fd);
+      if (res.error) {
+        toast.error(res.error);
+        return;
+      }
+      setSelectedTempCertFile(null);
+      setOperationId(crypto.randomUUID());
+      toast.success(res.message || 'Temporary Registration completed.');
+      router.refresh();
+    });
+  }
 
   const sectionItems: Array<{
     key: SectionKey;
@@ -456,50 +503,182 @@ export function BoVahanApplicationPane({
   }> = [
     {
       key: 'plate',
-      visible: Boolean(roadTaxReceiptNo || hasPermanentPlate),
-      priority: needsPlateAllocation ? 1 : 6,
+      visible: Boolean(roadTaxReceiptNo || hasPermanentPlate || isTempRegDone),
+      priority: needsFinalRegCompletion ? 1 : 6,
       render: () => (
         <AccordionSection
           key="plate"
           title={
             isTemporaryReg
-              ? 'Temporary Registration'
+              ? isTempRegDone
+                ? 'Temporary Registration · Completed'
+                : 'Upload Temporary Registration Certificate'
               : hasPermanentPlate
               ? `Permanent Registration · ${rtoRegistrationNo}`
               : 'Allocate Permanent Vehicle Number Plate'
           }
           summary={
             isTemporaryReg
-              ? `Completed · Road Tax #${roadTaxReceiptNo}${roadTaxAmountDisplay ? ` (${roadTaxAmountDisplay})` : ''}`
+              ? isTempRegDone
+                ? `Completed${rtoRegistrationNo ? ` · ${rtoRegistrationNo}` : ''} · Road Tax #${roadTaxReceiptNo}${roadTaxAmountDisplay ? ` (${roadTaxAmountDisplay})` : ''}`
+                : `Road Tax #${roadTaxReceiptNo} paid · Upload Temporary Registration Certificate`
               : hasPermanentPlate
               ? `${rtoRegistrationNo} · Road Tax #${roadTaxReceiptNo}`
               : `Road Tax #${roadTaxReceiptNo} paid · Waiting for plate allocation`
           }
-          badgeLabel={isTemporaryReg || hasPermanentPlate ? 'Completed ✓' : 'Action Needed'}
-          tone={isTemporaryReg || hasPermanentPlate ? 'done' : 'priority'}
+          badgeLabel={isTempRegDone || (!isTemporaryReg && hasPermanentPlate) ? 'Completed ✓' : 'Action Needed'}
+          tone={isTempRegDone || (!isTemporaryReg && hasPermanentPlate) ? 'done' : 'priority'}
           isOpen={openSections.plate}
           onToggle={() => toggleSection('plate')}
         >
           {isTemporaryReg ? (
-            <div className={styles.statusBannerDone}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <strong>Temporary Registration Completed ✓</strong>
-                <span className={styles.vahanPill}>Road Tax #{roadTaxReceiptNo}</span>
-                <span style={{ fontSize: 12, color: '#047857' }}>
-                  {roadTaxAmountDisplay ? `${roadTaxAmountDisplay} · ` : ''}
-                  {roadTaxPaidDate ? `Paid ${roadTaxPaidDate} · ` : ''}
-                  Surfaced to SM morning view.
-                </span>
+            isTempRegDone ? (
+              <div className={styles.statusBannerDone}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <strong>Temporary Registration Completed ✓</strong>
+                  {rtoRegistrationNo && (
+                    <span className={styles.vahanPill}>{rtoRegistrationNo}</span>
+                  )}
+                  <span className={styles.vahanPill}>Road Tax #{roadTaxReceiptNo}</span>
+                  <span style={{ fontSize: 12, color: '#047857' }}>
+                    {roadTaxAmountDisplay ? `${roadTaxAmountDisplay} · ` : ''}
+                    {roadTaxPaidDate ? `Paid ${roadTaxPaidDate} · ` : ''}
+                    Surfaced to SM morning view.
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {tempCertDoc && (
+                    <DocumentPreviewModal
+                      documentId={tempCertDoc.id}
+                      label={`Temp Certificate${tempCertDoc.version ? ` v${tempCertDoc.version}` : ''}`}
+                      title="Temporary Registration Certificate"
+                      subtitle={rtoRegistrationNo || `Road Tax #${roadTaxReceiptNo}`}
+                    />
+                  )}
+                  {roadTaxDoc && (
+                    <DocumentPreviewModal
+                      documentId={roadTaxDoc.id}
+                      label={`Road Tax Receipt${roadTaxDoc.version ? ` v${roadTaxDoc.version}` : ''}`}
+                      title="Kerala e-Treasury Road Tax Receipt"
+                      subtitle={roadTaxReceiptNo}
+                    />
+                  )}
+                </div>
               </div>
-              {roadTaxDoc && (
-                <DocumentPreviewModal
-                  documentId={roadTaxDoc.id}
-                  label={`Road Tax Receipt${roadTaxDoc.version ? ` v${roadTaxDoc.version}` : ''}`}
-                  title="Kerala e-Treasury Road Tax Receipt"
-                  subtitle={roadTaxReceiptNo}
-                />
-              )}
-            </div>
+            ) : (
+              <section
+                className={styles.vahanSaveCard}
+                style={{ borderColor: '#fcd34d', background: '#fffbeb' }}
+                aria-label="Upload Temporary Registration Certificate"
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <strong style={{ fontSize: 14.5, color: '#92400e' }}>
+                      Temporary Registration Waiting · Upload Certificate to Complete
+                    </strong>
+                    <div style={{ fontSize: 12, color: '#78350f', marginTop: 2 }}>
+                      Road Tax #{roadTaxReceiptNo}{roadTaxAmountDisplay ? ` (${roadTaxAmountDisplay})` : ''} paid{roadTaxPaidDate ? ` on ${roadTaxPaidDate}` : ''}. Upload the Temporary Registration Certificate (PDF, JPEG, or PNG) before Temporary Registration is considered complete.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {tempCertDoc && (
+                      <DocumentPreviewModal
+                        documentId={tempCertDoc.id}
+                        label={`Attached Cert${tempCertDoc.version ? ` v${tempCertDoc.version}` : ''}`}
+                        title="Temporary Registration Certificate"
+                        subtitle={tempCertDoc.filename || roadTaxReceiptNo}
+                      />
+                    )}
+                    {roadTaxDoc && (
+                      <DocumentPreviewModal
+                        documentId={roadTaxDoc.id}
+                        label={`Road Tax Receipt${roadTaxDoc.version ? ` v${roadTaxDoc.version}` : ''}`}
+                        title="Kerala e-Treasury Road Tax Receipt"
+                        subtitle={roadTaxReceiptNo}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <form onSubmit={handleCompleteTempRegistration} style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, width: '100%' }}>
+                    <div className={styles.fieldCol}>
+                      <span className={styles.fieldLabel}>Temporary Registration Certificate (PDF / JPEG / PNG) *</span>
+                      <input
+                        ref={tempCertInputRef}
+                        type="file"
+                        accept="application/pdf,image/jpeg,image/png"
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          setSelectedTempCertFile(file);
+                        }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={styles.copyBtn}
+                          style={{
+                            padding: '8px 14px',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            borderColor: selectedTempCertFile || tempCertDoc ? '#059669' : '#d97706',
+                            background: selectedTempCertFile || tempCertDoc ? '#ecfdf5' : '#ffffff',
+                            color: selectedTempCertFile || tempCertDoc ? '#047857' : '#92400e',
+                          }}
+                          disabled={isPending}
+                          onClick={() => tempCertInputRef.current?.click()}
+                        >
+                          {selectedTempCertFile
+                            ? `Selected: ${selectedTempCertFile.name}`
+                            : tempCertDoc
+                            ? `Replace Certificate (${tempCertDoc.filename || 'Attached'})`
+                            : 'Choose Certificate File *'}
+                        </button>
+                        {selectedTempCertFile && (
+                          <button
+                            type="button"
+                            className={styles.copyBtn}
+                            disabled={isPending}
+                            onClick={() => {
+                              setSelectedTempCertFile(null);
+                              if (tempCertInputRef.current) tempCertInputRef.current.value = '';
+                            }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <label className={styles.fieldCol}>
+                      <span className={styles.fieldLabel}>Temp Reg / Permit No. (Optional)</span>
+                      <input
+                        name="temp_reg_no"
+                        value={tempRegNoInput}
+                        onChange={(e) => setTempRegNoInput(e.target.value.toUpperCase())}
+                        placeholder="e.g. KL-07-TMP-2026-101"
+                        className={styles.vahanInput}
+                      />
+                    </label>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                    <button
+                      type="submit"
+                      className={styles.vahanSaveBtn}
+                      disabled={isPending || (!selectedTempCertFile && !tempCertDoc?.id)}
+                      style={{
+                        opacity: isPending || (!selectedTempCertFile && !tempCertDoc?.id) ? 0.55 : 1,
+                        cursor: isPending || (!selectedTempCertFile && !tempCertDoc?.id) ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {isPending ? 'Uploading & Completing...' : 'Upload Certificate & Complete Temp Reg ✓'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )
           ) : hasPermanentPlate ? (
             <div className={styles.statusBannerDone}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>

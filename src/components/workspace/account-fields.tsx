@@ -23,7 +23,7 @@ export function AccountFields({ branches, teams }: { branches: Branch[]; teams: 
   return <div ref={fields}>
     <label>Display name<input name="name" required maxLength={100} autoComplete="off" /></label>
     <label>Email<input name="email" type="email" required maxLength={254} autoComplete="off" /></label>
-    <label>WhatsApp number (optional · for SO DoubleTick alerts)<input name="whatsapp_number" type="tel" maxLength={24} placeholder="e.g. +919847013013" autoComplete="off" /></label>
+    <label>WhatsApp number (optional)<input name="whatsapp_number" type="tel" maxLength={24} placeholder="e.g. +919847013013" autoComplete="off" /></label>
     <label htmlFor="staff-password">Initial password</label>
     <div className={styles.passwordControl}>
       <input id="staff-password" name="password" type={visible ? "text" : "password"} required minLength={6} maxLength={6} pattern="\S{6}" autoComplete="new-password" aria-describedby="password-hint" />

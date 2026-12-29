@@ -1,4 +1,5 @@
 import type { BookingData } from '@/modules/bookings/fields';
+import { formatHypothecation, parseHypothecation } from '@/lib/bank-branch-format';
 import {
   formatDiscountSummary,
   normalizeDiscountItems,
@@ -10,9 +11,17 @@ export interface RegistrationStage1Data {
   customer_name: string;
   relation_designation: string;
   rto_name: string;
+  perm_addr_1?: string;
+  perm_addr_2?: string;
+  perm_addr_3?: string;
+  perm_addr_4?: string;
   permanent_address: string;
   permanent_pin: string;
   temporary_same_as_permanent: boolean;
+  temp_addr_1?: string;
+  temp_addr_2?: string;
+  temp_addr_3?: string;
+  temp_addr_4?: string;
   temporary_address: string;
   temporary_pin: string;
   model: string;
@@ -21,9 +30,12 @@ export interface RegistrationStage1Data {
   mobile_aadhaar: string;
   mobile_fastag: string;
   email: string;
+  aadhaar_no: string;
   pan_no: string;
   finance_source: 'dlr_dsa' | 'customer';
   hypothecation: string;
+  hypothecation_bank?: string;
+  hypothecation_branch?: string;
   insurance_provider: 'nippon' | 'direct';
   insurance_usage: 'private' | 'taxi';
   insurance_ncb: 'yes' | 'no';
@@ -38,6 +50,7 @@ export interface RegistrationStage1Data {
   discount_details: string;
   ctdms_invoice_no?: string;
   customer_photo_document_id?: string | null;
+  driving_licence_document_id?: string | null;
 }
 
 export interface ComplimentaryLineItem {
@@ -72,22 +85,83 @@ export interface RegistrationStage2Data {
 }
 
 export const KERALA_RTO_OPTIONS = [
-  'ERNAKULAM',
-  'ALUVA',
-  'MUVATTUPUZHA',
-  'PERUMBAVOOR',
-  'NORTH PARAVUR',
-  'MATTANCHERRY',
-  'TRIPUNITHURA',
-  'ANGAMALY',
-  'KOTHAMANGALAM',
-  'THRISSUR',
-  'KOTTAYAM',
-  'IDUKKI',
-  'ALAPPUZHA',
-  'THIRUVANANTHAPURAM',
-  'KOZHIKODE',
+  'KL-07 Ernakulam',
+  'KL-41 Aluva',
+  'KL-17 Muvattupuzha',
+  'KL-40 Perumbavoor',
+  'KL-42 North Paravur',
+  'KL-43 Mattancherry',
+  'KL-39 Tripunithura',
+  'KL-63 Angamaly',
+  'KL-44 Kothamangalam',
+  'KL-38 Thodupuzha',
+  'KL-06 Idukki',
+  'KL-08 Thrissur',
+  'KL-45 Irinjalakuda',
+  'KL-46 Chavakkad',
+  'KL-47 Kodungallur',
+  'KL-64 Chalakudy',
+  'KL-05 Kottayam',
+  'KL-33 Changanassery',
+  'KL-34 Kanjirappally',
+  'KL-35 Pala',
+  'KL-36 Vaikom',
+  'KL-04 Alappuzha',
+  'KL-32 Cherthala',
+  'KL-29 Kayamkulam',
+  'KL-30 Chengannur',
+  'KL-01 Thiruvananthapuram',
+  'KL-02 Kollam',
+  'KL-03 Pathanamthitta',
+  'KL-09 Palakkad',
+  'KL-10 Malappuram',
+  'KL-11 Kozhikode',
+  'KL-12 Wayanad',
+  'KL-13 Kannur',
+  'KL-14 Kasaragod',
 ] as const;
+
+export function splitAddressInto4Lines(
+  full?: string | null,
+  explicit?: readonly [string?, string?, string?, string?],
+): [string, string, string, string] {
+  const e1 = (explicit?.[0] || '').trim();
+  const e2 = (explicit?.[1] || '').trim();
+  const e3 = (explicit?.[2] || '').trim();
+  const e4 = (explicit?.[3] || '').trim();
+  if (e1 || e2 || e3 || e4) {
+    return [e1, e2, e3, e4];
+  }
+  const raw = (full || '').trim();
+  if (!raw) return ['', '', '', ''];
+  const parts = raw
+    .split(/\r?\n|,/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 4) {
+    return [parts[0] || '', parts[1] || '', parts[2] || '', parts[3] || ''];
+  }
+  return [parts[0], parts[1], parts[2], parts.slice(3).join(', ')];
+}
+
+export function join4AddressLines(lines: readonly string[]): string {
+  return lines
+    .map((l) => (l || '').trim())
+    .filter(Boolean)
+    .join(', ');
+}
+
+export function normalizeKeralaRto(raw?: string | null): string {
+  const clean = (raw || '').trim();
+  if (!clean) return 'KL-07 Ernakulam';
+  const upper = clean.toUpperCase();
+  const matched = KERALA_RTO_OPTIONS.find((opt) => {
+    const optUpper = opt.toUpperCase();
+    const namePart = optUpper.replace(/^KL-\d+\s+/, '');
+    return optUpper === upper || namePart === upper;
+  });
+  return matched || clean;
+}
 
 export const DELIVERY_TIME_SLOTS = [
   '09:30 AM',
@@ -135,6 +209,7 @@ export function buildDefaultStage1(params: {
   savedStage1?: Partial<RegistrationStage1Data> | null;
   ctdmsInvoiceNo?: string | null;
   customerPhotoDocId?: string | null;
+  drivingLicenceDocId?: string | null;
   approvedDiscount?: number | string | null;
   proposedDiscount?: number | string | null;
   submissionDiscountItems?: unknown;
@@ -148,6 +223,7 @@ export function buildDefaultStage1(params: {
     savedStage1,
     ctdmsInvoiceNo,
     customerPhotoDocId,
+    drivingLicenceDocId,
     approvedDiscount,
     proposedDiscount,
     submissionDiscountItems,
@@ -168,6 +244,15 @@ export function buildDefaultStage1(params: {
     if (financeType === 'cash') defaultHypo = 'CASH PURCHASE';
     else if (financeType === 'outer' && outerFinanceBank) defaultHypo = outerFinanceBank;
   }
+  const parsedBankBranch = parseHypothecation(
+    defaultHypo,
+    savedStage1?.hypothecation_bank || (financeType === 'cash' ? 'CASH PURCHASE' : d.financier_name || outerFinanceBank || ''),
+    savedStage1?.hypothecation_branch || d.financier_branch || '',
+  );
+  const formattedHypo =
+    savedStage1?.hypothecation?.trim() ||
+    formatHypothecation(parsedBankBranch.bank, parsedBankBranch.branch) ||
+    defaultHypo;
 
   const fallbackDiscountScalar = pickPositiveDiscountScalar(
     approvedDiscount,
@@ -189,24 +274,53 @@ export function buildDefaultStage1(params: {
       ? `Rs. ${fallbackDiscountScalar.toLocaleString('en-IN')}`
       : '');
 
+  const permLines = splitAddressInto4Lines(permAddress, [
+    savedStage1?.perm_addr_1,
+    savedStage1?.perm_addr_2,
+    savedStage1?.perm_addr_3,
+    savedStage1?.perm_addr_4,
+  ]);
+  const joinedPermAddr = join4AddressLines(permLines) || permAddress;
+  const rawTempAddr = savedStage1?.temporary_address || (tempSame ? joinedPermAddr : '');
+  const tempLines = tempSame
+    ? permLines
+    : splitAddressInto4Lines(rawTempAddr, [
+        savedStage1?.temp_addr_1,
+        savedStage1?.temp_addr_2,
+        savedStage1?.temp_addr_3,
+        savedStage1?.temp_addr_4,
+      ]);
+  const joinedTempAddr = join4AddressLines(tempLines) || rawTempAddr;
+  const unifiedMobile = savedStage1?.mobile_aadhaar || savedStage1?.mobile_fastag || d.mobile || '';
   return {
     customer_name: savedStage1?.customer_name || d.registration_name || d.customer_name || '',
     relation_designation: savedStage1?.relation_designation || '',
-    rto_name: savedStage1?.rto_name || 'ERNAKULAM',
-    permanent_address: permAddress,
+    rto_name: normalizeKeralaRto(savedStage1?.rto_name),
+    perm_addr_1: permLines[0],
+    perm_addr_2: permLines[1],
+    perm_addr_3: permLines[2],
+    perm_addr_4: permLines[3],
+    permanent_address: joinedPermAddr,
     permanent_pin: permPin,
     temporary_same_as_permanent: tempSame,
-    temporary_address: savedStage1?.temporary_address || (tempSame ? permAddress : ''),
-    temporary_pin: savedStage1?.temporary_pin || (tempSame ? permPin : ''),
+    temp_addr_1: tempLines[0],
+    temp_addr_2: tempLines[1],
+    temp_addr_3: tempLines[2],
+    temp_addr_4: tempLines[3],
+    temporary_address: joinedTempAddr,
+    temporary_pin: tempSame ? permPin : savedStage1?.temporary_pin || '',
     model: savedStage1?.model || d.registration_model || d.model || '',
     suffix: savedStage1?.suffix || d.registration_suffix || d.suffix_1 || '',
     colour: savedStage1?.colour || d.registration_colour || d.colour_1 || '',
-    mobile_aadhaar: savedStage1?.mobile_aadhaar || d.mobile || '',
-    mobile_fastag: savedStage1?.mobile_fastag || d.mobile || '',
+    mobile_aadhaar: unifiedMobile,
+    mobile_fastag: unifiedMobile,
     email: savedStage1?.email || d.email || '',
+    aadhaar_no: savedStage1?.aadhaar_no || '',
     pan_no: savedStage1?.pan_no || '',
     finance_source: defaultFinSource,
-    hypothecation: defaultHypo,
+    hypothecation: formattedHypo,
+    hypothecation_bank: parsedBankBranch.bank,
+    hypothecation_branch: parsedBankBranch.branch,
     insurance_provider: savedStage1?.insurance_provider === 'direct' ? 'direct' : 'nippon',
     insurance_usage: savedStage1?.insurance_usage === 'taxi' ? 'taxi' : 'private',
     insurance_ncb: savedStage1?.insurance_ncb === 'yes' ? 'yes' : 'no',
@@ -217,9 +331,10 @@ export function buildDefaultStage1(params: {
     nominee_age: savedStage1?.nominee_age || '',
     nominee_relation: savedStage1?.nominee_relation || d.nominee_relation || '',
     delivery_date: savedStage1?.delivery_date || tlConfirmedDeliveryDate || d.likely_delivery_date || '',
-    delivery_time: savedStage1?.delivery_time || '11:00 AM',
+    delivery_time: savedStage1?.delivery_time || '',
     discount_details: defaultDiscountDetails,
     customer_photo_document_id: savedStage1?.customer_photo_document_id || customerPhotoDocId || null,
+    driving_licence_document_id: savedStage1?.driving_licence_document_id || drivingLicenceDocId || null,
     ctdms_invoice_no: savedStage1?.ctdms_invoice_no || ctdmsInvoiceNo || '',
   };
 }
@@ -329,13 +444,15 @@ export function getMissingRegistrationApprovalFields(params: {
   hasAadhaar: boolean;
   hasPan: boolean;
   hasCustomerPhoto: boolean;
+  hasDrivingLicence?: boolean;
 }): string[] {
-  const { stage1: s1, stage2: s2, hasAadhaar, hasPan, hasCustomerPhoto } = params;
+  const { stage1: s1, stage2: s2, hasAadhaar, hasPan, hasCustomerPhoto, hasDrivingLicence = true } = params;
   const missing: string[] = [];
 
+  if (!hasCustomerPhoto) missing.push('Customer Photo');
   if (!hasAadhaar) missing.push('Aadhaar Card');
   if (!hasPan) missing.push('PAN Card');
-  if (!hasCustomerPhoto) missing.push('Customer Photo');
+  if (!hasDrivingLicence) missing.push('Driving Licence Copy');
 
   if (!s1.customer_name.trim()) missing.push('Customer Name');
   if (!s1.relation_designation.trim()) missing.push('S/o - D/o - W/o - Designation');
@@ -346,22 +463,23 @@ export function getMissingRegistrationApprovalFields(params: {
   const tempPin = s1.temporary_same_as_permanent ? s1.permanent_pin : s1.temporary_pin;
   if (!tempAddr.trim()) missing.push('Temporary Address');
   if (!/^\d{6}$/.test(tempPin.trim())) missing.push('Temporary PIN');
-  if (!s1.model.trim()) missing.push('Model');
-  if (!s1.suffix.trim()) missing.push('Suffix');
-  if (!s1.colour.trim()) missing.push('Colour');
-  if (!s1.mobile_aadhaar.trim()) missing.push('Mobile No. (Aadhaar)');
-  if (!s1.mobile_fastag.trim()) missing.push('Mobile No. (FASTag)');
+  if (!s1.mobile_aadhaar.trim()) missing.push('Phone Number (Aadhaar & FASTag)');
   if (!s1.email.trim()) missing.push('E-mail');
+  if (!s1.aadhaar_no.trim()) missing.push('Aadhaar Number');
   if (!s1.pan_no.trim()) missing.push('PAN No.');
+  if (!s1.driving_licence_no.trim()) missing.push('Driving Licence No.');
   if (!s1.hypothecation.trim()) missing.push('Hypothecation');
   if (s1.insurance_ncb === 'yes' && !s1.insurance_ncb_pct.trim()) missing.push('NCB %');
-  if (!s1.driving_licence_no.trim()) missing.push('Driving Licence No.');
   if (!s1.nominee_name.trim()) missing.push('Nominee Name');
   if (!s1.nominee_age.trim()) missing.push('Nominee Age');
   if (!s1.nominee_relation.trim()) missing.push('Nominee Relation');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s1.delivery_date.trim())) missing.push('Delivery Date');
-  if (!s1.delivery_time.trim()) missing.push('Delivery Time');
+  if (s1.delivery_date.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(s1.delivery_date.trim())) {
+    missing.push('Delivery Date');
+  }
   if (!s1.discount_details.trim()) missing.push('Discount Details');
+  if (!s1.model.trim()) missing.push('Model');
+  if (!s1.suffix.trim()) missing.push('Suffix');
+  if (!s1.colour.trim()) missing.push('Colour');
 
   if ((Number(s2.ex_showroom) || 0) <= 0) missing.push('Ex-Showroom Price');
   if (s1.insurance_provider === 'nippon' && (Number(s2.insurance) || 0) <= 0) {

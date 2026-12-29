@@ -412,7 +412,7 @@ export function FinanceFileDesk({
               notes={submission?.tl_special_request_notes}
             />
             {financeLedger?.finance_type === 'in_house' && (
-              <span className={`${styles.pill} ${styles.pillGreen}`}>In-House Finance · Ideal</span>
+              <span className={`${styles.pill} ${styles.pillGreen}`}>In-House Finance</span>
             )}
             {financeLedger?.finance_type === 'cash' && (
               <span className={`${styles.pill} ${styles.pillAmber}`}>Cash Purchase</span>

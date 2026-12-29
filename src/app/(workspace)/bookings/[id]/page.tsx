@@ -47,8 +47,6 @@ import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import { VersionHistoryModal } from '@/components/bookings/version-history-modal';
 import { AdvancePaymentSection } from '@/components/bookings/advance-payment-section';
 import { SendToTLConfirm } from '@/components/bookings/send-to-tl-confirm';
-import { retrySoWhatsappAction } from '@/modules/notifications/actions';
-import { SO_WHATSAPP_STAGE_META } from '@/modules/notifications/templates';
 import { BookingSummaryCard } from '@/components/bookings/booking-summary-card';
 import { ChangeVehicleModal } from '@/components/bookings/change-vehicle-modal';
 import { HierarchicalPaymentTracker } from '@/components/bookings/hierarchical-payment-tracker';
@@ -111,7 +109,6 @@ export default async function Booking({
     payResult,
     returnAuditResult,
     vehicleChangesResult,
-    soWhatsappResult,
   ] = await Promise.all([
     session.client
       .from('bookings')
@@ -150,11 +147,6 @@ export default async function Booking({
       .eq('booking_id', id)
       .order('created_at', { ascending: false })
       .limit(5),
-    session.client
-      .from('so_whatsapp_notifications')
-      .select('id,stage,so_name,recipient_phone,message_preview,status,provider_message_id,error_message,sent_at,created_at')
-      .eq('booking_id', id)
-      .order('created_at', { ascending: true }),
   ]);
 
   if (result.error) throw new Error('Booking file unavailable');
@@ -200,6 +192,7 @@ export default async function Booking({
       .values(),
   );
   const customerPhotoDoc = docs.data?.find(d => d.kind === 'customer_photo' && d.status === 'ready') ?? null;
+  const dlDoc = docs.data?.find(d => d.kind === 'driving_licence' && d.status === 'ready') ?? null;
   const validDraftAadhaar = b.state === 'draft' ? ownerSnapshotMatches(aadhaarDoc) : Boolean(aadhaarDoc);
   const validDraftPan = b.state === 'draft' ? ownerSnapshotMatches(panDoc) : Boolean(panDoc);
   const vahanAckDoc = docs.data?.find(d => d.kind === 'vahan_ack' && d.status === 'ready');
@@ -210,6 +203,7 @@ export default async function Booking({
   const roadTaxDoc = docs.data?.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
   const accessoriesBillDoc = docs.data?.find(d => d.kind === 'accessories_bill' && d.status === 'ready');
   const rtoRcDoc = docs.data?.find(d => d.kind === 'rto_rc_copy' && d.status === 'ready');
+  const tempCertDoc = docs.data?.find(d => d.kind === 'temp_registration_certificate' && d.status === 'ready');
   const gatePassDoc = docs.data?.find(d => d.kind === 'gate_pass' && d.status === 'ready');
   const deliveryDoc = docs.data?.find(d => d.kind === 'delivery_acknowledgment' && d.status === 'ready');
 
@@ -222,7 +216,6 @@ export default async function Booking({
   const verifiedLoanPayments = loanPayments.filter(
     p => p.status === 'verified' && Boolean(p.receipt_document_id),
   );
-  const hasPendingLoanDo = loanPayments.length > verifiedLoanPayments.length;
   const chunkPayments = payments.filter(p => p.payment_type === 'balance_payment' || p.payment_type === 'margin_money');
   const postAdvancePayments = [...verifiedLoanPayments, ...chunkPayments];
   const hasVerifiedPostAdvance = postAdvancePayments.some(
@@ -247,7 +240,7 @@ export default async function Booking({
   const isInsurance = asParam === 'ins' || asParam === 'insurance' || session.memberships.some(m => m.role === 'Insurance');
   const isAccounts = asParam === 'acc' || asParam === 'accounts' || session.memberships.some(m => m.role === 'Accounts');
   const isCashier = asParam === 'cashier' || session.memberships.some(m => m.role === 'Cashier');
-  const isAccessories = asParam === 'accessories' || asParam === 'accs' || session.memberships.some(m => m.role === 'Accessories');
+  const isAccessories = asParam === 'accessories' || asParam === 'accs' || asParam === 'ax' || session.memberships.some(m => m.role === 'Accessories');
   const isSecurity = asParam === 'security' || asParam === 'sec' || session.memberships.some(m => m.role === 'Security');
   const isFinance = asParam === 'fin' || session.memberships.some(m => m.role === 'Finance');
   const isAdmin = asParam === 'admin' || session.memberships.some(m => m.role === 'Admin');
@@ -269,6 +262,7 @@ export default async function Booking({
     tlConfirmedDeliveryDate: submission.data?.tl_confirmed_delivery_date,
     savedStage1: savedRegS1,
     customerPhotoDocId: customerPhotoDoc?.id || null,
+    drivingLicenceDocId: dlDoc?.id || null,
     approvedDiscount: submission.data?.approved_discount,
     proposedDiscount: submission.data?.proposed_discount,
     submissionDiscountItems: submission.data?.discount_items,
@@ -303,7 +297,7 @@ export default async function Booking({
     asParam === 'ins' || asParam === 'insurance' ? 'Insurance' :
     asParam === 'acc' || asParam === 'accounts' ? 'Accounts' :
     asParam === 'cashier' ? 'Cashier' :
-    asParam === 'accessories' || asParam === 'accs' ? 'Accessories' :
+    asParam === 'accessories' || asParam === 'accs' || asParam === 'ax' ? 'Accessories' :
     asParam === 'security' || asParam === 'sec' ? 'Security' :
     asParam === 'so' ? 'SO' :
     asParam === 'admin' ? 'Admin' :
@@ -355,7 +349,9 @@ export default async function Booking({
   });
 
   const editable = Boolean(own) && b.state === 'draft';
-  const draftSuggestions = editable ? await bookingSuggestions(session.client, session.user.id) : {};
+  const draftSuggestions = (editable || isSO || isSM || isTL || isAdmin)
+    ? await bookingSuggestions(session.client, session.user.id)
+    : {};
   const draftScopes = [{ id: own?.id || '', label: `${b.branches?.name} / ${b.teams?.name}` }];
   const canVerifySM = isSM && b.state === 'sm_review' && Boolean(submission.data?.tl_approved_at);
 
@@ -366,36 +362,6 @@ export default async function Booking({
   const hasVerifiedCashierReceipt = Boolean(
     advancePayment?.status === 'verified' && advancePayment?.receipt_document_id,
   );
-
-  const statusLabel =
-    b.state === 'draft'
-      ? b.cashier_return_reason
-        ? 'Returned by Cashier'
-        : hasVerifiedCashierReceipt
-        ? 'Cashier Verified'
-        : 'Draft'
-      : b.state === 'cashier_review'
-      ? 'With Cashier'
-      : b.state === 'tl_review'
-      ? 'With TL'
-      : b.state === 'sm_review'
-      ? 'With SM'
-      : b.state === 'allocated'
-      ? 'Allocated'
-      : b.state === 'bo_review'
-      ? 'With Back Office'
-      : b.state === 'archived'
-      ? 'Archived'
-      : b.state;
-
-  const statusPillClass =
-    b.state === 'archived' || (b.state === 'draft' && hasVerifiedCashierReceipt && !b.cashier_return_reason)
-      ? `${dossier.statusPill} ${dossier.statusPillGreen}`
-      : b.state === 'bo_review' || b.state === 'allocated'
-      ? `${dossier.statusPill} ${dossier.statusPillBlue}`
-      : b.state === 'cashier_review' || b.state === 'tl_review' || b.state === 'sm_review'
-      ? `${dossier.statusPill} ${dossier.statusPillAmber}`
-      : dossier.statusPill;
 
   const allocationRef =
     submission.data?.allocation_ref ||
@@ -529,7 +495,12 @@ export default async function Booking({
   // Build Fulfilment Tabs for bo_review / archived
   const showFulfilmentTabs = b.state === 'bo_review' || b.state === 'archived';
 
-  const canDispatchInsurance = isBO && prep?.pdi_status === 'passed' && Boolean(prep?.vahan_app_no) && !prep?.insurance_dispatched_at;
+  const hasAll4InsuranceDocs = Boolean(customerPhotoDoc && aadhaarDoc && panDoc && dlDoc);
+  const canDispatchInsurance =
+    isBO &&
+    (Boolean(prep?.bo_stage1_finalised_at) || (prep?.pdi_status === 'passed' && Boolean(prep?.vahan_app_no))) &&
+    hasAll4InsuranceDocs &&
+    !prep?.insurance_dispatched_at;
   const canDispatchAccounts = isBO && isInsuranceDone && !prep?.accounts_dispatched_at;
   const canDispatchAccessories = isBO && !prep?.accessories_dispatched_at;
 
@@ -738,7 +709,7 @@ export default async function Booking({
                       {isInsuranceDone ? 'Policy Issued' : prep?.insurance_dispatched_at ? 'With Insurance' : canDispatchInsurance ? 'Ready' : 'Locked'}
                     </span>
                   </div>
-                  <p>{insurancePolicy?.policy_number ? `Policy #${insurancePolicy.policy_number}` : prep?.insurance_dispatched_at ? 'Awaiting policy issuance' : 'Requires Passed PDI and VAHAN ref'}</p>
+                  <p>{insurancePolicy?.policy_number ? `Policy #${insurancePolicy.policy_number}` : prep?.insurance_dispatched_at ? 'Awaiting policy issuance' : hasAll4InsuranceDocs ? 'Requires Stage 1 finalisation' : 'Requires 4 KYC docs (Photo, Aadhaar, PAN, DL)'}</p>
                 </div>
                 {isBO && !prep?.insurance_dispatched_at && (
                   <ActionForm action={dispatchBODepartment} label="Dispatch to Insurance" disabled={!canDispatchInsurance} hideDisabledReasonText>
@@ -814,9 +785,30 @@ export default async function Booking({
                   : 'Pending Road Tax'}
               </span>
             </h3>
-            {data.registration_type === 'temporary' && accountsRecord?.road_tax_receipt_no && !prep?.rto_registration_no ? (
-              <div style={{ padding: '12px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', color: '#166534', fontSize: '13.5px', fontWeight: 600 }}>
-                Temporary Registration Completed on Road Tax Ref #{accountsRecord.road_tax_receipt_no}. No permanent number plate allocation required.
+            {data.registration_type === 'temporary' && (prep?.reg_completed_at || prep?.reg_completion_mode === 'temporary') ? (
+              <div style={{ padding: '12px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '6px', color: '#166534', fontSize: '13.5px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <span>
+                  Temporary Registration Completed{prep?.rto_registration_no ? ` (${prep.rto_registration_no})` : ''}{accountsRecord?.road_tax_receipt_no ? ` · Road Tax #${accountsRecord.road_tax_receipt_no}` : ''}.
+                </span>
+                {tempCertDoc && (
+                  <DocumentPreviewModal
+                    documentId={tempCertDoc.id}
+                    label="Temp Certificate"
+                    title="Temporary Registration Certificate"
+                    subtitle={data.registration_name || data.customer_name || ''}
+                  />
+                )}
+              </div>
+            ) : data.registration_type === 'temporary' && accountsRecord?.road_tax_receipt_no ? (
+              <div style={{ padding: '12px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '6px', color: '#92400e', fontSize: '13.5px', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <span>
+                  Road Tax Paid (#{accountsRecord.road_tax_receipt_no}) — Waiting for Back Office to upload Temporary Registration Certificate.
+                </span>
+                {(isBO || isAdmin) && (
+                  <Link href={`/back-office/${id}`} style={{ color: '#92400e', textDecoration: 'underline', fontWeight: 700 }}>
+                    Open Back Office Desk →
+                  </Link>
+                )}
               </div>
             ) : prep?.rto_registration_no ? (
               <div>
@@ -1577,19 +1569,105 @@ export default async function Booking({
           <div className={dossier.titleGroup}>
             <div className={dossier.titleLine}>
               <h1>{data.customer_name || 'Booking file'}</h1>
-              <span className={statusPillClass}>{statusLabel}</span>
               <RegistrationTypePill type={data.registration_type} showMissing />
+              <SpecialRequestBadge
+                active={Boolean(submission.data?.tl_special_request)}
+                notes={submission.data?.tl_special_request_notes}
+              />
+              {hasTlSeal && (
+                <span
+                  className={`${dossier.statusPill} ${dossier.statusPillGreen}`}
+                  title={[
+                    `Signed by ${submission.data?.tl_approver_name || 'Team Leader'}`,
+                    submission.data?.tl_approved_at
+                      ? new Date(submission.data.tl_approved_at).toLocaleString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })
+                      : '',
+                    submission.data?.tl_confirmed_delivery_date
+                      ? `Delivery: ${submission.data.tl_confirmed_delivery_date}`
+                      : '',
+                    allocationRef ? `VIN: ${allocationRef}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
+                  ✓ TL Verified{allocationRef ? ` · ${allocationRef}` : ''}
+                </span>
+              )}
+              {hasSmSeal && (
+                <span
+                  className={`${dossier.statusPill} ${dossier.statusPillBlue}`}
+                  title={[
+                    `Signed by ${submission.data?.allocator_name || submission.data?.sm_approver_name || 'Sales Manager'}`,
+                    submission.data?.allocated_at
+                      ? new Date(submission.data.allocated_at).toLocaleString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
+                  ✓ Sales Approved
+                </span>
+              )}
             </div>
             <div className={dossier.subtitle}>
               <span className={dossier.orderCode}>Order ID: {data.booking_number || 'Pending'}</span>
-              {b.branches?.name && <span>{b.branches.name}</span>}
-              {(data.model || data.suffix_1 || data.colour_1) && (
-                <span>· {[data.model, data.suffix_1, data.colour_1].filter(Boolean).join(' ')}</span>
-              )}
             </div>
           </div>
 
           <div className={dossier.headerActions}>
+            {['sm_review', 'allocated', 'bo_review'].includes(b.state) && (
+              <RegistrationFlowModal
+                key={`reg-top-${id}`}
+                bookingId={id}
+                revision={b.revision}
+                orderNumber={data.booking_number || id.slice(0, 8)}
+                customerLabel={data.customer_name || 'Customer'}
+                canOpen
+                canEdit={canEditRegistration}
+                isManagerView={isSM}
+                compactButtonOnly
+                unlocked={registrationUnlocked}
+                unlockReason={registrationUnlockReason}
+                stage1SavedAt={submission.data?.registration_stage1_saved_at}
+                stage2SavedAt={submission.data?.registration_stage2_saved_at}
+                editedBySmName={submission.data?.registration_edited_by_sm_name}
+                sentToTlAt={submission.data?.registration_sent_to_tl_at}
+                tlVerifiedAt={submission.data?.registration_tl_verified_at}
+                tlVerifierName={submission.data?.registration_tl_verifier_name}
+                tlComments={submission.data?.registration_tl_comments}
+                sentToSmAt={submission.data?.registration_sent_to_sm_at}
+                canSendToTl={Boolean((isSO && own) || isAdmin)}
+                defaultStage1={regStage1Defaults}
+                defaultStage2={regStage2Defaults}
+                aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
+                panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
+                customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+                dlDoc={dlDoc ? { id: dlDoc.id, filename: dlDoc.filename, version: dlDoc.version } : null}
+                verifiedPayments={verifiedRegPayments}
+                accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
+                discountMatrices={discountMatrices}
+                bankSuggestions={draftSuggestions.financier_name}
+                branchSuggestions={draftSuggestions.financier_branch}
+                asRole={asParam || (isSM ? 'sm' : 'so')}
+              />
+            )}
+            {!editable && (
+              <HierarchicalPaymentTracker
+                bookingId={id}
+                financeType={submission.data?.finance_type}
+                outerFinanceBank={submission.data?.outer_finance_bank}
+                payments={payments}
+                canRecordChunks={canRecordPaymentChunks}
+              />
+            )}
             {(ledgerViewerRole === 'Finance' || ledgerViewerRole === 'Accounts' || ledgerViewerRole === 'Admin') && (
               <CustomerFileLedgerModal label="Audit Ledger" {...scopedLedgerProps} />
             )}
@@ -1603,62 +1681,6 @@ export default async function Booking({
           </div>
         </div>
       </div>
-
-      {/* Verified by TL digital signature confirmation strip */}
-      {submission.data?.tl_special_request && (
-        <div style={{ marginBottom: '12px' }}>
-          <SpecialRequestBadge
-            active
-            notes={submission.data.tl_special_request_notes}
-            variant="banner"
-          />
-        </div>
-      )}
-      {hasTlSeal && (
-        <div className={dossier.sealStrip} style={{ borderColor: '#86efac', background: '#f0fdf4' }}>
-          <div className={dossier.sealLeft}>
-            <img src="/images/verified.png" alt="Verified by TL" className={dossier.sealStamp} />
-            <div>
-              <div className={dossier.sealTitle}>Verified by TL · Order Completed</div>
-              <div className={dossier.sealMeta}>
-                Signed by {submission.data?.tl_approver_name || 'Team Leader'}
-                {submission.data?.tl_approved_at
-                  ? ` · ${new Date(submission.data.tl_approved_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`
-                  : ''}
-                {submission.data?.tl_confirmed_delivery_date
-                  ? ` · Confirmed Delivery: ${submission.data.tl_confirmed_delivery_date}`
-                  : ''}
-              </div>
-            </div>
-          </div>
-          <span className={dossier.sealVin} style={{ background: '#dcfce7', color: '#166534', borderColor: '#86efac' }}>
-            {allocationRef
-              ? `VIN Blocked: ${allocationRef}`
-              : submission.data?.tl_block_triggered_at
-              ? `Block Sent: ${submission.data.tl_block_trigger_ref || 'Triggered'}`
-              : 'Order Completed · Block Unlocked'}
-          </span>
-        </div>
-      )}
-
-      {/* Single compact SM Seal & Allocated VIN Banner */}
-      {hasSmSeal && (
-        <div className={dossier.sealStrip}>
-          <div className={dossier.sealLeft}>
-            <img src="/images/verified.png" alt="Verified" className={dossier.sealStamp} />
-            <div>
-              <div className={dossier.sealTitle}>Sales Approved &amp; Vehicle Allocated</div>
-              <div className={dossier.sealMeta}>
-                Signed by {submission.data?.allocator_name || submission.data?.sm_approver_name || 'Sales Manager'}
-                {submission.data?.allocated_at
-                  ? ` · ${new Date(submission.data.allocated_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`
-                  : ''}
-              </div>
-            </div>
-          </div>
-          {allocationRef && <span className={dossier.sealVin}>VIN: {allocationRef}</span>}
-        </div>
-      )}
 
       {/* Compact Pipeline Strip */}
       <div className={dossier.pipelineStrip} aria-label="Booking progress">
@@ -1882,168 +1904,120 @@ export default async function Booking({
               ) : undefined
             }
             footerSlot={
-              <div className={dossier.dossierDualStrip}>
-                <div className={dossier.dualPane}>
-                  <div className={dossier.compactCardHead}>
-                    <h3>KYC Documents</h3>
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        color: aadhaarDoc && panDoc ? '#166534' : '#9a5b08',
-                      }}
-                    >
-                      {aadhaarDoc && panDoc ? 'Verified' : 'Incomplete'}
-                    </span>
-                  </div>
-
-                  <div className={dossier.flatRows}>
-                    <div className={dossier.docRow}>
-                      <div>
-                        <div className={dossier.docRowTitle}>
-                          <span
-                            className={dossier.tabDot}
-                            style={{ background: aadhaarDoc ? '#16a34a' : '#d97706' }}
-                            aria-hidden="true"
-                          />
-                          Aadhaar Card
-                        </div>
-                        <div className={dossier.docRowMeta}>{aadhaarDoc ? aadhaarDoc.filename : 'Not attached'}</div>
-                      </div>
-                      {aadhaarDoc && (
-                        <DocumentPreviewModal documentId={aadhaarDoc.id} label="Preview" title="Aadhaar Card" subtitle={data.customer_name || ''} />
-                      )}
-                    </div>
-
-                    <div className={dossier.docRow}>
-                      <div>
-                        <div className={dossier.docRowTitle}>
-                          <span
-                            className={dossier.tabDot}
-                            style={{ background: panDoc ? '#16a34a' : '#d97706' }}
-                            aria-hidden="true"
-                          />
-                          PAN Card
-                        </div>
-                        <div className={dossier.docRowMeta}>{panDoc ? panDoc.filename : 'Not attached'}</div>
-                      </div>
-                      {panDoc && (
-                        <DocumentPreviewModal documentId={panDoc.id} label="Preview" title="PAN Card" subtitle={data.customer_name || ''} />
-                      )}
-                    </div>
-
-                    {extraKycDocs.map((doc) => (
-                      <div key={doc.id} className={dossier.docRow}>
-                        <div>
-                          <div className={dossier.docRowTitle}>
-                            <span
-                              className={dossier.tabDot}
-                              style={{ background: '#16a34a' }}
-                              aria-hidden="true"
-                            />
-                            {kycKindLabel(doc.kind)}
-                          </div>
-                          <div className={dossier.docRowMeta}>{doc.filename}</div>
-                        </div>
-                        <DocumentPreviewModal
-                          documentId={doc.id}
-                          label="Preview"
-                          title={kycKindLabel(doc.kind)}
-                          subtitle={data.customer_name || ''}
-                        />
-                      </div>
-                    ))}
-                  </div>
+              <div className={dossier.dossierSingleStrip}>
+                <div className={dossier.compactCardHead}>
+                  <h3>KYC Documents</h3>
+                  <span
+                    style={{
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: aadhaarDoc && panDoc ? '#166534' : '#9a5b08',
+                    }}
+                  >
+                    {aadhaarDoc && panDoc ? 'Verified' : 'Incomplete'}
+                  </span>
                 </div>
 
-                <div className={dossier.dualPane}>
-                  <div className={dossier.compactCardHead}>
-                    <h3>Payments</h3>
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#475569' }}>
-                      {payments.length} recorded
-                    </span>
+                <div className={dossier.flatDocGrid}>
+                  <div className={dossier.docRow}>
+                    <div>
+                      <div className={dossier.docRowTitle}>
+                        <span
+                          className={dossier.tabDot}
+                          style={{ background: customerPhotoDoc ? '#16a34a' : '#d97706' }}
+                          aria-hidden="true"
+                        />
+                        Customer Photo
+                      </div>
+                      <div className={dossier.docRowMeta} title={customerPhotoDoc?.filename || 'Not attached'}>
+                        {customerPhotoDoc ? customerPhotoDoc.filename : 'Not attached'}
+                      </div>
+                    </div>
+                    {customerPhotoDoc && (
+                      <DocumentPreviewModal documentId={customerPhotoDoc.id} label="Preview" title="Customer Photo" subtitle={data.customer_name || ''} />
+                    )}
                   </div>
 
-                  <div className={dossier.flatRows}>
-                    <div className={dossier.docRow}>
+                  <div className={dossier.docRow}>
+                    <div>
+                      <div className={dossier.docRowTitle}>
+                        <span
+                          className={dossier.tabDot}
+                          style={{ background: aadhaarDoc ? '#16a34a' : '#d97706' }}
+                          aria-hidden="true"
+                        />
+                        Aadhaar Card
+                      </div>
+                      <div className={dossier.docRowMeta} title={aadhaarDoc?.filename || 'Not attached'}>
+                        {aadhaarDoc ? aadhaarDoc.filename : 'Not attached'}
+                      </div>
+                    </div>
+                    {aadhaarDoc && (
+                      <DocumentPreviewModal documentId={aadhaarDoc.id} label="Preview" title="Aadhaar Card" subtitle={data.customer_name || ''} />
+                    )}
+                  </div>
+
+                  <div className={dossier.docRow}>
+                    <div>
+                      <div className={dossier.docRowTitle}>
+                        <span
+                          className={dossier.tabDot}
+                          style={{ background: panDoc ? '#16a34a' : '#d97706' }}
+                          aria-hidden="true"
+                        />
+                        PAN Card
+                      </div>
+                      <div className={dossier.docRowMeta} title={panDoc?.filename || 'Not attached'}>
+                        {panDoc ? panDoc.filename : 'Not attached'}
+                      </div>
+                    </div>
+                    {panDoc && (
+                      <DocumentPreviewModal documentId={panDoc.id} label="Preview" title="PAN Card" subtitle={data.customer_name || ''} />
+                    )}
+                  </div>
+
+                  <div className={dossier.docRow}>
+                    <div>
+                      <div className={dossier.docRowTitle}>
+                        <span
+                          className={dossier.tabDot}
+                          style={{ background: dlDoc ? '#16a34a' : '#d97706' }}
+                          aria-hidden="true"
+                        />
+                        Driving Licence
+                      </div>
+                      <div className={dossier.docRowMeta} title={dlDoc?.filename || 'Not attached'}>
+                        {dlDoc ? dlDoc.filename : 'Not attached'}
+                      </div>
+                    </div>
+                    {dlDoc && (
+                      <DocumentPreviewModal documentId={dlDoc.id} label="Preview" title="Driving Licence" subtitle={data.customer_name || ''} />
+                    )}
+                  </div>
+
+                  {extraKycDocs
+                    .filter((doc) => doc.kind !== 'driving_licence')
+                    .map((doc) => (
+                    <div key={doc.id} className={dossier.docRow}>
                       <div>
                         <div className={dossier.docRowTitle}>
                           <span
                             className={dossier.tabDot}
-                            style={{ background: advancePayment?.status === 'verified' ? '#16a34a' : '#d97706' }}
+                            style={{ background: '#16a34a' }}
                             aria-hidden="true"
                           />
-                          Advance · {advancePayment ? `Rs. ${Number(advancePayment.amount).toLocaleString('en-IN')}` : 'Pending'}
+                          {kycKindLabel(doc.kind)}
                         </div>
-                        <div className={dossier.docRowMeta}>
-                          {advancePayment
-                            ? `${advancePayment.payment_method?.toUpperCase()} · ${
-                                advancePayment.status === 'verified'
-                                  ? advancePayment.receipt_no
-                                    ? `Receipt #${advancePayment.receipt_no}`
-                                    : 'Receipt Attached'
-                                  : 'Awaiting Cashier'
-                              }`
-                            : 'No advance payment recorded'}
-                        </div>
+                        <div className={dossier.docRowMeta} title={doc.filename}>{doc.filename}</div>
                       </div>
-                      {(advancePayment?.receipt_document_id || advancePayment?.proof_document_id) && (
-                        <DocumentPreviewModal
-                          documentId={(advancePayment.receipt_document_id || advancePayment.proof_document_id)!}
-                          label={advancePayment.receipt_document_id ? 'Receipt' : 'Slip'}
-                          title={
-                            advancePayment.receipt_document_id
-                              ? advancePayment.receipt_no
-                                ? `Official Receipt #${advancePayment.receipt_no}`
-                                : 'Official Receipt'
-                              : 'Advance Payment Slip'
-                          }
-                          subtitle={advancePayment.reference_no || ''}
-                        />
-                      )}
+                      <DocumentPreviewModal
+                        documentId={doc.id}
+                        label="Preview"
+                        title={kycKindLabel(doc.kind)}
+                        subtitle={data.customer_name || ''}
+                      />
                     </div>
-
-                    <div className={dossier.docRow}>
-                      <div>
-                        <div className={dossier.docRowTitle}>
-                          <span
-                            className={dossier.tabDot}
-                            style={{
-                              background: hasVerifiedPostAdvance
-                                ? '#16a34a'
-                                : postAdvancePayments.length > 0
-                                  ? '#d97706'
-                                  : '#94a3b8',
-                            }}
-                            aria-hidden="true"
-                          />
-                          {submission.data?.finance_type === 'in_house' ? 'Bank DO & Part Payments' : 'Part Payments'} ·{' '}
-                          {postAdvancePayments.length > 0
-                            ? `Rs. ${postAdvancePayments
-                                .reduce((sum, p) => sum + Number(p.amount || 0), 0)
-                                .toLocaleString('en-IN')}`
-                            : 'Pending'}
-                        </div>
-                        <div className={dossier.docRowMeta}>
-                          {postAdvancePayments.length > 0
-                            ? `${postAdvancePayments.filter(p => p.status === 'verified' && p.receipt_document_id).length}/${postAdvancePayments.length} Cashier Verified`
-                            : hasPendingLoanDo
-                              ? 'Bank DO with Cashier for receipt'
-                              : submission.data?.finance_type === 'in_house'
-                                ? 'Awaiting Finance DO trigger'
-                                : 'Part payments recorded below as received'}
-                        </div>
-                      </div>
-                      {postAdvancePayments.find(p => p.receipt_document_id)?.receipt_document_id && (
-                        <DocumentPreviewModal
-                          documentId={postAdvancePayments.find(p => p.receipt_document_id)!.receipt_document_id!}
-                          label="Receipt"
-                          title={`Official Receipt #${postAdvancePayments.find(p => p.receipt_document_id)?.receipt_no || ''}`}
-                          subtitle={postAdvancePayments.find(p => p.receipt_document_id)?.reference_no || ''}
-                        />
-                      )}
-                    </div>
-                  </div>
+                  ))}
                 </div>
               </div>
             }
@@ -2116,49 +2090,10 @@ export default async function Booking({
               </Link>
             )}
           </section>
-
-          <HierarchicalPaymentTracker
-            bookingId={id}
-            financeType={submission.data?.finance_type}
-            outerFinanceBank={submission.data?.outer_finance_bank}
-            payments={payments}
-            canRecordChunks={canRecordPaymentChunks}
-          />
-
-          <RegistrationFlowModal
-            key={`reg-sm-${id}`}
-            bookingId={id}
-            revision={b.revision}
-            orderNumber={data.booking_number || id.slice(0, 8)}
-            customerLabel={data.customer_name || 'Customer'}
-            canOpen
-            canEdit={canEditRegistration}
-            isManagerView={isSM}
-            unlocked={registrationUnlocked}
-            unlockReason={registrationUnlockReason}
-            stage1SavedAt={submission.data?.registration_stage1_saved_at}
-            stage2SavedAt={submission.data?.registration_stage2_saved_at}
-            editedBySmName={submission.data?.registration_edited_by_sm_name}
-            sentToTlAt={submission.data?.registration_sent_to_tl_at}
-            tlVerifiedAt={submission.data?.registration_tl_verified_at}
-            tlVerifierName={submission.data?.registration_tl_verifier_name}
-            tlComments={submission.data?.registration_tl_comments}
-            sentToSmAt={submission.data?.registration_sent_to_sm_at}
-            canSendToTl={Boolean((isSO && own) || isAdmin)}
-            defaultStage1={regStage1Defaults}
-            defaultStage2={regStage2Defaults}
-            aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
-            panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
-            customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
-            verifiedPayments={verifiedRegPayments}
-            accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
-            discountMatrices={discountMatrices}
-            asRole={asParam || (isSM ? 'sm' : 'so')}
-          />
         </div>
       )}
 
-      {/* Stage 3B: Allocated — Customer Call, Hierarchical Payments & BO Handover */}
+      {/* Stage 3B: Allocated — Customer Call & BO Handover */}
       {b.state === 'allocated' && submission.data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div className={dossier.summaryCard}>
@@ -2184,45 +2119,6 @@ export default async function Booking({
               <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>Awaiting Sales Officer call notes.</p>
             )}
           </div>
-
-          <HierarchicalPaymentTracker
-            bookingId={id}
-            financeType={submission.data.finance_type}
-            outerFinanceBank={submission.data.outer_finance_bank}
-            payments={payments}
-            canRecordChunks={canRecordPaymentChunks}
-          />
-
-          <RegistrationFlowModal
-            key={`reg-alloc-${id}`}
-            bookingId={id}
-            revision={b.revision}
-            orderNumber={data.booking_number || id.slice(0, 8)}
-            customerLabel={data.customer_name || 'Customer'}
-            canOpen
-            canEdit={canEditRegistration}
-            isManagerView={isSM}
-            unlocked={registrationUnlocked}
-            unlockReason={registrationUnlockReason}
-            stage1SavedAt={submission.data.registration_stage1_saved_at}
-            stage2SavedAt={submission.data.registration_stage2_saved_at}
-            editedBySmName={submission.data.registration_edited_by_sm_name}
-            sentToTlAt={submission.data.registration_sent_to_tl_at}
-            tlVerifiedAt={submission.data.registration_tl_verified_at}
-            tlVerifierName={submission.data.registration_tl_verifier_name}
-            tlComments={submission.data.registration_tl_comments}
-            sentToSmAt={submission.data.registration_sent_to_sm_at}
-            canSendToTl={Boolean((isSO && own) || isAdmin)}
-            defaultStage1={regStage1Defaults}
-            defaultStage2={regStage2Defaults}
-            aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
-            panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
-            customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
-            verifiedPayments={verifiedRegPayments}
-            accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
-            discountMatrices={discountMatrices}
-            asRole={asParam || (isSM ? 'sm' : 'so')}
-          />
 
           {isSM && (
             <div className={dossier.summaryCard} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
@@ -2252,125 +2148,7 @@ export default async function Booking({
       {/* Stage 4+: Clean Tabbed Fulfilment Workspace */}
       {showFulfilmentTabs && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {b.state === 'bo_review' && (
-            <>
-              <HierarchicalPaymentTracker
-                bookingId={id}
-                financeType={submission.data?.finance_type}
-                outerFinanceBank={submission.data?.outer_finance_bank}
-                payments={payments}
-                canRecordChunks={canRecordPaymentChunks}
-              />
-              <RegistrationFlowModal
-                key={`reg-bo-${id}`}
-                bookingId={id}
-                revision={b.revision}
-                orderNumber={data.booking_number || id.slice(0, 8)}
-                customerLabel={data.customer_name || 'Customer'}
-                canOpen
-                canEdit={canEditRegistration}
-                isManagerView={isSM}
-                unlocked={registrationUnlocked}
-                unlockReason={registrationUnlockReason}
-                stage1SavedAt={submission.data?.registration_stage1_saved_at}
-                stage2SavedAt={submission.data?.registration_stage2_saved_at}
-                editedBySmName={submission.data?.registration_edited_by_sm_name}
-                sentToTlAt={submission.data?.registration_sent_to_tl_at}
-                tlVerifiedAt={submission.data?.registration_tl_verified_at}
-                tlVerifierName={submission.data?.registration_tl_verifier_name}
-                tlComments={submission.data?.registration_tl_comments}
-                sentToSmAt={submission.data?.registration_sent_to_sm_at}
-                canSendToTl={Boolean((isSO && own) || isAdmin)}
-                defaultStage1={regStage1Defaults}
-                defaultStage2={regStage2Defaults}
-                aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
-                panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
-                customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
-                verifiedPayments={verifiedRegPayments}
-                accessoriesBillB={Number(accessoriesRecord?.total_bill_amount || 0)}
-                discountMatrices={discountMatrices}
-                asRole={asParam || (isSM ? 'sm' : 'so')}
-              />
-            </>
-          )}
           <FulfilmentTabs initialTab={defaultTab} overviewCards={overviewCards} tabs={tabs} />
-          {(soWhatsappResult.data || []).length > 0 && (
-            <div className={dossier.summaryCard} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700 }}>
-                    SO WhatsApp Updates (DoubleTick)
-                  </h2>
-                  <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-                    Sent only to assigned SO ({b.so_name}) at milestone completion.
-                  </p>
-                </div>
-                <span className={styles.badgeBlue}>
-                  {(soWhatsappResult.data || []).length} {(soWhatsappResult.data || []).length === 1 ? 'Alert' : 'Alerts'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {(soWhatsappResult.data || []).map(item => {
-                  const meta = SO_WHATSAPP_STAGE_META[item.stage];
-                  const isOk = item.status === 'sent' || item.status === 'simulated';
-                  const canRetry = item.status === 'failed' || item.status === 'skipped_no_phone';
-                  return (
-                    <div
-                      key={item.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                        flexWrap: 'wrap',
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid #e2e8f0',
-                        background: isOk ? '#f8fafc' : '#fffbeb',
-                      }}
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: '1 1 280px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                            {meta?.label || item.stage}
-                          </strong>
-                          <span className={isOk ? styles.badgePassed : item.status === 'failed' ? styles.badgeRework : styles.badgePending}>
-                            {item.status === 'sent'
-                              ? 'Sent ✓'
-                              : item.status === 'simulated'
-                              ? 'Simulated (Dry Run)'
-                              : item.status === 'skipped_no_phone'
-                              ? 'No SO WhatsApp'
-                              : item.status}
-                          </span>
-                          {item.recipient_phone && (
-                            <span style={{ fontSize: '11.5px', fontFamily: 'monospace', color: '#475569' }}>
-                              {item.recipient_phone}
-                            </span>
-                          )}
-                        </div>
-                        <span style={{ fontSize: '12px', color: '#334155', lineHeight: 1.4 }}>
-                          {item.message_preview}
-                        </span>
-                        {item.error_message && item.status !== 'simulated' && (
-                          <span style={{ fontSize: '11.5px', color: '#b45309' }}>
-                            {item.error_message}
-                          </span>
-                        )}
-                      </div>
-                      {canRetry && (
-                        <ActionForm action={retrySoWhatsappAction} label="Retry WhatsApp" secondary>
-                          <input type="hidden" name="booking" value={id} />
-                          <input type="hidden" name="stage" value={item.stage} />
-                          <input type="hidden" name="as_role" value={asParam} />
-                        </ActionForm>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </>

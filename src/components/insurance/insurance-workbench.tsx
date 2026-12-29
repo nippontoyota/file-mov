@@ -5,21 +5,32 @@ import { useRouter } from 'next/navigation';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { InlineDocumentSheet } from '@/components/inline-document-sheet';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
+import { SearchSelect } from '@/components/search-select';
 import { toast } from '@/components/toast';
 import { bookingData } from '@/modules/bookings/fields';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
-import type { RegistrationStage1Data } from '@/modules/bookings/registration';
-import { recordInsurancePolicy } from '@/modules/insurance/actions';
+import {
+  KERALA_RTO_OPTIONS,
+  join4AddressLines,
+  normalizeKeralaRto,
+  splitAddressInto4Lines,
+  type RegistrationStage1Data,
+} from '@/modules/bookings/registration';
+import {
+  defaultColourChoices,
+  defaultSuffixChoices,
+  modelColours,
+  modelSuffixes,
+  toyotaModels,
+} from '@/modules/bookings/options';
+import { recordInsurancePolicy, saveInsuranceReferenceAction } from '@/modules/insurance/actions';
 import { recordExternalInsuranceAction } from '@/modules/insurance/external-actions';
 import {
   EXTERNAL_INSURANCE_REASONS,
-  FIXED_INSURANCE_COMPANY,
   INSURANCE_COMPANY_OPTIONS,
   INSURANCE_COVERAGE_OPTIONS,
   POLICY_TENURE_OPTIONS,
-  getCoverageTypeLabel,
   getExternalReasonLabel,
-  getPolicyTenureLabel,
 } from '@/modules/insurance/constants';
 import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { Json } from '@/lib/database.types';
@@ -62,6 +73,7 @@ interface InsuranceWorkbenchProps {
   aadhaarDoc?: { id: string } | null;
   panDoc?: { id: string } | null;
   customerPhotoDoc?: { id: string } | null;
+  dlDoc?: { id: string } | null;
   form20Doc?: { id: string; version?: number } | null;
   asParam?: string;
 }
@@ -83,7 +95,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       }}
       title={`Copy ${label}`}
     >
-      {copied ? 'Copied' : 'Copy'}
+      {copied ? 'Copied!' : 'Copy'}
     </button>
   );
 }
@@ -97,10 +109,6 @@ export function InsuranceWorkbench({
   prep,
   policy,
   policyDoc,
-  aadhaarDoc,
-  panDoc,
-  customerPhotoDoc,
-  form20Doc,
   asParam = '',
 }: InsuranceWorkbenchProps) {
   const router = useRouter();
@@ -119,7 +127,13 @@ export function InsuranceWorkbench({
   const [operationId, setOperationId] = useState(() => crypto.randomUUID());
   const [isEditing, setIsEditing] = useState<boolean>(!isReturnedToBo);
   const [channel, setChannel] = useState<'in_house' | 'external'>(
-    isExternalRecorded ? 'external' : 'in_house',
+    policy
+      ? isExternalRecorded
+        ? 'external'
+        : 'in_house'
+      : s1?.insurance_provider === 'direct'
+      ? 'external'
+      : 'in_house',
   );
 
   // In-house form state (controlled so Send to BO only enables once all mandatory fields are filled)
@@ -178,6 +192,106 @@ export function InsuranceWorkbench({
 
   const [isSaving, startIssueTransition] = useTransition();
   const [isSavingExternal, startExternalTransition] = useTransition();
+  const [isSavingRef, startRefTransition] = useTransition();
+
+  // Editable Auto-Mapped Customer, Address (4-Line), Vehicle & SO Insurance Preference State
+  const permAddressInitRaw =
+    s1?.permanent_address ||
+    f20?.permanent_address ||
+    parsed.registration_address ||
+    parsed.communication_address ||
+    '';
+  const permPinInit = s1?.permanent_pin || parsed.registration_pin || parsed.pin || '';
+  const permLinesInit = splitAddressInto4Lines(permAddressInitRaw, [
+    s1?.perm_addr_1,
+    s1?.perm_addr_2,
+    s1?.perm_addr_3,
+    s1?.perm_addr_4,
+  ]);
+  const tempSameInit = s1?.temporary_same_as_permanent ?? true;
+  const tempAddressInitRaw = tempSameInit ? permAddressInitRaw : s1?.temporary_address || '';
+  const tempLinesInit = tempSameInit
+    ? permLinesInit
+    : splitAddressInto4Lines(tempAddressInitRaw, [
+        s1?.temp_addr_1,
+        s1?.temp_addr_2,
+        s1?.temp_addr_3,
+        s1?.temp_addr_4,
+      ]);
+
+  const [refFields, setRefFields] = useState(() => ({
+    customer_name: s1?.customer_name || f20?.full_name || parsed.registration_name || parsed.customer_name || '',
+    relation_designation: s1?.relation_designation || f20?.son_wife_daughter_of || '',
+    rto_name: normalizeKeralaRto(s1?.rto_name),
+    perm_addr_1: permLinesInit[0],
+    perm_addr_2: permLinesInit[1],
+    perm_addr_3: permLinesInit[2],
+    perm_addr_4: permLinesInit[3],
+    permanent_pin: permPinInit,
+    temporary_same_as_permanent: tempSameInit,
+    temp_addr_1: tempLinesInit[0],
+    temp_addr_2: tempLinesInit[1],
+    temp_addr_3: tempLinesInit[2],
+    temp_addr_4: tempLinesInit[3],
+    temporary_pin: tempSameInit ? permPinInit : s1?.temporary_pin || '',
+    model: s1?.model || parsed.model || '',
+    suffix: s1?.suffix || parsed.suffix_1 || '',
+    colour: s1?.colour || f20?.colour || parsed.colour_1 || '',
+    mobile_aadhaar: s1?.mobile_aadhaar || parsed.mobile || f20?.mobile_number || parsed.contact_person || '',
+    pan_no: s1?.pan_no || f20?.pan_number || '',
+    email: s1?.email || parsed.email || '',
+    aadhaar_no: s1?.aadhaar_no || '',
+    driving_licence_no: s1?.driving_licence_no || '',
+    insurance_provider: (s1?.insurance_provider === 'direct' ? 'direct' : 'nippon') as 'nippon' | 'direct',
+    insurance_usage: (s1?.insurance_usage === 'taxi' ? 'taxi' : 'private') as 'private' | 'taxi',
+    insurance_ncb: (s1?.insurance_ncb === 'yes' ? 'yes' : 'no') as 'yes' | 'no',
+    insurance_ncb_pct: s1?.insurance_ncb_pct || '',
+    insurance_special_request: s1?.insurance_special_request || '',
+  }));
+  const [refDirty, setRefDirty] = useState(false);
+
+  function updateRef(patch: Partial<typeof refFields>) {
+    setRefDirty(true);
+    setRefFields((prev) => ({ ...prev, ...patch }));
+  }
+
+  function handleSaveRefEdits() {
+    startRefTransition(async () => {
+      const pJoined = join4AddressLines([
+        refFields.perm_addr_1,
+        refFields.perm_addr_2,
+        refFields.perm_addr_3,
+        refFields.perm_addr_4,
+      ]);
+      const tJoined = refFields.temporary_same_as_permanent
+        ? pJoined
+        : join4AddressLines([
+            refFields.temp_addr_1,
+            refFields.temp_addr_2,
+            refFields.temp_addr_3,
+            refFields.temp_addr_4,
+          ]);
+      const res = await saveInsuranceReferenceAction({
+        bookingId,
+        asRole: asParam || 'ins',
+        payload: {
+          ...refFields,
+          permanent_address: pJoined,
+          temporary_address: tJoined,
+          temporary_pin: refFields.temporary_same_as_permanent
+            ? refFields.permanent_pin
+            : refFields.temporary_pin,
+        },
+      });
+      if (!res.ok) {
+        toast.error(res.error || 'Could not save reference edits.');
+        return;
+      }
+      setRefDirty(false);
+      toast.success(res.message || 'Reference fields saved.');
+      router.refresh();
+    });
+  }
 
   if (revision !== prevRevision) {
     setPrevRevision(revision);
@@ -326,61 +440,33 @@ export function InsuranceWorkbench({
     });
   }
 
-  // Confirmed BO Stage 1 values (Read-Only Reference Sheet)
+  // Confirmed BO Stage 1 values + Live Editable Reference Data
   const chassisNo = allocationRef || f20?.chassis_no || '';
   const engineNo = submission?.engine_no || f20?.engine_no || '';
   const ctdmsInvoiceNo = submission?.ctdms_invoice_no || s1?.ctdms_invoice_no || '';
-  const modelName = s1?.model || parsed.model || '';
-  const suffixName = s1?.suffix || parsed.suffix_1 || '';
-  const modelText = [modelName, suffixName].filter(Boolean).join(' · ');
-  const colourText = s1?.colour || f20?.colour || parsed.colour_1 || '';
-  const deliveryDate =
-    s1?.delivery_date || submission?.tl_confirmed_delivery_date || parsed.likely_delivery_date || '';
-  const deliveryTime = s1?.delivery_time || '';
-  const deliveryDisplay = [
-    deliveryDate
-      ? new Date(deliveryDate).toLocaleDateString('en-IN', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        })
-      : '',
-    deliveryTime,
-  ]
-    .filter(Boolean)
-    .join(' · ');
 
-  const fullName =
-    s1?.customer_name || f20?.full_name || parsed.registration_name || parsed.customer_name || '';
-  const guardian = s1?.relation_designation || f20?.son_wife_daughter_of || '';
-  const mobileAadhaar =
-    s1?.mobile_aadhaar || parsed.mobile || f20?.mobile_number || parsed.contact_person || '';
-  const mobileFastag = s1?.mobile_fastag || '';
-  const email = s1?.email || parsed.email || '';
-  const panNumber = s1?.pan_no || f20?.pan_number || '';
-  const dlNumber = s1?.driving_licence_no || '';
-  const rtoName = s1?.rto_name || '';
-
-  const permAddressRaw =
-    s1?.permanent_address ||
-    f20?.permanent_address ||
-    parsed.registration_address ||
-    parsed.communication_address ||
-    '';
-  const permPin = s1?.permanent_pin || parsed.registration_pin || parsed.pin || '';
+  const permJoined = join4AddressLines([
+    refFields.perm_addr_1,
+    refFields.perm_addr_2,
+    refFields.perm_addr_3,
+    refFields.perm_addr_4,
+  ]);
   const fullPermAddress =
-    permAddressRaw && permPin && !permAddressRaw.includes(permPin)
-      ? `${permAddressRaw}, PIN ${permPin}`
-      : permAddressRaw;
+    permJoined && refFields.permanent_pin && !permJoined.includes(refFields.permanent_pin)
+      ? `${permJoined}, PIN ${refFields.permanent_pin}`
+      : permJoined;
 
-  const tempAddressRaw = s1?.temporary_same_as_permanent
-    ? permAddressRaw
-    : s1?.temporary_address || '';
-  const tempPin = s1?.temporary_same_as_permanent ? permPin : s1?.temporary_pin || '';
+  const effectiveTempLines: [string, string, string, string] = refFields.temporary_same_as_permanent
+    ? [refFields.perm_addr_1, refFields.perm_addr_2, refFields.perm_addr_3, refFields.perm_addr_4]
+    : [refFields.temp_addr_1, refFields.temp_addr_2, refFields.temp_addr_3, refFields.temp_addr_4];
+  const effectiveTempPin = refFields.temporary_same_as_permanent
+    ? refFields.permanent_pin
+    : refFields.temporary_pin;
+  const tempJoined = join4AddressLines(effectiveTempLines);
   const fullTempAddress =
-    tempAddressRaw && tempPin && !tempAddressRaw.includes(tempPin)
-      ? `${tempAddressRaw}, PIN ${tempPin}`
-      : tempAddressRaw;
+    tempJoined && effectiveTempPin && !tempJoined.includes(effectiveTempPin)
+      ? `${tempJoined}, PIN ${effectiveTempPin}`
+      : tempJoined;
 
   const nomineeName = s1?.nominee_name || f20?.nominee_name || '';
   const nomineeAge = s1?.nominee_age || '';
@@ -398,12 +484,6 @@ export function InsuranceWorkbench({
       ? `Customer Direct / Cash${financierBank ? ` (${financierBank})` : ''}`
       : financierBank || 'Dealer / DSA Finance';
 
-  const insurancePrefLabel = [
-    s1?.insurance_provider === 'direct' ? 'Direct / External Pref' : 'Nippon Tie-up',
-    s1?.insurance_usage === 'taxi' ? 'Taxi' : 'Private',
-    s1?.insurance_ncb === 'yes' ? `NCB ${s1.insurance_ncb_pct || 'Yes'}` : 'No NCB',
-  ].join(' · ');
-
   const returnTo = `/insurance/${bookingId}?toast=policy_issued${asParam ? `&as=${encodeURIComponent(asParam)}` : ''}`;
 
   return (
@@ -412,7 +492,9 @@ export function InsuranceWorkbench({
         {isExternalRecorded && isReturnedToBo ? (
           <span className={styles.statusBadgeExternal}>External Insurance Logged · Sent to BO</span>
         ) : isIssuedInHouse ? (
-          <span className={styles.statusBadgeIssued}>In-House Policy Issued · Sent to BO</span>
+          <span className={styles.statusBadgeIssued}>
+            In-House Policy Issued{policy?.policy_number ? ` · #${policy.policy_number}` : ''} · Sent to BO
+          </span>
         ) : (
           <span className={styles.statusBadgePending}>Pending Insurance Decision</span>
         )}
@@ -451,218 +533,515 @@ export function InsuranceWorkbench({
         </div>
       )}
 
-      {isIssuedInHouse && hasSavedPolicy && (
-        <div className={styles.issuedSummaryBanner}>
-          <div className={styles.issuedSummaryText}>
-            <strong>
-              Policy #{policy?.policy_number} · {policy?.company_name || FIXED_INSURANCE_COMPANY}
-            </strong>
-            <small>
-              {[
-                getPolicyTenureLabel(policy?.policy_tenure_type),
-                getCoverageTypeLabel(policy?.coverage_type),
-                policy?.premium_amount != null
-                  ? `Premium Rs. ${Number(policy.premium_amount).toLocaleString('en-IN')}`
-                  : '',
-                policy?.margin_amount != null
-                  ? `Margin Rs. ${Number(policy.margin_amount).toLocaleString('en-IN')}`
-                  : '',
-                policy?.pa_cover ? `PA: ${policy.pa_cover}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </small>
-          </div>
-        </div>
-      )}
-
-      {/* Read-Only BO-Confirmed Stage 1 & KYC Reference Sheet */}
+      {/* Auto-Mapped & Editable Customer, Address & Vehicle Reference Sheet with Fast Click -> Copied! */}
       <section className={styles.section} aria-label="BO Confirmed Stage 1 Registration and KYC Sheet">
         <div className={styles.sectionHeader}>
-          <h3>BO-Confirmed Registration &amp; KYC Reference</h3>
-          <span className={styles.tieupLabel}>{insurancePrefLabel}</span>
-        </div>
-
-        <div className={styles.kycStrip}>
-          <span className={styles.kycStripLabel}>Verified Docs (BO)</span>
-          <div className={styles.kycStripDocs}>
-            {aadhaarDoc ? (
-              <DocumentPreviewModal
-                documentId={aadhaarDoc.id}
-                label="Aadhaar"
-                title="Aadhaar Card"
-                subtitle={fullName || 'Customer'}
-              />
-            ) : (
-              <span className={styles.kycMissingChip}>Aadhaar Missing</span>
-            )}
-            {panDoc ? (
-              <DocumentPreviewModal
-                documentId={panDoc.id}
-                label="PAN"
-                title="PAN Card"
-                subtitle={fullName || 'Customer'}
-              />
-            ) : (
-              <span className={styles.kycMissingChip}>PAN Missing</span>
-            )}
-            {customerPhotoDoc ? (
-              <DocumentPreviewModal
-                documentId={customerPhotoDoc.id}
-                label="Photo"
-                title="Customer Photo"
-                subtitle={fullName || 'Customer'}
-              />
-            ) : (
-              <span className={styles.kycMissingChip}>Photo Missing</span>
-            )}
-            {form20Doc && (
-              <DocumentPreviewModal
-                documentId={form20Doc.id}
-                label="Form 20"
-                title="Form 20"
-                subtitle={fullName || 'Customer'}
-              />
-            )}
-          </div>
-        </div>
-
-        <div className={styles.kvGrid}>
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Customer Name (Registered)</span>
-              <CopyButton value={fullName} label="Customer Name" />
-            </div>
-            <span className={styles.kvValue}>{fullName || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>S/o · D/o · W/o · Designation</span>
-              <CopyButton value={guardian} label="Guardian / Designation" />
-            </div>
-            <span className={styles.kvValue}>{guardian || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Customer Mobile (Aadhaar)</span>
-              <CopyButton value={mobileAadhaar} label="Mobile Number" />
-            </div>
-            <span className={styles.kvValue} style={{ color: '#1d4ed8', fontWeight: 700 }}>
-              {mobileAadhaar || '—'}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Mobile (FASTag) · E-mail</span>
-              <CopyButton value={email || mobileFastag} label="Email / FASTag Mobile" />
-            </div>
-            <span className={styles.kvValue}>
-              {[mobileFastag, email].filter(Boolean).join(' · ') || '—'}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>PAN No. · Driving Licence</span>
-              <CopyButton value={panNumber} label="PAN Number" />
-            </div>
-            <span className={styles.kvValue}>
-              {panNumber || '—'}{dlNumber ? ` · DL: ${dlNumber}` : ''}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>RTO &amp; Delivery Schedule</span>
-              <CopyButton value={rtoName} label="RTO Name" />
-            </div>
-            <span className={styles.kvValue}>
-              {[rtoName, deliveryDisplay].filter(Boolean).join(' · ') || '—'}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>VIN / Chassis No.</span>
-              <CopyButton value={chassisNo} label="Chassis No" />
-            </div>
-            <span className={`${styles.kvValue} ${styles.kvValueMono}`}>{chassisNo || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Engine No.</span>
-              <CopyButton value={engineNo} label="Engine No" />
-            </div>
-            <span className={`${styles.kvValue} ${styles.kvValueMono}`}>{engineNo || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Car Model · Suffix · Colour</span>
-              <CopyButton value={[modelText, colourText].filter(Boolean).join(' · ')} label="Vehicle" />
-            </div>
-            <span className={styles.kvValue}>{modelText || '—'}</span>
-            <span style={{ fontSize: '12px', color: '#475569' }}>Colour: {colourText || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>CTDMS Invoice No.</span>
-              <CopyButton value={ctdmsInvoiceNo} label="CTDMS Invoice No" />
-            </div>
-            <span className={`${styles.kvValue} ${styles.kvValueMono}`}>
-              {ctdmsInvoiceNo || '—'}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Permanent Address</span>
-              <CopyButton value={fullPermAddress} label="Permanent Address" />
-            </div>
-            <span className={styles.kvValue}>{fullPermAddress || '—'}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Temporary Address</span>
-              <CopyButton value={fullTempAddress} label="Temporary Address" />
-            </div>
-            <span className={styles.kvValue}>
-              {fullTempAddress
-                ? s1?.temporary_same_as_permanent
-                  ? `${fullTempAddress} (Same as Permanent)`
-                  : fullTempAddress
-                : '—'}
-            </span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Finance / Hypothecation</span>
-              <CopyButton value={financierBank || financeLabel} label="Hypothecation" />
-            </div>
-            <span className={styles.kvValue}>{financeLabel}</span>
-          </div>
-
-          <div className={styles.kvRow}>
-            <div className={styles.kvTop}>
-              <span className={styles.kvLabel}>Nominee Details</span>
-              <CopyButton value={nomineeName} label="Nominee Name" />
-            </div>
-            <span className={styles.kvValue}>{nomineeDisplay || '—'}</span>
-          </div>
-
-          {s1?.insurance_special_request && (
-            <div className={`${styles.kvRow} ${styles.kvSpan2}`}>
-              <span className={styles.kvLabel}>Insurance Special Notes (Stage 1)</span>
-              <span className={styles.kvValue}>{s1.insurance_special_request}</span>
-            </div>
+          <h3>Customer &amp; Vehicle Details</h3>
+          {refDirty && (
+            <button
+              type="button"
+              className={styles.saveRefBtn}
+              disabled={isSavingRef}
+              onClick={handleSaveRefEdits}
+            >
+              {isSavingRef ? 'Saving...' : 'Save Reference Edits ✓'}
+            </button>
           )}
+        </div>
+
+        <div className={styles.refCard}>
+          {/* Customer Name, Father / Designation, RTO */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Customer Name</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  className={styles.refInnerInput}
+                  value={refFields.customer_name}
+                  onChange={(e) => updateRef({ customer_name: e.target.value })}
+                  placeholder="Registered customer name"
+                />
+                <CopyButton value={refFields.customer_name} label="Customer Name" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Father / S/o · D/o · W/o</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  className={styles.refInnerInput}
+                  value={refFields.relation_designation}
+                  onChange={(e) => updateRef({ relation_designation: e.target.value })}
+                  placeholder="S/o, D/o, W/o or Designation"
+                />
+                <CopyButton value={refFields.relation_designation} label="Father / Designation" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>RTO</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <div className={styles.refSelectSlot}>
+                  <SearchSelect
+                    name="ins_rto_name"
+                    label="RTO"
+                    flush
+                    options={KERALA_RTO_OPTIONS.map((r) => ({ value: r, label: r }))}
+                    value={refFields.rto_name}
+                    allowCustom
+                    placeholder="Search RTO (e.g. KL-41 Aluva)"
+                    onChange={(nextRto) => updateRef({ rto_name: nextRto })}
+                  />
+                </div>
+                <CopyButton value={refFields.rto_name} label="RTO" />
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Line Permanent & Temporary Address with Same as Permanent Checkbox */}
+          <div className={styles.refGrid2}>
+            <div className={styles.addrSubCard}>
+              <div className={styles.addrSubHead}>
+                <span className={styles.addrSubTitle}>Permanent Address</span>
+                <CopyButton value={fullPermAddress} label="Full Permanent Address" />
+              </div>
+              {([
+                ['perm_addr_1', 'Address Line 1'],
+                ['perm_addr_2', 'Address Line 2'],
+                ['perm_addr_3', 'Address Line 3'],
+                ['perm_addr_4', 'Address Line 4'],
+              ] as const).map(([key, labelText]) => (
+                <div key={key} className={styles.refFieldBox}>
+                  <div className={styles.refFieldHead}>
+                    <span className={styles.refFieldLabel}>{labelText}</span>
+                  </div>
+                  <div className={styles.refFieldGroup}>
+                    <input
+                      className={styles.refInnerInput}
+                      value={refFields[key]}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        const tempKey = key.replace('perm_', 'temp_') as 'temp_addr_1' | 'temp_addr_2' | 'temp_addr_3' | 'temp_addr_4';
+                        updateRef({
+                          [key]: nextVal,
+                          ...(refFields.temporary_same_as_permanent ? { [tempKey]: nextVal } : {}),
+                        });
+                      }}
+                      placeholder={labelText}
+                    />
+                    <CopyButton value={refFields[key]} label={`Permanent ${labelText}`} />
+                  </div>
+                </div>
+              ))}
+              <div className={styles.refFieldBox}>
+                <div className={styles.refFieldHead}>
+                  <span className={styles.refFieldLabel}>Permanent PIN</span>
+                </div>
+                <div className={styles.refFieldGroup}>
+                  <input
+                    className={styles.refInnerInput}
+                    maxLength={6}
+                    value={refFields.permanent_pin}
+                    onChange={(e) => {
+                      const nextPin = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      updateRef({
+                        permanent_pin: nextPin,
+                        ...(refFields.temporary_same_as_permanent ? { temporary_pin: nextPin } : {}),
+                      });
+                    }}
+                    placeholder="6-digit PIN"
+                  />
+                  <CopyButton value={refFields.permanent_pin} label="Permanent PIN" />
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.addrSubCard}>
+              <div className={styles.addrSubHead}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className={styles.addrSubTitle}>Temporary Address</span>
+                  <label className={styles.sameCheckLabel}>
+                    <input
+                      type="checkbox"
+                      checked={refFields.temporary_same_as_permanent}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        updateRef({
+                          temporary_same_as_permanent: checked,
+                          ...(checked
+                            ? {
+                                temp_addr_1: refFields.perm_addr_1,
+                                temp_addr_2: refFields.perm_addr_2,
+                                temp_addr_3: refFields.perm_addr_3,
+                                temp_addr_4: refFields.perm_addr_4,
+                                temporary_pin: refFields.permanent_pin,
+                              }
+                            : {}),
+                        });
+                      }}
+                    />
+                    <span>Same as Permanent</span>
+                  </label>
+                </div>
+                <CopyButton value={fullTempAddress} label="Full Temporary Address" />
+              </div>
+              {([
+                ['temp_addr_1', 'perm_addr_1', 'Address Line 1'],
+                ['temp_addr_2', 'perm_addr_2', 'Address Line 2'],
+                ['temp_addr_3', 'perm_addr_3', 'Address Line 3'],
+                ['temp_addr_4', 'perm_addr_4', 'Address Line 4'],
+              ] as const).map(([key, permKey, labelText]) => {
+                const lineVal = refFields.temporary_same_as_permanent ? refFields[permKey] : refFields[key];
+                return (
+                  <div key={key} className={styles.refFieldBox}>
+                    <div className={styles.refFieldHead}>
+                      <span className={styles.refFieldLabel}>{labelText}</span>
+                    </div>
+                    <div className={`${styles.refFieldGroup} ${refFields.temporary_same_as_permanent ? styles.refFieldGroupDisabled : ''}`}>
+                      <input
+                        className={styles.refInnerInput}
+                        disabled={refFields.temporary_same_as_permanent}
+                        value={lineVal}
+                        onChange={(e) => updateRef({ [key]: e.target.value })}
+                        placeholder={labelText}
+                      />
+                      <CopyButton value={lineVal} label={`Temporary ${labelText}`} />
+                    </div>
+                  </div>
+                );
+              })}
+              <div className={styles.refFieldBox}>
+                <div className={styles.refFieldHead}>
+                  <span className={styles.refFieldLabel}>Temporary PIN</span>
+                </div>
+                <div className={`${styles.refFieldGroup} ${refFields.temporary_same_as_permanent ? styles.refFieldGroupDisabled : ''}`}>
+                  <input
+                    className={styles.refInnerInput}
+                    maxLength={6}
+                    disabled={refFields.temporary_same_as_permanent}
+                    value={effectiveTempPin}
+                    onChange={(e) => updateRef({ temporary_pin: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                    placeholder="6-digit PIN"
+                  />
+                  <CopyButton value={effectiveTempPin} label="Temporary PIN" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Model, Suffix, Colour */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Model</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <div className={styles.refSelectSlot}>
+                  <SearchSelect
+                    name="ins_model"
+                    label="Model"
+                    flush
+                    options={toyotaModels.map((m) => ({ value: m, label: m }))}
+                    value={refFields.model}
+                    allowCustom
+                    onChange={(next) => updateRef({ model: next })}
+                  />
+                </div>
+                <CopyButton value={refFields.model} label="Model" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Suffix</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <div className={styles.refSelectSlot}>
+                  <SearchSelect
+                    name="ins_suffix"
+                    label="Suffix"
+                    flush
+                    options={(modelSuffixes[refFields.model] || defaultSuffixChoices).map((s) => ({
+                      value: s,
+                      label: s,
+                    }))}
+                    value={refFields.suffix}
+                    allowCustom
+                    onChange={(next) => updateRef({ suffix: next })}
+                  />
+                </div>
+                <CopyButton value={refFields.suffix} label="Suffix" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Colour</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <div className={styles.refSelectSlot}>
+                  <SearchSelect
+                    name="ins_colour"
+                    label="Colour"
+                    flush
+                    options={(modelColours[refFields.model] || defaultColourChoices).map((c) => ({
+                      value: c,
+                      label: c,
+                    }))}
+                    value={refFields.colour}
+                    allowCustom
+                    onChange={(next) => updateRef({ colour: next })}
+                  />
+                </div>
+                <CopyButton value={refFields.colour} label="Colour" />
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile No. (Aadhaar Linked), PAN No., Email ID */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Mobile No. (Aadhaar Linked)</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  className={styles.refInnerInput}
+                  style={{ color: '#1d4ed8' }}
+                  value={refFields.mobile_aadhaar}
+                  onChange={(e) => updateRef({ mobile_aadhaar: e.target.value })}
+                  placeholder="10-digit mobile"
+                />
+                <CopyButton value={refFields.mobile_aadhaar} label="Mobile Number" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>PAN No.</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  className={`${styles.refInnerInput} ${styles.refInputMono}`}
+                  value={refFields.pan_no}
+                  onChange={(e) => updateRef({ pan_no: e.target.value.toUpperCase() })}
+                  placeholder="PAN Number"
+                />
+                <CopyButton value={refFields.pan_no} label="PAN No" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Email ID</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  type="email"
+                  className={styles.refInnerInput}
+                  value={refFields.email}
+                  onChange={(e) => updateRef({ email: e.target.value })}
+                  placeholder="Customer Email ID"
+                />
+                <CopyButton value={refFields.email} label="Email ID" />
+              </div>
+            </div>
+          </div>
+
+          {/* Chassis, Engine, Aadhaar & DL Numbers */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>VIN / Chassis No.</span>
+              </div>
+              <div className={`${styles.refFieldGroup} ${styles.refFieldGroupReadonly}`}>
+                <span className={`${styles.refReadonlyValue} ${styles.refInputMono}`}>{chassisNo || '—'}</span>
+                <CopyButton value={chassisNo} label="Chassis No" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Engine No.</span>
+              </div>
+              <div className={`${styles.refFieldGroup} ${styles.refFieldGroupReadonly}`}>
+                <span className={`${styles.refReadonlyValue} ${styles.refInputMono}`}>{engineNo || '—'}</span>
+                <CopyButton value={engineNo} label="Engine No" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Aadhaar No. · DL No.</span>
+              </div>
+              <div className={styles.refGrid2} style={{ gap: 8 }}>
+                <div className={styles.refFieldGroup}>
+                  <input
+                    className={`${styles.refInnerInput} ${styles.refInputMono}`}
+                    value={refFields.aadhaar_no}
+                    onChange={(e) => updateRef({ aadhaar_no: e.target.value })}
+                    placeholder="Aadhaar No."
+                  />
+                  <CopyButton value={refFields.aadhaar_no} label="Aadhaar No" />
+                </div>
+                <div className={styles.refFieldGroup}>
+                  <input
+                    className={`${styles.refInnerInput} ${styles.refInputMono}`}
+                    value={refFields.driving_licence_no}
+                    onChange={(e) => updateRef({ driving_licence_no: e.target.value.toUpperCase() })}
+                    placeholder="DL No."
+                  />
+                  <CopyButton value={refFields.driving_licence_no} label="DL No" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* SO Auto-Mapped Insurance Preferences (In-House / Private / Taxi / NCB) — Editable + Fast Copy */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Insurance Type</span>
+              </div>
+              <div className={styles.pillToggleRow}>
+                {([
+                  ['nippon', 'Nippon'],
+                  ['direct', 'Direct'],
+                ] as const).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`${styles.pillToggleBtn} ${
+                      refFields.insurance_provider === val ? styles.pillToggleBtnActive : ''
+                    }`}
+                    onClick={() => {
+                      updateRef({ insurance_provider: val });
+                      if (!isLocked) {
+                        setChannel(val === 'direct' ? 'external' : 'in_house');
+                      }
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                <CopyButton
+                  value={refFields.insurance_provider === 'direct' ? 'Direct / External' : 'In-House (Nippon)'}
+                  label="Insurance Type"
+                />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Usage Category</span>
+              </div>
+              <div className={styles.pillToggleRow}>
+                {([
+                  ['private', 'Private'],
+                  ['taxi', 'Taxi'],
+                ] as const).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`${styles.pillToggleBtn} ${
+                      refFields.insurance_usage === val ? styles.pillToggleBtnActive : ''
+                    }`}
+                    onClick={() => updateRef({ insurance_usage: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                <CopyButton
+                  value={refFields.insurance_usage === 'taxi' ? 'Taxi' : 'Private'}
+                  label="Usage Category"
+                />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>NCB Status</span>
+              </div>
+              <div className={styles.pillToggleRow}>
+                {([
+                  ['yes', 'Yes'],
+                  ['no', 'No'],
+                ] as const).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`${styles.pillToggleBtn} ${
+                      refFields.insurance_ncb === val ? styles.pillToggleBtnActive : ''
+                    }`}
+                    onClick={() => updateRef({ insurance_ncb: val })}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+                {refFields.insurance_ncb === 'yes' && (
+                  <input
+                    className={styles.refInput}
+                    style={{ width: 78, flex: '0 0 78px' }}
+                    value={refFields.insurance_ncb_pct}
+                    onChange={(e) => updateRef({ insurance_ncb_pct: e.target.value })}
+                    placeholder="NCB %"
+                  />
+                )}
+                <CopyButton
+                  value={
+                    refFields.insurance_ncb === 'yes'
+                      ? `NCB Yes${refFields.insurance_ncb_pct ? ` (${refFields.insurance_ncb_pct})` : ''}`
+                      : 'No NCB'
+                  }
+                  label="NCB Status"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Finance / Hypothecation, Nominee & Special Notes */}
+          <div className={styles.refGrid3}>
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Finance / Hypothecation</span>
+              </div>
+              <div className={`${styles.refFieldGroup} ${styles.refFieldGroupReadonly}`}>
+                <span className={styles.refReadonlyValue}>{financeLabel}</span>
+                <CopyButton value={financierBank || financeLabel} label="Hypothecation" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Nominee Details</span>
+              </div>
+              <div className={`${styles.refFieldGroup} ${styles.refFieldGroupReadonly}`}>
+                <span className={styles.refReadonlyValue}>{nomineeDisplay || '—'}</span>
+                <CopyButton value={nomineeDisplay || nomineeName} label="Nominee Details" />
+              </div>
+            </div>
+
+            <div className={styles.refFieldBox}>
+              <div className={styles.refFieldHead}>
+                <span className={styles.refFieldLabel}>Insurance Special Request</span>
+              </div>
+              <div className={styles.refFieldGroup}>
+                <input
+                  className={styles.refInnerInput}
+                  value={refFields.insurance_special_request}
+                  onChange={(e) => updateRef({ insurance_special_request: e.target.value })}
+                  placeholder="Zero Dep / RTI / Add-ons"
+                />
+                <CopyButton value={refFields.insurance_special_request} label="Special Request" />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -670,9 +1049,7 @@ export function InsuranceWorkbench({
       <section className={styles.section} aria-label="Insurance Channel Selection">
         <div className={styles.sectionHeader}>
           <h3>Insurance Decision &amp; Policy Issuance</h3>
-          <span className={styles.tieupLabel}>
-            {isLocked ? 'Click Update Policy to edit details' : 'Complete all mandatory fields to send to Back Office'}
-          </span>
+          {isLocked && <span className={styles.tieupLabel}>Click Update Policy to edit</span>}
         </div>
 
         <div className={styles.channelSwitchGrid} role="tablist" aria-label="Insurance channel">
@@ -690,9 +1067,6 @@ export function InsuranceWorkbench({
               <span className={styles.channelCardTitle}>In-House Insurance (Dealer Tie-Up)</span>
               <span className={styles.channelRecommendedPill}>Tie-up</span>
             </div>
-            <span className={styles.channelCardSub}>
-              Issue policy on insurer portal, upload PDF/JPEG, and record tenure, plan, premium &amp; margin.
-            </span>
           </button>
 
           <button
@@ -709,9 +1083,6 @@ export function InsuranceWorkbench({
               <span className={styles.channelCardTitle}>External Insurance (Outside)</span>
               <span className={styles.channelReportPill}>Reporting</span>
             </div>
-            <span className={styles.channelCardSub}>
-              Customer taking outside policy — log reason for management reports &amp; return to BO.
-            </span>
           </button>
         </div>
 
@@ -937,7 +1308,7 @@ export function InsuranceWorkbench({
               <div className={styles.formGrid2}>
                 <div className={styles.fieldLabel}>
                   <span>
-                    Insurance Company Name <span className={styles.reqStar} aria-hidden="true">*</span>
+                    Insurance Company <span className={styles.reqStar} aria-hidden="true">*</span>
                   </span>
                   <InHouseSelect
                     id={`company-name-${bookingId}`}
@@ -954,7 +1325,7 @@ export function InsuranceWorkbench({
 
                 <div className={styles.fieldLabel}>
                   <span>
-                    Policy Tenure Type <span className={styles.reqStar} aria-hidden="true">*</span>
+                    Policy Tenure <span className={styles.reqStar} aria-hidden="true">*</span>
                   </span>
                   <InHouseSelect
                     id={`policy-tenure-${bookingId}`}
@@ -971,7 +1342,7 @@ export function InsuranceWorkbench({
 
                 <div className={styles.fieldLabel}>
                   <span>
-                    Coverage / Plan Type <span className={styles.reqStar} aria-hidden="true">*</span>
+                    Coverage / Plan <span className={styles.reqStar} aria-hidden="true">*</span>
                   </span>
                   <InHouseSelect
                     id={`coverage-type-${bookingId}`}
@@ -1035,7 +1406,6 @@ export function InsuranceWorkbench({
                     placeholder="Enter margin / profit amount"
                     className={styles.inputControl}
                   />
-                  <span className={styles.fieldHint}>Syncs to Finance Side 3 Commission</span>
                 </label>
 
                 <label className={`${styles.fieldLabel} ${styles.formGridFull}`}>

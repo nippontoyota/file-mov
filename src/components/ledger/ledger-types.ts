@@ -367,6 +367,7 @@ export function scopeLedgerProps<T extends CustomerFileLedgerProps>(props: T): T
   if (allowRoadTax) allowedDocKinds.add('road_tax_receipt');
   if (scope.role === 'BO' || scope.role === 'Accounts' || scope.role === 'Finance' || scope.role === 'Admin') {
     allowedDocKinds.add('accessories_bill');
+    allowedDocKinds.add('temp_registration_certificate');
     allowedDocKinds.add('rto_rc_copy');
     allowedDocKinds.add('gate_pass');
     allowedDocKinds.add('delivery_acknowledgment');
@@ -562,7 +563,12 @@ export function resolveLedgerViewModel(props: CustomerFileLedgerProps): Resolved
 
   const commPinDigits = splitPinDigits(parsed.pin);
   const permPinDigits = splitPinDigits(regStage1?.permanent_pin || parsed.registration_pin || parsed.pin);
-  const tempPinDigits = splitPinDigits(regStage1?.temporary_pin || (regStage1?.temporary_same_as_permanent ? regStage1?.permanent_pin : '') || parsed.pin);
+  const tempPinDigits = splitPinDigits(
+    (regStage1?.temporary_same_as_permanent ? regStage1?.permanent_pin : regStage1?.temporary_pin) ||
+      regStage1?.temporary_pin ||
+      regStage1?.permanent_pin ||
+      parsed.pin,
+  );
 
   const basePayments =
     props.payments && props.payments.length > 0

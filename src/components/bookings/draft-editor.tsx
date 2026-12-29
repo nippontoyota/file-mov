@@ -210,6 +210,7 @@ export function DealDiscountEditor({
   const hasDealValues = Boolean(
     data.purchase_mode ||
       data.financier_name ||
+      data.financier_branch ||
       data.nominee_name ||
       data.likely_delivery_date ||
       Number(data.requested_discount || 0) > 0,

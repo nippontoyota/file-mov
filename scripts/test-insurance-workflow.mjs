@@ -185,7 +185,44 @@ try {
   });
   check(nonInsRecord.error?.code === '42501', 'SO cannot record insurance policy');
 
-  // 4. BO dispatches to Insurance
+  // 4. BO cannot dispatch to Insurance without all 4 KYC docs (Photo, Aadhaar, PAN, Driving Licence)
+  const missingBothIns = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
+  });
+  check(
+    Boolean(missingBothIns.error?.message?.includes('insurance_4_kyc_docs_required')),
+    'BO Insurance dispatch blocked when Customer Photo & Driving Licence are missing',
+  );
+
+  // Attach Customer Photo (still missing Driving Licence -> blocked)
+  const custPhotoDocId = ok(await bo.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'customer_photo', p_filename: 'customer_photo.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await bo.storage.from('booking-documents').upload(custPhotoDocId, pdf, { contentType: 'application/pdf' });
+  ok(await bo.rpc('finalize_booking_document', { p_document: custPhotoDocId, p_revision: revision, p_attestation: proof(custPhotoDocId) }));
+  revision++;
+
+  const missingDlIns = await bo.rpc('dispatch_bo_department', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
+  });
+  check(
+    Boolean(missingDlIns.error?.message?.includes('insurance_4_kyc_docs_required') && missingDlIns.error?.message?.includes('Driving Licence')),
+    'BO Insurance dispatch blocked when Driving Licence is missing',
+  );
+
+  // Attach Driving Licence -> now all 4 KYC docs are ready
+  const dlDocId = ok(await bo.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'driving_licence', p_filename: 'driving_licence.pdf', p_mime: 'application/pdf',
+    p_size: pdf.length, p_sha256: hash,
+  }));
+  await bo.storage.from('booking-documents').upload(dlDocId, pdf, { contentType: 'application/pdf' });
+  ok(await bo.rpc('finalize_booking_document', { p_document: dlDocId, p_revision: revision, p_attestation: proof(dlDocId) }));
+  revision++;
+
+  // BO dispatches to Insurance
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
   }));

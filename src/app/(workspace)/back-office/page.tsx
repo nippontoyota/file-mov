@@ -115,6 +115,7 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
       accounts_completed_at?: string | null;
       rto_registration_no?: string | null;
       reg_completed_at?: string | null;
+      reg_completion_mode?: string | null;
     } | null | undefined;
     acc: { road_tax_receipt_no?: string | null } | null | undefined;
     docs: Array<{ kind: string; status: string }>;
@@ -124,13 +125,14 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
     const isTemp = b.data.registration_type === 'temporary';
     const hasTax = Boolean(b.acc?.road_tax_receipt_no);
     const hasPlate = Boolean(p?.rto_registration_no);
+    const isTempCompleted = isTemp && (Boolean(p?.reg_completed_at) || p?.reg_completion_mode === 'temporary');
     const readyAccountsSend = Boolean(p?.insurance_completed_at && p?.vahan_app_no);
     const vahanVerified = Boolean(p?.vahan_docs_verified_at || p?.road_tax_dispatched_at);
 
     if (
       b.state === 'delivered' ||
       b.state === 'archived' ||
-      (isTemp && (hasTax || p?.reg_completed_at)) ||
+      isTempCompleted ||
       (!isTemp && hasPlate)
     ) {
       return {
@@ -149,6 +151,16 @@ export default async function BackOfficePage({ searchParams }: { searchParams: P
         tone: 'urgent' as const,
         label: 'Verify VAHAN & Send Road Tax',
         sub: 'Tally & FASTag returned from Accounts',
+        tab: 'vahan' as const,
+      };
+    }
+    if (hasTax && isTemp && !isTempCompleted) {
+      return {
+        rank: 2,
+        bucket: 'vahan' as BoBucket,
+        tone: 'urgent' as const,
+        label: 'Upload Temp Certificate',
+        sub: 'Road Tax paid · Temp reg waiting cert',
         tab: 'vahan' as const,
       };
     }

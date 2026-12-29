@@ -2,9 +2,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import styles from './search-select.module.css';
 export type SelectOption = { value: string; label: string };
-export function SearchSelect({ name, label, options, defaultValue = '', value, onChange, required = false, allowCustom = false, maxLength = 200, missing = false, disabled = false, placeholder: placeholderText }: {
+export function SearchSelect({ name, label, options, defaultValue = '', value, onChange, onAddCustom, required = false, allowCustom = false, maxLength = 200, missing = false, disabled = false, flush = false, size = 'md', placeholder: placeholderText }: {
   name: string; label: string; options: readonly SelectOption[]; defaultValue?: string; value?: string;
-  onChange?: (value: string) => void; required?: boolean; allowCustom?: boolean; maxLength?: number; missing?: boolean; disabled?: boolean; placeholder?: string;
+  onChange?: (value: string) => void; onAddCustom?: (value: string) => void; required?: boolean; allowCustom?: boolean; maxLength?: number; missing?: boolean; disabled?: boolean; flush?: boolean; size?: 'md' | 'lg'; placeholder?: string;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -37,6 +37,23 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
     input.current?.focus();
   }
 
+  function addCustom(raw: string) {
+    const clean = raw.trim();
+    if (!clean || disabled || input.current?.matches(':disabled')) return;
+    onAddCustom?.(clean);
+    choose({ value: clean, label: clean });
+  }
+
+  const trimmedActiveQuery = (activeQuery ?? '').trim();
+  const hasExactMatch = trimmedActiveQuery
+    ? options.some(
+        o =>
+          o.label.toLocaleLowerCase() === trimmedActiveQuery.toLocaleLowerCase() ||
+          o.value.toLocaleLowerCase() === trimmedActiveQuery.toLocaleLowerCase(),
+      )
+    : false;
+  const canOfferAddCustom = allowCustom && Boolean(trimmedActiveQuery) && !hasExactMatch;
+
   useEffect(() => {
     input.current?.setCustomValidity(!disabled && !allowCustom && text && (!selectedLabel || activeQuery !== null) ? 'Choose an option from the list.' : '');
   }, [disabled, allowCustom, text, selectedLabel, activeQuery]);
@@ -65,6 +82,9 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
                 : undefined;
               if (exact) change(exact.value);
               else if (!trimmed) change('');
+            } else {
+              const trimmed = query.trim();
+              if (trimmed) onAddCustom?.(trimmed);
             }
             setQuery(null);
           }
@@ -74,7 +94,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
       }}
     >
       <input type="hidden" name={name} value={selected} />
-      <div className={`${styles.control} ${missing ? styles.controlMissing : ''} ${disabled ? styles.controlDisabled : ''}`}>
+      <div className={`${styles.control} ${flush ? styles.controlFlush : ''} ${size === 'lg' ? styles.controlLg : ''} ${missing ? styles.controlMissing : ''} ${disabled ? styles.controlDisabled : ''}`}>
         <input
           ref={input}
           role="combobox"
@@ -123,6 +143,7 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
               event.preventDefault();
               if (active >= 0 && matches[active]) choose(matches[active]);
               else if (matches.length === 1) choose(matches[0]);
+              else if (canOfferAddCustom) addCustom(trimmedActiveQuery);
               else setOpen(false);
             } else if (event.key === 'Escape' && open) {
               event.preventDefault();
@@ -199,9 +220,27 @@ export function SearchSelect({ name, label, options, defaultValue = '', value, o
               {option.label}
             </div>
           ))}
-          {!matches.length && (
+          {canOfferAddCustom && (
+            <div
+              role="option"
+              aria-selected={false}
+              onMouseDown={event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                addCustom(trimmedActiveQuery);
+              }}
+              className={`${styles.option} ${styles.addOption}`}
+            >
+              + Add &ldquo;{trimmedActiveQuery}&rdquo; to dropdown
+            </div>
+          )}
+          {!matches.length && !canOfferAddCustom && (
             <p className={styles.empty}>
-              {allowCustom ? 'No match. Your typed value will be saved.' : 'No matching options.'}
+              {allowCustom ? 'Type a new value to add it to the dropdown.' : 'No matching options.'}
             </p>
           )}
         </div>

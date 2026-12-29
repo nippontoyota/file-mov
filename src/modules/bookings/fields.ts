@@ -22,6 +22,7 @@ export const bookingFields = [
   { key: 'interior_colour', label: 'Interior colour', group: 'Vehicle preferences' },
   { key: 'purchase_mode', label: 'Mode of purchase', group: 'Deal & discount', options: [['cash','Cash'],['in_house_finance','In-House Finance'],['own_finance','Own Finance']] },
   { key: 'financier_name', label: 'Financier / Bank', group: 'Deal & discount' },
+  { key: 'financier_branch', label: 'Bank branch', group: 'Deal & discount' },
   { key: 'nominee_name', label: 'Nominee name', group: 'Deal & discount' },
   { key: 'nominee_relation', label: 'Nominee relation', group: 'Deal & discount' },
   { key: 'requested_discount', label: 'Discount / VAS (Rs.)', group: 'Deal & discount', type: 'number' },

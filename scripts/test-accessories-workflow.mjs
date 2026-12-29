@@ -317,7 +317,18 @@ try {
   });
   check(earlyRto.error && earlyRto.error.message.includes('road_tax_required_for_rto'), 'RTO registration rejected before road tax payment');
 
-  // Dispatch to Insurance & issue policy (Rule D-16 prerequisite for accounts invoice)
+  // Dispatch to Insurance (attach Customer Photo & DL first) & issue policy (Rule D-16 prerequisite for accounts invoice)
+  for (const kind of ['customer_photo', 'driving_licence']) {
+    const kDocId = ok(await bo.rpc('reserve_booking_document', {
+      p_operation: randomUUID(), p_booking: id, p_revision: revision,
+      p_kind: kind, p_filename: `${kind}.pdf`, p_mime: 'application/pdf',
+      p_size: pdf.length, p_sha256: hash,
+    }));
+    await bo.storage.from('booking-documents').upload(kDocId, pdf, { contentType: 'application/pdf' });
+    ok(await bo.rpc('finalize_booking_document', { p_document: kDocId, p_revision: revision, p_attestation: proof(kDocId, hash) }));
+    revision++;
+  }
+
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
   }));

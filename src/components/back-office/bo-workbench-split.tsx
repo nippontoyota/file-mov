@@ -9,6 +9,7 @@ import { BoExtraFormEditor } from './bo-extra-form-editor';
 import { BoStage1Editor } from './bo-stage1-editor';
 import { BoVahanApplicationPane } from './bo-vahan-application-pane';
 import { BoAccountsHandoffModal } from './bo-accounts-handoff-modal';
+import { BoInsuranceHandoffModal } from './bo-insurance-handoff-modal';
 import { dispatchBODepartment } from '@/modules/bookings/actions';
 import { saveBoAddedForms } from '@/modules/back-office/actions';
 import {
@@ -64,7 +65,7 @@ const DEPT_META: Record<DeptKey, { label: string; confirmDesc: string }> = {
   },
   insurance: {
     label: 'Insurance',
-    confirmDesc: 'Hand over BO-finalised vehicle & customer contact details to Insurance desk to issue the motor policy.',
+    confirmDesc: 'Hand over BO-finalised details and all 4 mandatory KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence) to Insurance desk.',
   },
   accounts: {
     label: 'Accounts',
@@ -142,6 +143,10 @@ export function BoWorkbenchSplit({
     const raw = docs.find(d => d.kind === 'customer_photo' && d.status === 'ready');
     return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
   })();
+  const dlDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'driving_licence' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
   const stage1Defaults = buildDefaultStage1({
     bookingData: parsedBookingData,
     financeType: submission?.finance_type,
@@ -150,6 +155,7 @@ export function BoWorkbenchSplit({
     savedStage1: savedS1,
     ctdmsInvoiceNo: submission?.ctdms_invoice_no,
     customerPhotoDocId: photoDocRef?.id || null,
+    drivingLicenceDocId: dlDocRef?.id || null,
   });
 
   const formDocByKey = (key: BoFormKey) => {
@@ -213,10 +219,14 @@ export function BoWorkbenchSplit({
   // Dispatch gates: unlocked once BO finalises Stage 1
   const canDispatchPdi = isStage1Finalised && !isPdiDispatched;
 
-  // Insurance (unlocked after BO finalises Stage 1; strictly complete only when returned to BO)
+  // Insurance (unlocked after BO finalises Stage 1 AND all 4 KYC docs ready: Photo, Aadhaar, PAN, DL)
   const isInsuranceDispatched = Boolean(prep?.insurance_dispatched_at);
   const isInsuranceCompleted = Boolean(prep?.insurance_completed_at);
-  const canDispatchInsurance = (isStage1Finalised || isPdiDone) && !isInsuranceDispatched;
+  const hasAll4InsuranceDocs = Boolean(
+    photoDocRef?.id && aadhaarDocRef?.id && panDocRef?.id && dlDocRef?.id,
+  );
+  const canOpenInsuranceHandoff = (isStage1Finalised || isPdiDone) && !isInsuranceDispatched;
+  const canDispatchInsurance = canOpenInsuranceHandoff && hasAll4InsuranceDocs;
   const canOpenVahanTab = isInsuranceCompleted || isVahanAppSaved;
 
   const insurancePolicyDocRef = (() => {
@@ -247,6 +257,10 @@ export function BoWorkbenchSplit({
     const raw = docs.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
     return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
   })();
+  const tempCertDocRef = (() => {
+    const raw = docs.find(d => d.kind === 'temp_registration_certificate' && d.status === 'ready');
+    return raw ? { id: String(raw.id), filename: raw.filename ? String(raw.filename) : null, version: Number(raw.version) } : null;
+  })();
   const isVahanAndDocsComplete = Boolean(
     isInsuranceCompleted &&
       isVahanAppSaved &&
@@ -262,7 +276,9 @@ export function BoWorkbenchSplit({
   const registrationType: 'temporary' | 'permanent' =
     parsedBookingData.registration_type === 'temporary' ? 'temporary' : 'permanent';
   const permanentPlateNo = prep?.rto_registration_no ? String(prep.rto_registration_no) : '';
-  const isTempRegDone = registrationType === 'temporary' && (hasRoadTaxPaid || Boolean(prep?.reg_completed_at || prep?.rto_completed_at));
+  const isTempRegDone =
+    registrationType === 'temporary' &&
+    (Boolean(prep?.reg_completed_at) || prep?.reg_completion_mode === 'temporary');
   const isPermRegDone = registrationType === 'permanent' && Boolean(permanentPlateNo);
   const isAccountsCompleted = Boolean(prep?.accounts_completed_at || accountsRecord?.status === 'cleared');
   const canDispatchAccounts = isVahanAndDocsComplete && !isAccountsDispatched;
@@ -296,6 +312,13 @@ export function BoWorkbenchSplit({
         kicker: 'Registration Completed ✓',
         title: `Permanent Number Plate Allocated · ${permanentPlateNo}`,
         tone: 'done',
+      };
+    }
+    if (hasRoadTaxPaid && registrationType === 'temporary' && !isTempRegDone) {
+      return {
+        kicker: 'Priority 1 · Action Needed',
+        title: 'Road Tax Paid — Upload Temporary Registration Certificate',
+        tone: 'urgent',
       };
     }
     if (hasRoadTaxPaid && registrationType === 'permanent') {
@@ -410,7 +433,7 @@ export function BoWorkbenchSplit({
     setDeptModal({ dept, mode: 'confirm' });
   };
 
-  const handleConfirmDispatch = () => {
+  const handleConfirmDispatch = (overrideRevision?: number) => {
     if (!deptModal || deptModal.mode !== 'confirm' || isDispatching) return;
     const targetDept = deptModal.dept;
     const opId = dispatchOpRef.current || crypto.randomUUID();
@@ -420,7 +443,7 @@ export function BoWorkbenchSplit({
       const form = new FormData();
       form.set('operation', opId);
       form.set('booking', bookingId);
-      form.set('revision', String(revision));
+      form.set('revision', String(overrideRevision ?? revision));
       form.set('target_dept', targetDept);
       form.set('return_to', `/back-office/${bookingId}?toast=${targetDept}_dispatched`);
       if (typeof window !== 'undefined') {
@@ -780,6 +803,7 @@ export function BoWorkbenchSplit({
                 vehicleInvoiceDoc={vehicleInvoiceDocRef}
                 fastagDoc={fastagDocRef}
                 roadTaxDoc={roadTaxDocRef}
+                tempCertDoc={tempCertDocRef}
                 form20Doc={form20Doc}
                 form21Doc={form21Doc}
                 form22Doc={form22Doc}
@@ -788,6 +812,8 @@ export function BoWorkbenchSplit({
                 stage2ExShowroom={savedS2?.ex_showroom ?? null}
                 stage2TotalA={savedS2?.total_a ?? null}
                 registrationType={registrationType}
+                regCompletedAt={prep?.reg_completed_at ? String(prep.reg_completed_at) : null}
+                regCompletionMode={prep?.reg_completion_mode ? String(prep.reg_completion_mode) : null}
                 rtoRegistrationNo={permanentPlateNo || null}
                 rtoRegistrationDate={prep?.rto_registration_date ? String(prep.rto_registration_date) : null}
                 rtoLocation={prep?.rto_location ? String(prep.rto_location) : null}
@@ -896,7 +922,7 @@ export function BoWorkbenchSplit({
               )
             )}
 
-            {/* 2. Permanent Number Plate Waiting CTA */}
+            {/* 2. Permanent Number Plate / Temporary Certificate Waiting CTA */}
             {hasRoadTaxPaid && !isTempRegDone && !isPermRegDone && (
               <button
                 type="button"
@@ -905,8 +931,8 @@ export function BoWorkbenchSplit({
                   rightPaneRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               >
-                <span>Number Plate · Waiting</span>
-                <span>Allocate →</span>
+                <span>{registrationType === 'temporary' ? 'Temp Certificate · Waiting' : 'Number Plate · Waiting'}</span>
+                <span>{registrationType === 'temporary' ? 'Upload →' : 'Allocate →'}</span>
               </button>
             )}
 
@@ -924,7 +950,7 @@ export function BoWorkbenchSplit({
                     type="button"
                     className={canDispatchInsurance ? styles.railDispatchBtn : styles.railDispatchMutedBtn}
                     onClick={() => {
-                      if (canDispatchInsurance) {
+                      if (canOpenInsuranceHandoff) {
                         openConfirmModal('insurance');
                       } else {
                         setDeptModal({
@@ -936,9 +962,13 @@ export function BoWorkbenchSplit({
                       }
                     }}
                   >
-                    Insurance
+                    {canDispatchInsurance ? 'Insurance (4 Docs ✓)' : 'Insurance'}
                   </button>
-                  {!canDispatchInsurance && <p>Finalise Stage 1 first.</p>}
+                  {!canOpenInsuranceHandoff ? (
+                    <p>Finalise Stage 1 first.</p>
+                  ) : !hasAll4InsuranceDocs ? (
+                    <p>Missing 4 KYC docs (Photo, Aadhaar, PAN, DL).</p>
+                  ) : null}
                 </div>
               )
             )}
@@ -1144,7 +1174,24 @@ export function BoWorkbenchSplit({
               isDispatching={isDispatching}
               error={deptModal.error}
               onCancel={() => setDeptModal(null)}
-              onConfirm={handleConfirmDispatch}
+              onConfirm={() => handleConfirmDispatch()}
+            />
+          ) : deptModal.dept === 'insurance' && deptModal.mode === 'confirm' ? (
+            <BoInsuranceHandoffModal
+              bookingId={bookingId}
+              revision={revision}
+              bookingData={parsedBookingData}
+              stage1={stage1Defaults}
+              allocationRef={allocationRef}
+              submission={submission}
+              customerPhotoDoc={photoDocRef}
+              aadhaarDoc={aadhaarDocRef}
+              panDoc={panDocRef}
+              dlDoc={dlDocRef}
+              isDispatching={isDispatching}
+              error={deptModal.error}
+              onCancel={() => setDeptModal(null)}
+              onConfirm={(rev) => handleConfirmDispatch(rev)}
             />
           ) : (
           <motion.div
@@ -1229,7 +1276,7 @@ export function BoWorkbenchSplit({
                       type="button"
                       className={styles.modalConfirmBtn}
                       disabled={isDispatching}
-                      onClick={handleConfirmDispatch}
+                      onClick={() => handleConfirmDispatch()}
                     >
                       {isDispatching ? 'Sending...' : `Send to ${DEPT_META[deptModal.dept].label}`}
                     </button>

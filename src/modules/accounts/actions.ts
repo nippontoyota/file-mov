@@ -345,11 +345,15 @@ export async function recordRoadTaxPayment(_: ActionState, form: FormData): Prom
     !Array.isArray(bookingRegRow.data)
       ? String((bookingRegRow.data as Record<string, unknown>).registration_type || '').toLowerCase()
       : '';
-  await notifyAssignedSoStage({
-    client,
-    bookingId: id,
-    stage: regType === 'temporary' ? 'temp_reg_completed' : 'perm_waiting_plate',
-  });
+  // Temporary Registration now waits for Back Office to upload the Temporary Registration Certificate
+  // before SO receives the temp_reg_completed notification.
+  if (regType !== 'temporary') {
+    await notifyAssignedSoStage({
+      client,
+      bookingId: id,
+      stage: 'perm_waiting_plate',
+    });
+  }
 
   revalidateAccountsPaths(id);
   return { success: 'Road tax reference & receipt recorded.' };

@@ -39,12 +39,13 @@
   background: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 10px;
-  overflow: hidden;
 }
 
 .sheetHeader {
   padding: 18px 22px;
   border-bottom: 1px solid #e2e8f0;
+  border-top-left-radius: 9px;
+  border-top-right-radius: 9px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -232,14 +233,22 @@
 .footerRow {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   padding-top: 4px;
+}
+
+.savedHint {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #64748b;
 }
 
 .saveBtn {
   height: 40px;
   padding: 0 22px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 7px;
   background: #0d9488;
   color: #ffffff;
@@ -247,14 +256,39 @@
   font-weight: 700;
   cursor: pointer;
   margin: 0 !important;
-  transition: background-color 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .saveBtn:hover:not(:disabled) {
+  filter: none;
   background: #0f766e;
 }
 
 .saveBtn:disabled {
   background: #94a3b8;
   cursor: not-allowed;
+}
+
+.saveBtnSavedPassed:disabled {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+  opacity: 1;
+  cursor: default;
+}
+
+.saveBtnSavedRework:disabled {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+  opacity: 1;
+  cursor: default;
+}
+
+.saveBtnSavedFailed:disabled {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+  opacity: 1;
+  cursor: default;
 }

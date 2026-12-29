@@ -63,6 +63,7 @@ interface InsuranceSplitWorkspaceProps {
   aadhaarDoc?: { id: string } | null;
   panDoc?: { id: string } | null;
   customerPhotoDoc?: { id: string } | null;
+  dlDoc?: { id: string } | null;
   form20Doc?: { id: string; version?: number } | null;
   policyDoc?: { id: string; version?: number } | null;
   asParam?: string;
@@ -79,6 +80,7 @@ export function InsuranceSplitWorkspace({
   aadhaarDoc,
   panDoc,
   customerPhotoDoc,
+  dlDoc,
   form20Doc,
   policyDoc,
   asParam = '',
@@ -86,7 +88,7 @@ export function InsuranceSplitWorkspace({
   const backQueueHref = asParam ? `/insurance?as=${encodeURIComponent(asParam)}` : '/insurance';
 
   return (
-    <div className={splitStyles.shell}>
+    <div style={{ maxWidth: 1080, margin: '0 auto', padding: '4px 12px 56px' }}>
       <div className={splitStyles.workspaceRow}>
         <div className={splitStyles.mainColumn}>
           <div className={splitStyles.topWorkspaceBar}>
@@ -108,7 +110,17 @@ export function InsuranceSplitWorkspace({
 
               <div className={splitStyles.topDossierRow}>
                 <span className={splitStyles.topDossierChip}>
-                  <span className={splitStyles.topDossierKey}>Docs</span>
+                  <span className={splitStyles.topDossierKey}>KYC (4)</span>
+                  {customerPhotoDoc ? (
+                    <DocumentPreviewModal
+                      documentId={customerPhotoDoc.id}
+                      label="Photo"
+                      title="Customer Photo"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ) : (
+                    <span className={splitStyles.topMissingBadge}>Photo Missing</span>
+                  )}
                   {aadhaarDoc ? (
                     <DocumentPreviewModal
                       documentId={aadhaarDoc.id}
@@ -129,9 +141,19 @@ export function InsuranceSplitWorkspace({
                   ) : (
                     <span className={splitStyles.topMissingBadge}>PAN Missing</span>
                   )}
+                  {dlDoc ? (
+                    <DocumentPreviewModal
+                      documentId={dlDoc.id}
+                      label="Driving Licence"
+                      title="Driving Licence"
+                      subtitle={customerName || 'Customer'}
+                    />
+                  ) : (
+                    <span className={splitStyles.topMissingBadge}>DL Missing</span>
+                  )}
                   {Array.from(
                     docs
-                      .filter(d => d.status === 'ready' && EXTRA_KYC_KIND_SET.has(d.kind))
+                      .filter(d => d.status === 'ready' && d.kind !== 'driving_licence' && EXTRA_KYC_KIND_SET.has(d.kind))
                       .reduce((acc, doc) => {
                         if (!acc.has(doc.kind)) acc.set(doc.kind, doc);
                         return acc;
@@ -146,16 +168,6 @@ export function InsuranceSplitWorkspace({
                       subtitle={customerName || 'Customer'}
                     />
                   ))}
-                  {customerPhotoDoc ? (
-                    <DocumentPreviewModal
-                      documentId={customerPhotoDoc.id}
-                      label="Photo"
-                      title="Customer Photo"
-                      subtitle={customerName || 'Customer'}
-                    />
-                  ) : (
-                    <span className={splitStyles.topMissingBadge}>Photo Missing</span>
-                  )}
                   {form20Doc && (
                     <DocumentPreviewModal
                       documentId={form20Doc.id}
@@ -181,6 +193,7 @@ export function InsuranceSplitWorkspace({
             aadhaarDoc={aadhaarDoc}
             panDoc={panDoc}
             customerPhotoDoc={customerPhotoDoc}
+            dlDoc={dlDoc}
             form20Doc={form20Doc}
             asParam={asParam}
           />

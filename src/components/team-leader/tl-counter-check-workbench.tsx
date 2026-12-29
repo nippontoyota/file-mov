@@ -174,6 +174,10 @@ export function TlCounterCheckWorkbench({
     () => documents.find((d) => d.kind === 'customer_photo' && d.status === 'ready') || null,
     [documents],
   );
+  const dlDoc = useMemo(
+    () => documents.find((d) => d.kind === 'driving_licence' && d.status === 'ready') || null,
+    [documents],
+  );
   const advancePayment = payments.find((p) => p.payment_type === 'booking_advance') || payments[0] || null;
   const paymentSlipDocId = advancePayment?.receipt_document_id || advancePayment?.proof_document_id || null;
   const verifiedRegPayments = useMemo(
@@ -191,6 +195,27 @@ export function TlCounterCheckWorkbench({
 
   const isTlReview = booking.state === 'tl_review';
   const asQuery = asParam ? `?as=${asParam}` : '';
+
+  // Collapsible section states: open only what currently needs TL action; collapse checked ✓ items
+  const initTlSigned = Boolean(sub?.tl_approved_at);
+  const initDetailsVerified = Boolean(sub?.tl_details_verified_at);
+  const initHasVin = Boolean(sub?.allocation_ref);
+  const initRegSentToTl = Boolean(sub?.registration_sent_to_tl_at);
+  const initRegSentToSm = Boolean(sub?.registration_sent_to_sm_at);
+  const initHasWrong =
+    sub?.tl_address_status === 'wrong' ||
+    sub?.tl_aadhaar_status === 'wrong' ||
+    sub?.tl_pan_status === 'wrong';
+
+  const [s1Open, setS1Open] = useState<boolean>(
+    isTlReview && (!initDetailsVerified || initHasWrong) && !initTlSigned,
+  );
+  const [s2Open, setS2Open] = useState<boolean>(
+    isTlReview && (!initDetailsVerified || initHasWrong) && !initTlSigned,
+  );
+  const [s3Open, setS3Open] = useState<boolean>(isTlReview && !initTlSigned);
+  const [s4Open, setS4Open] = useState<boolean>(initTlSigned && !initHasVin);
+  const [s5Open, setS5Open] = useState<boolean>(initRegSentToTl && !initRegSentToSm);
 
   // Editable customer & address fields
   const [customerName, setCustomerName] = useState(data.customer_name || '');
@@ -383,6 +408,9 @@ export function TlCounterCheckWorkbench({
         revisionRef.current = Math.max(revisionRef.current, res.revision);
       }
       setDetailsVerified(true);
+      setS1Open(false);
+      setS2Open(false);
+      setS3Open(true);
       setFeedback({ success: res.message || 'Customer details verified. Set post-call options below to unlock Stock Block.' });
       toast.success('Details verified — options unlocked');
       router.refresh();
@@ -412,6 +440,8 @@ export function TlCounterCheckWorkbench({
         revisionRef.current = Math.max(revisionRef.current, res.revision);
       }
       setTlSigned(true);
+      setS3Open(false);
+      setS4Open(true);
       setFeedback({ success: res.message || 'Verified & Signed by TL — Order Completed. Vehicle Blocking unlocked.' });
       toast.success('Verified & Signed by TL — Order Completed');
       router.refresh();
@@ -595,11 +625,12 @@ export function TlCounterCheckWorkbench({
         tlConfirmedDeliveryDate: sub?.tl_confirmed_delivery_date,
         savedStage1: savedS1,
         customerPhotoDocId: customerPhotoDoc?.id,
+        drivingLicenceDocId: dlDoc?.id,
         approvedDiscount: sub?.approved_discount,
         proposedDiscount: data.requested_discount,
         submissionDiscountItems: sub?.discount_items,
       }),
-    [data, sub?.finance_type, sub?.outer_finance_bank, sub?.tl_confirmed_delivery_date, savedS1, customerPhotoDoc?.id, sub?.approved_discount, sub?.discount_items],
+    [data, sub?.finance_type, sub?.outer_finance_bank, sub?.tl_confirmed_delivery_date, savedS1, customerPhotoDoc?.id, dlDoc?.id, sub?.approved_discount, sub?.discount_items],
   );
   const defaultStage2 = useMemo(
     () =>
@@ -626,8 +657,9 @@ export function TlCounterCheckWorkbench({
         hasAadhaar: Boolean(aadhaarDoc),
         hasPan: Boolean(panDoc),
         hasCustomerPhoto: Boolean(customerPhotoDoc),
+        hasDrivingLicence: Boolean(dlDoc),
       }),
-    [defaultStage1, defaultStage2, aadhaarDoc, panDoc, customerPhotoDoc],
+    [defaultStage1, defaultStage2, aadhaarDoc, panDoc, customerPhotoDoc, dlDoc],
   );
 
   function handleVerifyRegistrationTL() {
@@ -663,10 +695,34 @@ export function TlCounterCheckWorkbench({
         return;
       }
       setRegSentToSm(true);
+      setS5Open(false);
       setFeedback({ success: res.message || 'Verified registration sent to Sales Manager.' });
       toast.success(res.message || 'Verified registration sent to Sales Manager.');
       router.refresh();
     });
+  }
+
+  const isStep1Done = Boolean(
+    detailsVerified || isTlSigned || addressStatus === 'right' || addressStatus === 'corrected',
+  );
+  const isStep2Done = Boolean(
+    detailsVerified ||
+      isTlSigned ||
+      ((aadhaarStatus === 'right' || aadhaarStatus === 'replaced') &&
+        (panStatus === 'right' || panStatus === 'replaced')),
+  );
+  const isStep3Done = Boolean(isTlSigned);
+  const isStep4Done = Boolean(effectiveVin);
+  const isStep5Done = Boolean(regSentToSm);
+  const allSectionsOpen = s1Open && s2Open && s3Open && s4Open && (!showRegReviewSection || s5Open);
+
+  function toggleAllSections() {
+    const next = !allSectionsOpen;
+    setS1Open(next);
+    setS2Open(next);
+    setS3Open(next);
+    setS4Open(next);
+    if (showRegReviewSection) setS5Open(next);
   }
 
   const tlSteps = [
@@ -735,6 +791,7 @@ export function TlCounterCheckWorkbench({
           </div>
           <a
             href="#reg-verify"
+            onClick={() => setS5Open(true)}
             style={{
               background: '#0f766e',
               color: '#ffffff',
@@ -856,85 +913,7 @@ export function TlCounterCheckWorkbench({
         })}
       </div>
 
-      {/* Sign-like Confirmation Seal once Verified by TL */}
-      {specialRequest && (
-        <div style={{ marginBottom: '12px' }}>
-          <SpecialRequestBadge
-            active
-            notes={specialRequestNotes || sub?.tl_special_request_notes}
-            variant="banner"
-          />
-        </div>
-      )}
-      {isTlSigned && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
-            flexWrap: 'wrap',
-            padding: '14px 20px',
-            marginBottom: '18px',
-            background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
-            border: '1.5px solid #86efac',
-            borderRadius: '10px',
-            boxShadow: '0 2px 8px rgba(22, 163, 74, 0.08)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <img
-              src="/images/verified.png"
-              alt="Verified by TL Seal"
-              style={{ width: '48px', height: '48px', objectFit: 'contain', transform: 'rotate(-4deg)' }}
-            />
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: '15px', color: '#065f46', letterSpacing: '0.02em' }}>
-                  VERIFIED BY TL · ORDER COMPLETED
-                </strong>
-                <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: '#15803d', color: '#ffffff' }}>
-                  Digitally Signed
-                </span>
-              </div>
-              <div style={{ fontSize: '12.5px', color: '#047857', marginTop: '3px' }}>
-                Signed by <strong>{sub?.tl_approver_name || 'Team Leader'}</strong>
-                {sub?.tl_approved_at
-                  ? ` on ${new Date(sub.tl_approved_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}`
-                  : ' · Just now'}
-                {(sub?.tl_confirmed_delivery_date || confirmedDeliveryDate) && (
-                  <> · Delivery: <strong>{sub?.tl_confirmed_delivery_date || confirmedDeliveryDate}</strong></>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div
-            style={{
-              border: '1px dashed #16a34a',
-              background: '#ffffff',
-              borderRadius: '8px',
-              padding: '8px 14px',
-              textAlign: 'right',
-              minWidth: '170px',
-            }}
-          >
-            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.08em', color: '#64748b', fontWeight: 700 }}>
-              TL Sign-Off Seal
-            </div>
-            <div style={{ fontFamily: 'Georgia, serif', fontStyle: 'italic', fontSize: '15px', fontWeight: 700, color: '#065f46', marginTop: '2px' }}>
-              {sub?.tl_approver_name || 'Team Leader'}
-            </div>
-            <div style={{ fontSize: '10.5px', color: '#15803d', fontWeight: 600 }}>
-              {effectiveVin
-                ? `VIN Blocked: ${effectiveVin}`
-                : blockTriggerRef
-                ? `Block Sent: ${blockTriggerRef}`
-                : 'Ready for Vehicle Blocking'}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Main Split Grid */}
 
       {/* Split Screen */}
       <div className={styles.splitGrid}>
@@ -1058,38 +1037,74 @@ export function TlCounterCheckWorkbench({
           {feedback?.success && <div className={styles.bannerSuccess}>{feedback.success}</div>}
 
           <div className={styles.editorSheet}>
+            <div className={styles.sheetToolbar}>
+              <span className={styles.sheetToolbarTitle}>TL Verification &amp; Blocking</span>
+              <button
+                type="button"
+                className={styles.sheetExpandBtn}
+                onClick={toggleAllSections}
+              >
+                {allSectionsOpen ? 'Collapse All ▴' : 'Expand All ▾'}
+              </button>
+            </div>
+
             {/* 1. Customer & Address Counter-Check */}
-            <section className={styles.sheetSection}>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.cardTitle}>1. Customer &amp; Address Counter-Check</h2>
-                <div className={styles.verdictRow}>
-                  <button
-                    type="button"
-                    disabled={!isTlReview}
-                    onClick={() => setAddressStatus('right')}
-                    className={`${styles.verdictPill} ${addressStatus === 'right' ? styles.verdictPillRightActive : ''}`}
-                  >
-                    Right
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isTlReview}
-                    onClick={() => setAddressStatus('corrected')}
-                    className={`${styles.verdictPill} ${addressStatus === 'corrected' ? styles.verdictPillCorrectedActive : ''}`}
-                  >
-                    Corrected
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isTlReview}
-                    onClick={() => setAddressStatus('wrong')}
-                    className={`${styles.verdictPill} ${addressStatus === 'wrong' ? styles.verdictPillWrongActive : ''}`}
-                  >
-                    Wrong
-                  </button>
+            <section className={styles.sheetAccordionSection}>
+              <div className={styles.sheetAccordionHeader}>
+                <button
+                  type="button"
+                  className={styles.sheetAccordionToggle}
+                  aria-expanded={s1Open}
+                  onClick={() => setS1Open((v) => !v)}
+                >
+                  <span className={styles.sheetChevron} aria-hidden="true">{s1Open ? '▾' : '▸'}</span>
+                  <h2 className={styles.cardTitle}>1. Customer &amp; Address Counter-Check</h2>
+                  {isStep1Done && addressStatus !== 'wrong' && (
+                    <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '2px 8px', fontSize: '10.5px' }}>
+                      ✓ Checked
+                    </span>
+                  )}
+                  {addressStatus === 'wrong' && (
+                    <span className={`${styles.statusBadge} ${styles.badgeRed}`} style={{ padding: '2px 8px', fontSize: '10.5px' }}>
+                      Flagged
+                    </span>
+                  )}
+                </button>
+                <div className={styles.sheetAccordionRight}>
+                  <div className={styles.verdictRow}>
+                    <button
+                      type="button"
+                      disabled={!isTlReview}
+                      onClick={() => setAddressStatus('right')}
+                      className={`${styles.verdictPill} ${addressStatus === 'right' ? styles.verdictPillRightActive : ''}`}
+                    >
+                      Right
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isTlReview}
+                      onClick={() => setAddressStatus('corrected')}
+                      className={`${styles.verdictPill} ${addressStatus === 'corrected' ? styles.verdictPillCorrectedActive : ''}`}
+                    >
+                      Corrected
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isTlReview}
+                      onClick={() => {
+                        setAddressStatus('wrong');
+                        setS1Open(true);
+                      }}
+                      className={`${styles.verdictPill} ${addressStatus === 'wrong' ? styles.verdictPillWrongActive : ''}`}
+                    >
+                      Wrong
+                    </button>
+                  </div>
                 </div>
               </div>
 
+            {s1Open && (
+            <div className={styles.sheetAccordionBody}>
             <div className={styles.fieldGrid}>
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="tl-customer-name">
@@ -1246,14 +1261,31 @@ export function TlCounterCheckWorkbench({
                 </div>
               </div>
             )}
+            </div>
+            )}
             </section>
 
             {/* 2. KYC Documents Counter-Check & Corrections */}
-            <section className={styles.sheetSection}>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.cardTitle}>2. Documents Counter-Check &amp; Corrections</h2>
+            <section className={styles.sheetAccordionSection}>
+              <div className={styles.sheetAccordionHeader}>
+                <button
+                  type="button"
+                  className={styles.sheetAccordionToggle}
+                  aria-expanded={s2Open}
+                  onClick={() => setS2Open((v) => !v)}
+                >
+                  <span className={styles.sheetChevron} aria-hidden="true">{s2Open ? '▾' : '▸'}</span>
+                  <h2 className={styles.cardTitle}>2. Documents Counter-Check &amp; Corrections</h2>
+                  {isStep2Done && (
+                    <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '2px 8px', fontSize: '10.5px' }}>
+                      ✓ Docs Ready
+                    </span>
+                  )}
+                </button>
               </div>
 
+            {s2Open && (
+            <div className={styles.sheetAccordionBody}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {(
                 [
@@ -1371,19 +1403,37 @@ export function TlCounterCheckWorkbench({
                 );
               })}
             </div>
+            </div>
+            )}
             </section>
 
             {/* 3. Role 1 Verification Action + Roles 2-4 Post-Call Options & Stock Block Unlock */}
-            <section className={styles.sheetSection}>
-              <div className={styles.sectionHeader}>
-                <h2 className={styles.cardTitle}>3. Verify Details &amp; Post-Call Confirmation</h2>
-                {detailsVerified && (
-                  <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
-                    Details Verified
-                  </span>
-                )}
+            <section className={styles.sheetAccordionSection}>
+              <div className={styles.sheetAccordionHeader}>
+                <button
+                  type="button"
+                  className={styles.sheetAccordionToggle}
+                  aria-expanded={s3Open}
+                  onClick={() => setS3Open((v) => !v)}
+                >
+                  <span className={styles.sheetChevron} aria-hidden="true">{s3Open ? '▾' : '▸'}</span>
+                  <h2 className={styles.cardTitle}>3. Verify Details &amp; Post-Call Confirmation</h2>
+                </button>
+                <div className={styles.sheetAccordionRight}>
+                  {isStep3Done ? (
+                    <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
+                      ✓ Order Signed
+                    </span>
+                  ) : detailsVerified ? (
+                    <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
+                      ✓ Details Verified
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
+            {s3Open && (
+            <div className={styles.sheetAccordionBody}>
             {isTlReview && !isTlSigned ? (
               <div className={styles.actionStack}>
                 <div className={styles.field}>
@@ -1755,12 +1805,20 @@ export function TlCounterCheckWorkbench({
                 )}
               </div>
             )}
+            </div>
+            )}
             </section>
 
             {/* 4. Vehicle Blocking by TL <-> Stock Blocking Application Bridge */}
-            <section className={styles.sheetSection}>
-              <div className={styles.sectionHeader}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <section className={styles.sheetAccordionSection}>
+              <div className={styles.sheetAccordionHeader}>
+                <button
+                  type="button"
+                  className={styles.sheetAccordionToggle}
+                  aria-expanded={s4Open}
+                  onClick={() => setS4Open((v) => !v)}
+                >
+                  <span className={styles.sheetChevron} aria-hidden="true">{s4Open ? '▾' : '▸'}</span>
                   <h2 className={styles.cardTitle}>4. Vehicle Blocking</h2>
                   {!effectiveVin && blockingPriority.isUrgentMonth && (
                     <span
@@ -1770,10 +1828,11 @@ export function TlCounterCheckWorkbench({
                       {blockingPriority.label}
                     </span>
                   )}
-                </div>
-                {effectiveVin ? (
+                </button>
+                <div className={styles.sheetAccordionRight}>
+                {isStep4Done ? (
                   <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
-                    VIN Blocked: {effectiveVin}
+                    ✓ VIN Blocked: {effectiveVin}
                   </span>
                 ) : blockTriggerRef ? (
                   <span className={`${styles.statusBadge} ${styles.badgeBlue}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
@@ -1788,8 +1847,11 @@ export function TlCounterCheckWorkbench({
                     Locked until TL Signs
                   </span>
                 )}
+                </div>
               </div>
 
+              {s4Open && (
+              <div className={styles.sheetAccordionBody}>
               {!isTlSigned ? (
                 <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
                   Sign order above to unlock Stock Blocking.
@@ -1908,29 +1970,38 @@ export function TlCounterCheckWorkbench({
                   )}
                 </div>
               )}
+              </div>
+              )}
             </section>
 
             {/* 5. Registration Review (Full Details + Editable) & Send to SM */}
             {showRegReviewSection && (
               <section
                 id="reg-verify"
-                className={styles.sheetSection}
+                className={styles.sheetAccordionSection}
                 style={{
                   borderColor: regTlVerified ? '#86efac' : regSentToTl ? '#5eead4' : undefined,
                   background: regTlVerified ? '#f0fdf4' : undefined,
                 }}
               >
-                <div className={styles.sectionHeader}>
-                  <div>
+                <div className={styles.sheetAccordionHeader} style={{ background: 'transparent' }}>
+                  <button
+                    type="button"
+                    className={styles.sheetAccordionToggle}
+                    aria-expanded={s5Open}
+                    onClick={() => setS5Open((v) => !v)}
+                  >
+                    <span className={styles.sheetChevron} aria-hidden="true">{s5Open ? '▾' : '▸'}</span>
                     <h2 className={styles.cardTitle}>5. Registration Review &amp; Send to SM</h2>
-                  </div>
-                  {regSentToSm ? (
+                  </button>
+                  <div className={styles.sheetAccordionRight}>
+                  {isStep5Done ? (
                     <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
-                      Sent to SM
+                      ✓ Sent to SM
                     </span>
                   ) : regTlVerified ? (
                     <span className={`${styles.statusBadge} ${styles.badgeGreen}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
-                      Verified by TL · Send to SM Unlocked
+                      ✓ Verified by TL · Send to SM Unlocked
                     </span>
                   ) : regSentToTl ? (
                     <span className={`${styles.statusBadge} ${styles.badgeAmber}`} style={{ padding: '3px 10px', fontSize: '11px' }}>
@@ -1941,9 +2012,12 @@ export function TlCounterCheckWorkbench({
                       Awaiting SO Registration
                     </span>
                   )}
+                  </div>
                 </div>
 
-                {(regSentToTl || sub?.registration_stage1_saved_at) && (
+                {s5Open && (
+                <div className={styles.sheetAccordionBody}>
+                {(regSentToTl || sub?.registration_stage1_saved_at) ? (
                   <div className={styles.actionStack}>
                     <div
                       style={{
@@ -2044,6 +2118,7 @@ export function TlCounterCheckWorkbench({
                       aadhaarDoc={aadhaarDoc ? { id: aadhaarDoc.id, filename: aadhaarDoc.filename, version: aadhaarDoc.version } : null}
                       panDoc={panDoc ? { id: panDoc.id, filename: panDoc.filename, version: panDoc.version } : null}
                       customerPhotoDoc={customerPhotoDoc ? { id: customerPhotoDoc.id, filename: customerPhotoDoc.filename, version: customerPhotoDoc.version } : null}
+                      dlDoc={dlDoc ? { id: dlDoc.id, filename: dlDoc.filename, version: dlDoc.version } : null}
                       verifiedPayments={verifiedRegPayments}
                       accessoriesBillB={0}
                       discountMatrices={discountMatrices}
@@ -2116,6 +2191,12 @@ export function TlCounterCheckWorkbench({
                       </div>
                     )}
                   </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
+                    Awaiting Sales Officer registration submission.
+                  </p>
+                )}
+                </div>
                 )}
               </section>
             )}

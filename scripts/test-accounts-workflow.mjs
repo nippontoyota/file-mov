@@ -182,7 +182,18 @@ try {
   });
   check(nonAccRecord.error?.code === '42501', 'SO cannot record commercial vehicle invoice');
 
-  // 3. BO dispatches to Insurance
+  // 3. BO attaches Customer Photo & Driving Licence (4 KYC docs total) and dispatches to Insurance
+  for (const kind of ['customer_photo', 'driving_licence']) {
+    const kDocId = ok(await bo.rpc('reserve_booking_document', {
+      p_operation: randomUUID(), p_booking: id, p_revision: revision,
+      p_kind: kind, p_filename: `${kind}.pdf`, p_mime: 'application/pdf',
+      p_size: pdf.length, p_sha256: hash,
+    }));
+    await bo.storage.from('booking-documents').upload(kDocId, pdf, { contentType: 'application/pdf' });
+    ok(await bo.rpc('finalize_booking_document', { p_document: kDocId, p_revision: revision, p_attestation: proof(kDocId, hash) }));
+    revision++;
+  }
+
   ok(await bo.rpc('dispatch_bo_department', {
     p_operation: randomUUID(), p_booking: id, p_revision: revision, p_target_dept: 'insurance',
   }));
@@ -518,7 +529,7 @@ try {
   check(prepAfterPermPlate.rto_registration_no === 'KL-07-CS-4491', 'Permanent plate stored uppercase');
   check(prepAfterPermPlate.reg_completion_mode === 'permanent' && prepAfterPermPlate.reg_completed_at !== null, 'Permanent registration completed after plate allocation');
 
-  // Temporary registration flow: Road Tax completion immediately completes registration
+  // Temporary registration flow: Road Tax leaves Temporary waiting until BO uploads Temporary Registration Certificate
   const tempData = { ...data, customer_code: `TEMP-TEST-${randomUUID()}`, booking_number: 'ACC-TEMP-01', registration_type: 'temporary' };
   const tempId = ok(await so.rpc('save_booking_draft', { p_operation: randomUUID(), p_membership: scope, p_data: tempData, p_confirmed: true }));
   let tempRev = 1;
@@ -555,6 +566,11 @@ try {
   ok(await cashier.rpc('verify_booking_payment', { p_operation: randomUUID(), p_payment_id: tBalId, p_receipt_no: 'REC-TBAL-01', p_proof_document: tBalRcpt }));
   ok(await sm.rpc('handover_to_bo_sm', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev })); tempRev++;
   ok(await bo.rpc('record_bo_pdi', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_status: 'passed', p_inspector: 'Saju K.', p_notes: 'Temp OK' })); tempRev++;
+  for (const kind of ['customer_photo', 'driving_licence']) {
+    const kDocId = ok(await bo.rpc('reserve_booking_document', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_kind: kind, p_filename: `${kind}.pdf`, p_mime: 'application/pdf', p_size: pdf.length, p_sha256: hash }));
+    await bo.storage.from('booking-documents').upload(kDocId, pdf, { contentType: 'application/pdf' });
+    ok(await bo.rpc('finalize_booking_document', { p_document: kDocId, p_revision: tempRev, p_attestation: proof(kDocId, hash) })); tempRev++;
+  }
   ok(await bo.rpc('dispatch_bo_department', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_target_dept: 'insurance' })); tempRev++;
   const tPolDoc = ok(await ins.rpc('reserve_booking_document', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_kind: 'insurance_policy', p_filename: 'tpol.pdf', p_mime: 'application/pdf', p_size: pdf.length, p_sha256: hash }));
   await ins.storage.from('booking-documents').upload(tPolDoc, pdf, { contentType: 'application/pdf' });
@@ -562,8 +578,46 @@ try {
   ok(await ins.rpc('record_insurance_policy', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_company_name: 'ICICI Lombard', p_policy_number: 'POL-TEMP-01', p_policy_type: 'comprehensive_1_3', p_idv: 1850000, p_premium: 46250 })); tempRev++;
   ok(await bo.rpc('dispatch_bo_department', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_target_dept: 'accounts' })); tempRev++;
   ok(await acc.rpc('record_road_tax_payment', { p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_receipt_no: 'KL-TEMP-TAX-01', p_amount: 2950, p_payment_mode: 'upi', p_paid_date: '2026-11-24' })); tempRev++;
-  const prepAfterTempTax = ok(await sm.from('bo_preparations').select('*').eq('booking_id', tempId).single());
-  check(prepAfterTempTax.reg_completion_mode === 'temporary' && prepAfterTempTax.reg_completed_at !== null && prepAfterTempTax.rc_status === 'temporary_completed', 'Temporary registration immediately completed on Road Tax and visible to SM');
+
+  const prepAfterTempTax = ok(await bo.from('bo_preparations').select('*').eq('booking_id', tempId).single());
+  check(prepAfterTempTax.reg_completed_at === null && prepAfterTempTax.reg_completion_mode === null && prepAfterTempTax.rc_status === 'pending', 'Temporary registration stays waiting after Road Tax until BO uploads Temporary Registration Certificate');
+
+  // Negative checks: non-BO caller & missing/wrong certificate document are blocked
+  const unauthTempCert = await acc.rpc('complete_temp_registration', {
+    p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_document_id: tAdvDoc,
+  });
+  check(unauthTempCert.error?.code === '42501', 'Accounts cannot complete Temporary Registration (BO required)');
+
+  const wrongDocTempCert = await bo.rpc('complete_temp_registration', {
+    p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev, p_document_id: tAdvDoc,
+  });
+  check(wrongDocTempCert.error?.message?.includes('temp_reg_certificate_required'), 'Temporary Registration blocked without valid temp_registration_certificate document');
+
+  // BO uploads Temporary Registration Certificate & completes Temporary Registration
+  const tempCertDocId = ok(await bo.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev,
+    p_kind: 'temp_registration_certificate', p_filename: 'temp_cert.pdf',
+    p_mime: 'application/pdf', p_size: pdf.length, p_sha256: hash,
+  }));
+  await bo.storage.from('booking-documents').upload(tempCertDocId, pdf, { contentType: 'application/pdf' });
+  ok(await bo.rpc('finalize_booking_document', { p_document: tempCertDocId, p_revision: tempRev, p_attestation: proof(tempCertDocId, hash) }));
+  tempRev++;
+
+  ok(await bo.rpc('complete_temp_registration', {
+    p_operation: randomUUID(), p_booking: tempId, p_revision: tempRev,
+    p_document_id: tempCertDocId, p_temp_reg_no: 'kl-07-tmp-2026-01',
+  }));
+  tempRev++;
+
+  const prepAfterTempCert = ok(await sm.from('bo_preparations').select('*').eq('booking_id', tempId).single());
+  check(
+    prepAfterTempCert.reg_completion_mode === 'temporary' &&
+    prepAfterTempCert.reg_completed_at !== null &&
+    prepAfterTempCert.rc_status === 'temporary_completed' &&
+    prepAfterTempCert.temp_cert_document_id === tempCertDocId &&
+    prepAfterTempCert.rto_registration_no === 'KL-07-TMP-2026-01',
+    'Temporary registration completes only after BO uploads certificate and is visible to SM'
+  );
   const smAccRead = ok(await sm.from('accounts_records').select('road_tax_receipt_no').eq('booking_id', tempId).single());
   check(smAccRead.road_tax_receipt_no === 'KL-TEMP-TAX-01', 'SM can read completed temporary registration Road Tax receipt');
 

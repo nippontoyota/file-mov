@@ -286,7 +286,7 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
   const tempRegistrations: SmCompletedTempRegistrationItem[] = allBookings
     .filter(b => {
       if (b.data.registration_type !== 'temporary') return false;
-      return Boolean(b.acc?.road_tax_receipt_no) || b.prep?.reg_completion_mode === 'temporary';
+      return Boolean(b.prep?.reg_completed_at) || b.prep?.reg_completion_mode === 'temporary';
     })
     .map(b => {
       const completedAt =
@@ -312,6 +312,8 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
       }).format(completedDate);
       const s1 = (b.sub?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
       const roadTaxDoc = b.documents.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready') || null;
+      const tempCertDoc =
+        b.documents.find(d => d.kind === 'temp_registration_certificate' && d.status === 'ready') || null;
       return {
         bookingId: b.id,
         orderId: b.data.booking_number || b.customer_id || b.id.slice(0, 8),
@@ -331,6 +333,7 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
         completedIstLabel,
         bucket,
         roadTaxDocId: roadTaxDoc?.id || null,
+        tempCertDocId: tempCertDoc?.id || null,
       };
     })
     .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());

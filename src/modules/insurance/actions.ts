@@ -210,3 +210,27 @@ export async function returnInsuranceToBo(input: {
   revalidateInsuranceScopes(bookingId);
   return { ok: true, message: 'Policy issued and file returned to Back Office.' };
 }
+
+export async function saveInsuranceReferenceAction(input: {
+  bookingId: string;
+  payload: Record<string, unknown>;
+  asRole?: string;
+}): Promise<{ ok: boolean; error?: string; message?: string }> {
+  const { client } = await requireStaff(input.asRole || 'ins');
+  if (!uuid.test(input.bookingId)) {
+    return { ok: false, error: 'Invalid booking reference.' };
+  }
+
+  const res = await client.rpc('save_insurance_reference_stage1', {
+    p_operation: randomUUID(),
+    p_booking: input.bookingId,
+    p_payload: input.payload as never,
+  });
+
+  if (res.error) {
+    return { ok: false, error: safeError(res.error) };
+  }
+
+  revalidateInsuranceScopes(input.bookingId);
+  return { ok: true, message: 'Customer & registration reference edits saved.' };
+}

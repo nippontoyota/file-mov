@@ -535,6 +535,14 @@ try {
   ok(await so.storage.from('booking-documents').upload(photoDoc, pdf, { contentType: 'application/pdf' }));
   ok(await so.rpc('finalize_booking_document', { p_document: photoDoc, p_revision: revBeforePhoto, p_attestation: proof(photoDoc) }));
 
+  const revBeforeDl = ok(await so.from('bookings').select('revision').eq('id', id2).single()).revision;
+  const dlDoc = ok(await so.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id2, p_revision: revBeforeDl,
+    p_kind: 'driving_licence', p_filename: 'dl-copy.pdf', p_mime: 'application/pdf', p_size: pdf.length, p_sha256: hash,
+  }));
+  ok(await so.storage.from('booking-documents').upload(dlDoc, pdf, { contentType: 'application/pdf' }));
+  ok(await so.rpc('finalize_booking_document', { p_document: dlDoc, p_revision: revBeforeDl, p_attestation: proof(dlDoc) }));
+
   check(
     (await so.rpc('save_registration_stage2', {
       p_operation: randomUUID(), p_booking: id2, p_payload: { ex_showroom: 3184000 },
@@ -548,12 +556,13 @@ try {
     p_payload: {
       customer_name: 'Kummenchery Hardwares',
       relation_designation: 'Managing Partner',
-      rto_name: 'ERNAKULAM',
+      rto_name: 'KL-07 Ernakulam',
       permanent_address: 'Edappally, Kochi',
       permanent_pin: '682024',
       temporary_same_as_permanent: true,
       mobile_aadhaar: '9847013013',
       email: 'accounts@kummenchery.com',
+      aadhaar_no: '123456789012',
       pan_no: 'AAGFK6328P',
       finance_source: 'customer',
       hypothecation: 'CASH PURCHASE',
@@ -562,8 +571,6 @@ try {
       insurance_ncb: 'no',
       nominee_name: 'Meera Menon',
       nominee_relation: 'Spouse',
-      delivery_date: '2027-01-18',
-      delivery_time: '11:00 AM',
     },
   }));
 
@@ -654,20 +661,20 @@ try {
     'SO blocked from send_registration_to_tl when mandatory KYC, Cost, or Discount fields are missing',
   );
 
-  // SO completes all mandatory Stage 1 fields (including DL No, Nominee Age, Discount Details), then sends to TL
+  // SO completes all mandatory Stage 1 fields (including Aadhaar No, DL No, Nominee Age, Discount Details; delivery optional), then sends to TL
   ok(await so.rpc('save_registration_stage1', {
     p_operation: randomUUID(),
     p_booking: id2,
     p_payload: {
       customer_name: 'Kummenchery Hardwares',
       relation_designation: 'Managing Partner',
-      rto_name: 'ERNAKULAM',
+      rto_name: 'KL-07 Ernakulam',
       permanent_address: 'Edappally, Kochi',
       permanent_pin: '682024',
       temporary_same_as_permanent: true,
       mobile_aadhaar: '9847013013',
-      mobile_fastag: '9847013013',
       email: 'accounts@kummenchery.com',
+      aadhaar_no: '123456789012',
       pan_no: 'AAGFK6328P',
       finance_source: 'customer',
       hypothecation: 'CASH PURCHASE',
@@ -678,8 +685,6 @@ try {
       nominee_name: 'Meera Menon',
       nominee_age: '42',
       nominee_relation: 'Spouse',
-      delivery_date: '2027-01-18',
-      delivery_time: '11:00 AM',
       discount_details: 'Rs. 15,000 Showroom Scheme',
     },
   }));
@@ -702,13 +707,14 @@ try {
     p_payload: {
       customer_name: 'Kummenchery Hardwares',
       relation_designation: 'Managing Partner',
-      rto_name: 'ERNAKULAM',
+      rto_name: 'KL-41 Aluva',
       permanent_address: 'Edappally, Kochi',
       permanent_pin: '682024',
       temporary_same_as_permanent: true,
       mobile_aadhaar: '9847013013',
       mobile_fastag: '9847013013',
       email: 'accounts@kummenchery.com',
+      aadhaar_no: '123456789012',
       pan_no: 'AAGFK6328P',
       finance_source: 'customer',
       hypothecation: 'CASH PURCHASE',

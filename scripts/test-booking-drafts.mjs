@@ -10,7 +10,7 @@ function check(value,label){assert.ok(value,label);checks++;}
 async function login(email){const c=client();assert.ifError((await c.auth.signInWithPassword({email,password:'Local-demo-only-2026!'})).error);return c;}
 const scope='d4000000-0000-0000-0000-000000000002';
 const customerId=`000-${randomUUID()}`;
-const fields={customer_code:customerId,customer_name:'Synthetic booking customer',booking_number:'SYN-BOOK-01',communication_address:'Synthetic address',model:'Innova HyCross',suffix_1:'Synthetic preference A',suffix_2:'Synthetic preference B',colour_1:'White',colour_2:'Silver',booking_date:'2026-11-10'};
+const fields={customer_code:customerId,customer_name:'Synthetic booking customer',booking_number:'SYN-BOOK-01',communication_address:'Synthetic address',model:'Innova HyCross',suffix_1:'Synthetic preference A',suffix_2:'Synthetic preference B',colour_1:'White',colour_2:'Silver',booking_date:'2026-11-10',financier_name:'SBI',financier_branch:'Kakkanad'};
 try {
  const so=await login('so2@example.test');const tl=await login('tl3@example.test');const sm=await login('sm4@example.test');const admin=await login('admin1@example.test');
  const otherSo=await login('so11@example.test');const south=await login('so13@example.test');const bo=await login('bo5@example.test');

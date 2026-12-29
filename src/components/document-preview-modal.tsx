@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '@/components/workspace/icon';
 import styles from './document-preview-modal.module.css';
 
@@ -88,7 +89,7 @@ export function DocumentPreviewModal({
         <span>{label}</span>
       </button>
 
-      {isOpen && (
+      {isOpen && typeof document !== 'undefined' && createPortal(
         <div
           className={styles.overlay}
           onClick={() => setIsOpen(false)}
@@ -165,7 +166,8 @@ export function DocumentPreviewModal({
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

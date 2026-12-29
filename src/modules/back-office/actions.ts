@@ -7,6 +7,7 @@ import type { Json } from '@/lib/database.types';
 import { safeError, textField, uuid } from '@/lib/errors';
 import { inspectDocument } from '@/modules/bookings/documents';
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
+import { notifyAssignedSoStage } from '@/modules/notifications/so-whatsapp';
 import type { Form20Data } from './form20-types';
 import type { BoFormKey } from './forms-catalog';
 import type { ExtraFormKey, ExtraFormValues } from './extra-forms';
@@ -68,7 +69,7 @@ export async function boFinaliseStage1Action(input: {
   revalidatePath(`/accessories/${input.bookingId}`);
   revalidatePath(`/accounts/${input.bookingId}`);
   revalidatePath(`/bookings/${input.bookingId}`);
-  invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts);
+  invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts, CACHE_TAGS.suggestions);
 
   return {
     success: true,
@@ -120,7 +121,7 @@ export async function saveForm20Data(
 
     revalidatePath(`/back-office/${bookingId}`);
     revalidatePath(`/bookings/${bookingId}`);
-    invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts);
+    invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts, CACHE_TAGS.suggestions);
 
     return { success: true };
   } catch (err) {
@@ -293,7 +294,7 @@ export async function saveBoVahanApplicationAction(
   revalidatePath(`/accounts/${bookingId}`);
   revalidatePath('/accounts');
   revalidatePath(`/insurance/${bookingId}`);
-  invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts);
+  invalidateTags(CACHE_TAGS.queues.backOffice, CACHE_TAGS.queues.insurance, CACHE_TAGS.queues.accounts, CACHE_TAGS.suggestions);
 
   return {
     success: true,
@@ -352,7 +353,7 @@ export async function verifyBoVahanAndSendRoadTaxAction(form: FormData): Promise
   };
 }
 
-export type BoStatutoryDocKind = 'sale_letter' | 'disclaimer' | 'vahan_ack';
+export type BoStatutoryDocKind = 'sale_letter' | 'disclaimer' | 'vahan_ack' | 'temp_registration_certificate';
 
 export async function uploadBoStatutoryDocAction(form: FormData): Promise<{
   success?: boolean;
@@ -376,7 +377,7 @@ export async function uploadBoStatutoryDocAction(form: FormData): Promise<{
   if (!uuid.test(bookingId) || !Number.isSafeInteger(revision) || revision < 1) {
     return { error: 'Refresh the file before uploading documents.' };
   }
-  if (!['sale_letter', 'disclaimer', 'vahan_ack'].includes(kind)) {
+  if (!['sale_letter', 'disclaimer', 'vahan_ack', 'temp_registration_certificate'].includes(kind)) {
     return { error: 'Unsupported document type for Back Office upload.' };
   }
   if (!(file instanceof File) || file.size <= 0) {
@@ -437,19 +438,173 @@ export async function uploadBoStatutoryDocAction(form: FormData): Promise<{
         ? 'Sale Letter'
         : kind === 'disclaimer'
         ? 'Customer Disclaimer'
+        : kind === 'temp_registration_certificate'
+        ? 'Temporary Registration Certificate'
         : 'VAHAN Acknowledgement';
 
     return {
       success: true,
       docId,
       filename,
-      message: `${friendly} uploaded and attached for Accounts.`,
+      message:
+        kind === 'temp_registration_certificate'
+          ? 'Temporary Registration Certificate uploaded. Confirm completion to mark registration done.'
+          : `${friendly} uploaded and attached for Accounts.`,
     };
   } catch (err) {
     return {
       error: err instanceof Error ? err.message : 'Upload failed. Choose a valid PDF, JPEG, or PNG.',
     };
   }
+}
+
+export interface CompleteTempRegResult {
+  success?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export async function completeTempRegistrationAction(
+  form: FormData,
+): Promise<CompleteTempRegResult> {
+  const asRole = String(form.get('as_role') || form.get('as') || 'bo').trim() || 'bo';
+  const session = await requireStaff(asRole);
+  const boRole = session.memberships.find((m) => ['BO', 'Admin'].includes(m.role));
+  if (!boRole) {
+    return { error: 'Permission denied: Back Office role required.' };
+  }
+
+  const bookingId = String(form.get('booking') || '');
+  const operation = String(form.get('operation') || randomUUID());
+  let revision = Number(form.get('revision'));
+  const tempRegNo = textField(form, 'temp_reg_no', 64).toUpperCase();
+  let documentId = String(form.get('temp_cert_doc_id') || '').trim();
+  const certFile = form.get('temp_cert_file');
+
+  if (!uuid.test(bookingId) || !uuid.test(operation) || !Number.isSafeInteger(revision) || revision < 1) {
+    return { error: 'Refresh the file before completing Temporary Registration.' };
+  }
+
+  if (certFile instanceof File && certFile.size > 0) {
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(certFile.type)) {
+      return { error: 'Temporary Registration Certificate must be a PDF, JPEG, or PNG file.' };
+    }
+    const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
+    if (!secret) return { error: 'Document verification service unconfigured.' };
+
+    try {
+      const bytes = new Uint8Array(await certFile.arrayBuffer());
+      const hash = inspectDocument(bytes, certFile.type);
+      const filename =
+        certFile.name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 200) ||
+        'temp_registration_certificate.pdf';
+
+      const reserved = await session.client.rpc('reserve_booking_document', {
+        p_operation: randomUUID(),
+        p_booking: bookingId,
+        p_revision: revision,
+        p_kind: 'temp_registration_certificate',
+        p_filename: filename,
+        p_mime: certFile.type,
+        p_size: bytes.length,
+        p_sha256: hash,
+      });
+
+      if (reserved.error || !reserved.data) {
+        return { error: safeError(reserved.error) };
+      }
+
+      const uploadedId = reserved.data;
+      const uploaded = await session.client.storage.from('booking-documents').upload(uploadedId, bytes, {
+        contentType: certFile.type,
+        upsert: false,
+      });
+      if (uploaded.error && !['409', '400'].includes(String(uploaded.error.statusCode))) {
+        return { error: 'File upload did not complete. Please retry.' };
+      }
+
+      const attestation = createHmac('sha256', secret).update(`${uploadedId}:${hash}`).digest('hex');
+      const finalized = await session.client.rpc('finalize_booking_document', {
+        p_document: uploadedId,
+        p_revision: revision,
+        p_attestation: attestation,
+      });
+      if (finalized.error) {
+        return { error: safeError(finalized.error) };
+      }
+      revision += 1;
+      documentId = uploadedId;
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : 'Upload failed. Choose a valid PDF, JPEG, or PNG.',
+      };
+    }
+  } else if (!uuid.test(documentId)) {
+    const { data: latestCert } = await session.client
+      .from('booking_documents')
+      .select('id')
+      .eq('booking_id', bookingId)
+      .eq('kind', 'temp_registration_certificate')
+      .in('status', ['ready', 'finalized'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latestCert?.id) {
+      documentId = latestCert.id;
+    }
+  }
+
+  if (!uuid.test(documentId)) {
+    return { error: 'Upload the Temporary Registration Certificate (PDF, JPEG, or PNG) first.' };
+  }
+
+  const { error } = await session.client.rpc('complete_temp_registration', {
+    p_operation: operation,
+    p_booking: bookingId,
+    p_revision: revision,
+    p_document_id: documentId,
+    p_temp_reg_no: tempRegNo || undefined,
+  });
+
+  if (error) {
+    const msg = error.message || '';
+    if (msg.includes('stale_revision')) {
+      return { error: 'This file was updated elsewhere. Refresh and retry.' };
+    }
+    if (msg.includes('road_tax_payment_required')) {
+      return { error: 'Accounts must pay and return Road Tax before completing Temporary Registration.' };
+    }
+    if (msg.includes('temp_reg_certificate_required')) {
+      return { error: 'Upload the Temporary Registration Certificate (PDF, JPEG, or PNG) before completing.' };
+    }
+    if (msg.includes('temp_registration_required')) {
+      return { error: 'This booking is Permanent Registration; allocate a number plate instead.' };
+    }
+    return { error: msg || 'Could not complete Temporary Registration.' };
+  }
+
+  await notifyAssignedSoStage({
+    client: session.client,
+    bookingId,
+    stage: 'temp_reg_completed',
+  });
+
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${bookingId}`);
+  revalidatePath('/sales-manager');
+  revalidatePath(`/sales-manager/${bookingId}`);
+  revalidatePath(`/bookings/${bookingId}`);
+  revalidatePath(`/accounts/${bookingId}`);
+  invalidateTags(
+    CACHE_TAGS.queues.backOffice,
+    CACHE_TAGS.queues.salesManager,
+    CACHE_TAGS.queues.accounts,
+  );
+
+  return {
+    success: true,
+    message: 'Temporary Registration Certificate saved and registration marked completed.',
+  };
 }
 
 export async function saveBoExtraFormData(
