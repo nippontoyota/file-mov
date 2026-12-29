@@ -11,6 +11,10 @@ import {
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import {
+  RegistrationTypePill,
+  extractRegistrationType,
+} from '@/components/workspace/registration-type-pill';
+import {
   AccountsWorkbench,
   type AccessoriesSummary,
   type AccountsRecordData,
@@ -186,6 +190,7 @@ export function AccountsSplitWorkspace({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   <h1 className={wbStyles.title}>{customerName || 'Customer Booking'}</h1>
+                  <RegistrationTypePill type={extractRegistrationType(booking.data)} showMissing />
                   <SpecialRequestBadge
                     active={Boolean(submission?.tl_special_request)}
                     notes={submission?.tl_special_request_notes}

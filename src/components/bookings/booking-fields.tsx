@@ -220,7 +220,10 @@ export function BookingFields({
               const multiline = 'type' in field && field.type === 'textarea';
               const readOnly = !editable || (group === 'Registration details' && same);
               const options = 'options' in field
-                ? [{ value: '', label: 'Not recorded' }, ...field.options.map(([value, label]) => ({ value, label }))]
+                ? [
+                    ...(field.key === 'registration_type' ? [] : [{ value: '', label: 'Not recorded' }]),
+                    ...field.options.map(([value, label]) => ({ value, label })),
+                  ]
                 : choices(field.key).map(value => ({ value, label: value }));
               const suggest = ['model', 'suffix_1', 'colour_1', 'interior_colour', 'tl_name', 'financier_name', 'nominee_relation', 'registration_model', 'registration_suffix', 'registration_colour'].includes(field.key);
               const value = effective[field.key] || '';

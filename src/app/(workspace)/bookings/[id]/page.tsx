@@ -38,6 +38,7 @@ import { DraftEditor, DealDiscountEditor } from '@/components/bookings/draft-edi
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { ObfPreviewModal } from '@/components/bookings/obf-preview-modal';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { CustomerFileLedgerModal } from '@/components/ledger/customer-file-ledger';
 import { scopeLedgerProps, type LedgerViewerRole } from '@/components/ledger/ledger-types';
 import { Form20EditorModal } from '@/components/back-office/form20-editor-modal';
@@ -1577,6 +1578,7 @@ export default async function Booking({
             <div className={dossier.titleLine}>
               <h1>{data.customer_name || 'Booking file'}</h1>
               <span className={statusPillClass}>{statusLabel}</span>
+              <RegistrationTypePill type={data.registration_type} showMissing />
             </div>
             <div className={dossier.subtitle}>
               <span className={dossier.orderCode}>Order ID: {data.booking_number || 'Pending'}</span>

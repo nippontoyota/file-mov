@@ -4,6 +4,7 @@ import { requireSales } from '@/modules/bookings/session';
 import { bookingData } from '@/modules/bookings/fields';
 import { Icon } from '@/components/workspace/icon';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { DeleteBookingButton } from '@/components/bookings/delete-booking-button';
 import { BookingsAutoSearch } from '@/components/bookings/bookings-auto-search';
 import styles from '@/components/bookings/booking.module.css';
@@ -143,7 +144,7 @@ export default async function Bookings({ searchParams }: { searchParams: Promise
         <Link href={`/bookings/${b.id}${asQuery}`} className={styles.rowLink} aria-label={`Open Order ID ${data.booking_number || b.id.slice(0,8)} for ${data.customer_name || 'unnamed customer'}`}>
           <span className={styles.slCol}>{(page - 1) * 50 + index + 1}</span>
           <span><strong>{data.booking_number || 'Pending'}</strong></span>
-          <span><strong>{data.customer_name || 'Customer not entered'}</strong><small>{b.so_name}</small>{subRaw?.tl_special_request && <span style={{ display: 'inline-block', marginTop: '4px' }}><SpecialRequestBadge active notes={subRaw.tl_special_request_notes} compact /></span>}</span>
+          <span><strong>{data.customer_name || 'Customer not entered'}</strong><small>{b.so_name}</small><span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}><RegistrationTypePill type={data.registration_type} compact showMissing />{subRaw?.tl_special_request && <SpecialRequestBadge active notes={subRaw.tl_special_request_notes} compact />}</span></span>
           <span><strong>{data.model || 'Model not entered'}</strong><small>{[data.suffix_1, data.colour_1].filter(Boolean).join(' · ')}</small></span>
           <span>
             {vin ? (

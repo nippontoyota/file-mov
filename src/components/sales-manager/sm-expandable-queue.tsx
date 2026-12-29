@@ -9,6 +9,7 @@ import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { RegistrationFlowModal } from '@/components/bookings/registration-flow-modal';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import {
   SmDiscountSplitControl,
   type SmApprovePayload,
@@ -276,11 +277,12 @@ export function SmExpandableQueue({
                       <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
                         SO: {item.so_name || 'Sales Officer'} · {item.team_name}
                       </div>
-                      {item.sub?.tl_special_request && (
-                        <div style={{ marginTop: '4px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                        <RegistrationTypePill type={item.data.registration_type} compact showMissing />
+                        {item.sub?.tl_special_request && (
                           <SpecialRequestBadge active notes={item.sub.tl_special_request_notes} compact />
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </td>
 
                     <td>

@@ -5,6 +5,10 @@ import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import {
+  RegistrationTypePill,
+  extractRegistrationType,
+} from '@/components/workspace/registration-type-pill';
 import { InsuranceWorkbench, type InsurancePolicyRecord } from './insurance-workbench';
 import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { Json } from '@/lib/database.types';
@@ -95,6 +99,7 @@ export function InsuranceSplitWorkspace({
                 <span className={splitStyles.topBookingMeta}>
                   Order ID: {bookingNumber || booking.id.slice(0, 8)}
                 </span>
+                <RegistrationTypePill type={extractRegistrationType(booking.data)} showMissing />
                 <SpecialRequestBadge
                   active={Boolean(submission?.tl_special_request)}
                   notes={submission?.tl_special_request_notes}

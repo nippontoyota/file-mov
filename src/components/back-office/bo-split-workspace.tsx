@@ -6,6 +6,10 @@ import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import {
+  RegistrationTypePill,
+  extractRegistrationType,
+} from '@/components/workspace/registration-type-pill';
 import type { LedgerPaymentItem } from '@/components/ledger/ledger-types';
 import { BoWorkbenchSplit } from './bo-workbench-split';
 import type { Json } from '@/lib/database.types';
@@ -87,6 +91,7 @@ export function BoSplitWorkspace({
                   <span className={splitStyles.topBookingMeta}>
                     Order ID: {bookingNumber || booking.id.slice(0, 8)} · {booking.branches?.name || 'Showroom'}
                   </span>
+                  <RegistrationTypePill type={extractRegistrationType(booking.data)} showMissing />
                   <SpecialRequestBadge
                     active={Boolean(submission?.tl_special_request)}
                     notes={submission?.tl_special_request_notes}

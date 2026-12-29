@@ -6,6 +6,7 @@ import { bookingData } from '@/modules/bookings/fields';
 import { Icon } from '@/components/workspace/icon';
 import { QueueAutoSearch } from '@/components/workspace/queue-auto-search';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { TlExcelToolbar } from '@/components/team-leader/tl-excel-toolbar';
 import { TlVehicleChangeModal, type PendingVehicleChangeItem } from '@/components/team-leader/tl-vehicle-change-modal';
 import { TlRegistrationPopup, type PendingTlRegistrationItem } from '@/components/team-leader/tl-registration-popup';
@@ -518,11 +519,12 @@ export default async function TeamLeaderPage({ searchParams }: { searchParams: P
                         <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
                           SO: {b.so_name || 'Sales Officer'}
                         </div>
-                        {b.specialRequest && (
-                          <div style={{ marginTop: '4px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                          <RegistrationTypePill type={b.data?.registration_type} compact showMissing />
+                          {b.specialRequest && (
                             <SpecialRequestBadge active notes={b.sub?.tl_special_request_notes} compact />
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </td>
                       <td>
                         <strong style={{ fontSize: '13px' }}>

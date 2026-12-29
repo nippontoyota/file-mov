@@ -5,6 +5,7 @@ import { requireStaff } from '@/modules/identity/session';
 import { Icon } from '@/components/workspace/icon';
 import { QueueAutoSearch } from '@/components/workspace/queue-auto-search';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { bookingData } from '@/modules/bookings/fields';
 import { cachedQuery, CACHE_TAGS } from '@/lib/cache-tags';
 import styles from './accounts.module.css';
@@ -260,11 +261,12 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                   <small>
                     Order {b.data.booking_number || '—'} · {b.so_name}
                   </small>
-                  {b.sub?.tl_special_request && (
-                    <div style={{ marginTop: '4px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '4px' }}>
+                    <RegistrationTypePill type={b.data.registration_type} compact showMissing />
+                    {b.sub?.tl_special_request && (
                       <SpecialRequestBadge active notes={b.sub.tl_special_request_notes} compact />
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
 
                 <div className={styles.vehicleCol}>

@@ -64,6 +64,9 @@ export async function saveBooking(_: ActionState, form: FormData): Promise<Actio
       data[target as keyof BookingData] = data[source] || '';
     }
   }
+  if (data.registration_type !== 'permanent' && data.registration_type !== 'temporary') {
+    return { error: 'Select Registration type (Permanent or Temporary).' };
+  }
   const result = await client.rpc('save_booking_draft', { p_operation: operation, p_membership: membership, p_data: data, p_confirmed: true, p_booking: id || undefined, p_revision: id ? revision : undefined });
   if (result.error || !result.data) {
     if (result.error?.message?.includes('duplicate_order_id') || result.error?.code === '23505') {

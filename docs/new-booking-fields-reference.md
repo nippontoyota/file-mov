@@ -27,7 +27,7 @@ Exact breakdown of the **New booking file** screen (`/bookings/new?as=so`), cove
 | **Customer ID** | `customer_code` | `text` | No | `200` | `e.g. 73642` | Free text (CTDMS Customer Code). |
 | **TL name** | `tl_name` | Combobox (`SearchSelect`, `allowCustom: true`) | No (highlighted if missing on lookup/edit) | `200` | `Search or select` | Dynamic suggestions from the last 120 active RLS-visible bookings (`suggestions.tl_name`), plus free-text custom entry. |
 | **GST billing** | `gst_billing` | Combobox (`SearchSelect`, `allowCustom: false`) | No (highlighted if missing on lookup/edit) | `200` | `Not recorded` | Strictly constrained to:<br>- `""` → **Not recorded**<br>- `"yes"` → **Yes**<br>- `"no"` → **No** |
-| **Registration** | `registration_type` | Combobox (`SearchSelect`, `allowCustom: false`) | No (highlighted if missing on lookup/edit) | `200` | `Not recorded` | Strictly constrained to:<br>- `""` → **Not recorded**<br>- `"permanent"` → **Permanent**<br>- `"temporary"` → **Temporary** |
+| **Registration** | `registration_type` | Combobox (`SearchSelect`, `allowCustom: false`) | **Yes** (`*`) | `200` | `Select...` (blank until chosen) | Strictly required (`"Not recorded"` removed):<br>- `"permanent"` → **Permanent**<br>- `"temporary"` → **Temporary** |
 
 ---
 

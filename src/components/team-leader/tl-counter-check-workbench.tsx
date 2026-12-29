@@ -37,6 +37,7 @@ import {
 } from '@/modules/bookings/options';
 import { getDeliveryBlockingPriority } from '@/modules/team-leader/priority';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { toast } from '@/components/toast';
 import type { BookingData } from '@/modules/bookings/fields';
 import type { Json } from '@/lib/database.types';
@@ -752,6 +753,7 @@ export function TlCounterCheckWorkbench({
         <div className={styles.headerTitleGroup}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <h1>{customerName || 'Customer Booking File'}</h1>
+            <RegistrationTypePill type={data.registration_type} showMissing />
             <SpecialRequestBadge
               active={specialRequest}
               notes={specialRequestNotes || sub?.tl_special_request_notes}

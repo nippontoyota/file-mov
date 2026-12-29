@@ -10,6 +10,7 @@ import { ObfPreviewModal, type SubmissionInfo } from '@/components/bookings/obf-
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
 import { RegistrationFlowModal } from '@/components/bookings/registration-flow-modal';
 import {
   SmDiscountSplitControl,
@@ -343,6 +344,7 @@ export function SmFileWorkbench({
         <div className={styles.headerTitleGroup}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <h1 style={{ margin: 0 }}>{data.customer_name || 'Customer Booking File'}</h1>
+            <RegistrationTypePill type={data.registration_type} showMissing />
             <SpecialRequestBadge active={Boolean(sub?.tl_special_request)} notes={sub?.tl_special_request_notes} />
           </div>
           <div className={styles.headerMeta}>
