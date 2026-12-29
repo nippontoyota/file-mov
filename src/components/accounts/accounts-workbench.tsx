@@ -265,6 +265,7 @@ export function AccountsWorkbench({
   const hasInvoice = Boolean(accounts?.invoice_number);
   const hasFastag = Boolean(accounts?.fastag_tag_id);
   const hasRoadTax = Boolean(accounts?.road_tax_receipt_no);
+  const hasRoadTaxFlow = Boolean(hasRoadTax && roadTaxDoc?.id);
   const isReturnedToBo = Boolean(prep?.accounts_returned_at);
   const isRoadTaxUnlocked = Boolean(prep?.road_tax_dispatched_at || prep?.vahan_docs_verified_at || hasRoadTax);
   const readyToReturnToBo = hasTallyFlow && hasFastagFlow;
@@ -1068,8 +1069,10 @@ export function AccountsWorkbench({
                 <div className={styles.formSubmitWrap}>
                   <ActionForm
                     action={recordRoadTaxPayment}
-                    label={hasRoadTax ? 'Update Road Tax Reference & Receipt' : 'Save Road Tax Reference & Receipt'}
+                    label="Save Road Tax Reference & Receipt"
                     centerSubmit
+                    hideInlineSuccess
+                    hideSubmit={hasRoadTaxFlow && !selectedRoadTaxFile}
                     disabled={!isRoadTaxUnlocked}
                     disabledReason="Waiting for Back Office to tick the VAHAN verification checkbox."
                   >
@@ -1155,9 +1158,11 @@ export function AccountsWorkbench({
               </div>
 
               {/* Complete Clearance & Return to BO */}
-              <div className={styles.card}>
-                <div className={styles.cardHeader}>
-                  <h3>Clear &amp; Return File to Back Office</h3>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', padding: '4px 0', textAlign: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <h3 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, color: '#0f172a' }}>
+                    Clear &amp; Return File to Back Office
+                  </h3>
                   <span className={styles.cardHint}>
                     {readyForClearance
                       ? 'Invoice, FASTag, and Road Tax recorded.'
@@ -1166,14 +1171,14 @@ export function AccountsWorkbench({
                 </div>
 
                 {isCleared ? (
-                  <div className={styles.issuedSummaryBanner}>
+                  <div className={styles.issuedSummaryBanner} style={{ width: '100%', textAlign: 'left' }}>
                     <div className={styles.issuedSummaryText}>
                       <strong>Accounts Clearance Completed</strong>
                       <small>File returned to Back Office for RTO registration.</small>
                     </div>
                   </div>
                 ) : (
-                  <div className={styles.formSubmitWrap}>
+                  <div className={styles.formSubmitWrap} style={{ width: '100%' }}>
                     <ActionForm
                       action={completeAccountsClearance}
                       label="Complete Accounts Clearance & Return to BO"

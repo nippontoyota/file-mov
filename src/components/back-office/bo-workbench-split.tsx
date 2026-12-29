@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
-import Link from 'next/link';
 import { motion, AnimatePresence, MotionConfig } from 'framer-motion';
 import type { SubmissionInfo } from '@/components/bookings/obf-preview-modal';
 import { toast } from '@/components/toast';
@@ -820,10 +819,9 @@ export function BoWorkbenchSplit({
             {/* 1. Accounts (Top priority whenever Accounts send unlocked, waiting return, or Road Tax pending) */}
             {!isAccountsCompleted && (
               isRoadTaxDispatched ? (
-                <Link href={`/accounts/${bookingId}`} className={styles.railSentLink}>
+                <div className={styles.railSentBadge}>
                   <span>Accounts · Road Tax Sent</span>
-                  <span>Open →</span>
-                </Link>
+                </div>
               ) : isAccountsReturned ? (
                 <div className={styles.railDoneBadge}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -858,10 +856,9 @@ export function BoWorkbenchSplit({
                   </small>
                 </div>
               ) : isAccountsDispatched ? (
-                <Link href={`/accounts/${bookingId}`} className={styles.railSentLink}>
+                <div className={styles.railSentBadge}>
                   <span>Accounts · Waiting Tally/FASTag</span>
-                  <span>Open →</span>
-                </Link>
+                </div>
               ) : (
                 <div className={styles.railBtnWrap}>
                   <button
@@ -916,12 +913,11 @@ export function BoWorkbenchSplit({
             {/* 3. Pending / Active Dispatches: Insurance, PDI, Accessories */}
             {!isInsuranceCompleted && (
               isInsuranceDispatched ? (
-                <Link href={`/insurance/${bookingId}`} className={styles.railSentLink}>
+                <div className={styles.railSentBadge}>
                   <span>
                     {insurancePolicy?.policy_number ? 'Insurance · Draft Saved' : 'Insurance · Waiting'}
                   </span>
-                  <span>Open →</span>
-                </Link>
+                </div>
               ) : (
                 <div className={styles.railBtnWrap}>
                   <button
@@ -949,12 +945,11 @@ export function BoWorkbenchSplit({
 
             {!isPdiDone && (
               isPdiDispatched ? (
-                <Link href={`/pdi/${bookingId}`} className={styles.railSentLink}>
+                <div className={styles.railSentBadge}>
                   <span>
                     PDI · {prep?.pdi_status === 'rework' ? 'Rework' : prep?.pdi_status === 'failed' ? 'Failed' : 'Waiting'}
                   </span>
-                  <span>Open →</span>
-                </Link>
+                </div>
               ) : (
                 <div className={styles.railBtnWrap}>
                   <button
@@ -981,10 +976,9 @@ export function BoWorkbenchSplit({
 
             {!isAccessoriesCompleted && (
               isAccessoriesDispatched ? (
-                <Link href="/accessories" className={styles.railSentLink}>
+                <div className={styles.railSentBadge}>
                   <span>Accessories · Waiting</span>
-                  <span>Open →</span>
-                </Link>
+                </div>
               ) : (
                 <div className={styles.railBtnWrap}>
                   <button
@@ -1082,12 +1076,6 @@ export function BoWorkbenchSplit({
                                 >
                                   VAHAN →
                                 </button>
-                                <Link
-                                  href={`/insurance/${bookingId}`}
-                                  style={{ fontSize: '11.5px', fontWeight: 700, color: '#047857', textDecoration: 'none' }}
-                                >
-                                  View →
-                                </Link>
                               </div>
                             </div>
                             <small>
