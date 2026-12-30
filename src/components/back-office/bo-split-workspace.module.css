@@ -57,41 +57,7 @@
   background: transparent;
 }
 
-@media (min-width: 981px) {
-  :global(body):has(.shellFixed:not(.shellSplit)) {
-    height: 100svh;
-    overflow: hidden;
-  }
-
-  .shellFixed:not(.shellSplit) {
-    height: calc(100svh - 40px);
-    margin-top: -16px;
-    margin-bottom: -24px;
-    padding-bottom: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .shellFixed:not(.shellSplit) .workspaceRow {
-    flex: 1;
-    min-height: 0;
-    height: 100%;
-    align-items: stretch;
-  }
-
-  .shellFixed:not(.shellSplit) .mainColumn {
-    height: 100%;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-
-  .shellFixed:not(.shellSplit) .mainColumnBody {
-    overflow: hidden;
-  }
-}
+/* Standard BO workspace uses natural page scrolling with a sticky right rail so long forms never trap wheel scroll. */
 
 @media (min-width: 1081px) {
   :global(body):has(.shellSplit) {

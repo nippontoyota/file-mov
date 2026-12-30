@@ -546,11 +546,10 @@ export function BoWorkbenchSplit({
         {stage1Open && (
           <motion.div
             key="stage1-body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
+            initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
+            animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'visible' } }}
+            exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            style={{ overflow: 'hidden' }}
           >
             <div className={styles.wbAccordionBody}>
               <BoStage1Editor
@@ -604,11 +603,10 @@ export function BoWorkbenchSplit({
         {formsOpen && (
           <motion.div
             key="forms-body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
+            initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
+            animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'visible' } }}
+            exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            style={{ overflow: 'hidden' }}
           >
             <div className={styles.wbAccordionBody}>
               {addedForms.length === 0 ? (
