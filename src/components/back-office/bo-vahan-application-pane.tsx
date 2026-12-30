@@ -220,7 +220,6 @@ export function BoVahanApplicationPane({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [uploadingKind, setUploadingKind] = useState<BoStatutoryDocKind | null>(null);
-  const saleLetterInputRef = useRef<HTMLInputElement | null>(null);
   const disclaimerInputRef = useRef<HTMLInputElement | null>(null);
   const tempCertInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedTempCertFile, setSelectedTempCertFile] = useState<File | null>(null);
@@ -298,7 +297,7 @@ export function BoVahanApplicationPane({
     });
   };
 
-  function handleDocUpload(kind: 'sale_letter' | 'disclaimer', e: React.ChangeEvent<HTMLInputElement>) {
+  function handleDocUpload(kind: 'disclaimer', e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || isPending) return;
@@ -880,7 +879,7 @@ export function BoVahanApplicationPane({
                     <span className={styles.vahanVerifyText}>
                       <strong>1. Uploaded &amp; verified all documents on VAHAN portal</strong>
                       <small>
-                        KYC, Insurance Policy, Sale Letter, Disclaimer, Tally Form &amp; FASTag Receipt checked on VAHAN.
+                        KYC, Insurance Policy, Disclaimer, Tally Form &amp; FASTag Receipt checked on VAHAN.
                       </small>
                     </span>
                   </label>
@@ -945,7 +944,6 @@ export function BoVahanApplicationPane({
           title="VAHAN Application No. & Optional Handoff Docs"
           summary={[
             vahanAppNo ? `VAHAN ${vahanAppNo}` : 'VAHAN App No. pending',
-            saleLetterDoc?.id ? 'Sale Letter ✓' : '',
             disclaimerDoc?.id ? 'Disclaimer ✓' : '',
           ]
             .filter(Boolean)
@@ -1001,95 +999,51 @@ export function BoVahanApplicationPane({
             </div>
           </form>
 
-          {/* 2. Sale Letter & Customer Disclaimer (Optional) */}
-          <section className={styles.sectionCard} aria-label="Optional Documents">
+          {/* 2. Customer Disclaimer (Optional) */}
+          <section className={styles.sectionCard} aria-label="Customer Disclaimer">
             <div className={styles.sectionHead}>
-              <h3>Sale Letter &amp; Customer Disclaimer (Optional)</h3>
+              <h3>Customer Disclaimer (Optional)</h3>
             </div>
 
-            <div className={styles.uploadDocsGrid}>
-              <div className={`${styles.uploadSlotCard} ${saleLetterDoc?.id ? styles.uploadSlotCardDone : ''}`}>
-                <div className={styles.uploadSlotHead}>
-                  <span className={styles.uploadSlotTitle}>Sale Letter</span>
-                  <span className={saleLetterDoc?.id ? styles.checkPillDone : styles.checkPillPending}>
-                    {saleLetterDoc?.id ? `Uploaded${saleLetterDoc.version ? ` v${saleLetterDoc.version}` : ''}` : 'Optional'}
-                  </span>
-                </div>
-                {saleLetterDoc?.filename && (
-                  <div className={styles.uploadSlotMeta}>{saleLetterDoc.filename}</div>
-                )}
-                <input
-                  ref={saleLetterInputRef}
-                  type="file"
-                  accept=".pdf,image/jpeg,image/png"
-                  aria-label="Upload Sale Letter"
-                  style={{ display: 'none' }}
-                  onChange={(e) => handleDocUpload('sale_letter', e)}
-                />
-                <div className={styles.uploadSlotActions}>
-                  <button
-                    type="button"
-                    disabled={!isInsuranceReturned || isPending}
-                    onClick={() => saleLetterInputRef.current?.click()}
-                    className={`${styles.uploadTriggerBtn} ${saleLetterDoc?.id ? styles.uploadTriggerBtnDone : ''}`}
-                  >
-                    {uploadingKind === 'sale_letter'
-                      ? 'Uploading...'
-                      : saleLetterDoc?.id
-                      ? 'Replace Sale Letter'
-                      : 'Upload Sale Letter'}
-                  </button>
-                  {saleLetterDoc && (
-                    <DocumentPreviewModal
-                      documentId={saleLetterDoc.id}
-                      label="Preview"
-                      title="Sale Letter"
-                      subtitle={stage1.customer_name || 'Customer'}
-                    />
-                  )}
-                </div>
+            <div className={`${styles.uploadSlotCard} ${disclaimerDoc?.id ? styles.uploadSlotCardDone : ''}`}>
+              <div className={styles.uploadSlotHead}>
+                <span className={styles.uploadSlotTitle}>Customer Disclaimer</span>
+                <span className={disclaimerDoc?.id ? styles.checkPillDone : styles.checkPillPending}>
+                  {disclaimerDoc?.id ? `Uploaded${disclaimerDoc.version ? ` v${disclaimerDoc.version}` : ''}` : 'Optional'}
+                </span>
               </div>
-
-              <div className={`${styles.uploadSlotCard} ${disclaimerDoc?.id ? styles.uploadSlotCardDone : ''}`}>
-                <div className={styles.uploadSlotHead}>
-                  <span className={styles.uploadSlotTitle}>Customer Disclaimer</span>
-                  <span className={disclaimerDoc?.id ? styles.checkPillDone : styles.checkPillPending}>
-                    {disclaimerDoc?.id ? `Uploaded${disclaimerDoc.version ? ` v${disclaimerDoc.version}` : ''}` : 'Optional'}
-                  </span>
-                </div>
-                {disclaimerDoc?.filename && (
-                  <div className={styles.uploadSlotMeta}>{disclaimerDoc.filename}</div>
+              {disclaimerDoc?.filename && (
+                <div className={styles.uploadSlotMeta}>{disclaimerDoc.filename}</div>
+              )}
+              <input
+                ref={disclaimerInputRef}
+                type="file"
+                accept=".pdf,image/jpeg,image/png"
+                aria-label="Upload Customer Disclaimer Document"
+                style={{ display: 'none' }}
+                onChange={(e) => handleDocUpload('disclaimer', e)}
+              />
+              <div className={styles.uploadSlotActions}>
+                <button
+                  type="button"
+                  disabled={!isInsuranceReturned || isPending}
+                  onClick={() => disclaimerInputRef.current?.click()}
+                  className={`${styles.uploadTriggerBtn} ${disclaimerDoc?.id ? styles.uploadTriggerBtnDone : ''}`}
+                >
+                  {uploadingKind === 'disclaimer'
+                    ? 'Uploading...'
+                    : disclaimerDoc?.id
+                    ? 'Replace Disclaimer'
+                    : 'Upload Disclaimer'}
+                </button>
+                {disclaimerDoc && (
+                  <DocumentPreviewModal
+                    documentId={disclaimerDoc.id}
+                    label="Preview"
+                    title="Customer Disclaimer Document"
+                    subtitle={stage1.customer_name || 'Customer'}
+                  />
                 )}
-                <input
-                  ref={disclaimerInputRef}
-                  type="file"
-                  accept=".pdf,image/jpeg,image/png"
-                  aria-label="Upload Customer Disclaimer Document"
-                  style={{ display: 'none' }}
-                  onChange={(e) => handleDocUpload('disclaimer', e)}
-                />
-                <div className={styles.uploadSlotActions}>
-                  <button
-                    type="button"
-                    disabled={!isInsuranceReturned || isPending}
-                    onClick={() => disclaimerInputRef.current?.click()}
-                    className={`${styles.uploadTriggerBtn} ${disclaimerDoc?.id ? styles.uploadTriggerBtnDone : ''}`}
-                  >
-                    {uploadingKind === 'disclaimer'
-                      ? 'Uploading...'
-                      : disclaimerDoc?.id
-                      ? 'Replace Disclaimer'
-                      : 'Upload Disclaimer'}
-                  </button>
-                  {disclaimerDoc && (
-                    <DocumentPreviewModal
-                      documentId={disclaimerDoc.id}
-                      label="Preview"
-                      title="Customer Disclaimer Document"
-                      subtitle={stage1.customer_name || 'Customer'}
-                    />
-                  )}
-                </div>
               </div>
             </div>
           </section>

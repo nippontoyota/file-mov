@@ -69,7 +69,7 @@ const DEPT_META: Record<DeptKey, { label: string; confirmDesc: string }> = {
   },
   accounts: {
     label: 'Accounts',
-    confirmDesc: 'Send finalised details, KYC, Insurance Policy, VAHAN Application No., Sale Letter, and Customer Disclaimer to the Accounts desk for invoicing, road tax, and FASTag.',
+    confirmDesc: 'Send finalised details, KYC, Insurance Policy, VAHAN Application No., and Customer Disclaimer to the Accounts desk for invoicing, road tax, and FASTag.',
   },
   accessories: {
     label: 'Accessories',

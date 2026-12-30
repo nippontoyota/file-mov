@@ -120,14 +120,15 @@ export function BoAccountsHandoffModal({
       mandatory: true,
       doc: panDoc,
     },
-    {
-      key: 'sale_letter',
-      label: 'Signed Sale Letter',
-      category: 'Forms',
-      mandatory: false,
-      doc: saleLetterDoc,
-      note: !saleLetterDoc?.id ? 'Optional (can be added in Accounts)' : undefined,
-    },
+    ...(saleLetterDoc?.id
+      ? [{
+          key: 'sale_letter',
+          label: 'Signed Sale Letter',
+          category: 'Forms' as const,
+          mandatory: false,
+          doc: saleLetterDoc,
+        }]
+      : []),
     {
       key: 'disclaimer',
       label: 'Customer Disclaimer Document',
@@ -350,7 +351,7 @@ export function BoAccountsHandoffModal({
             <div className={styles.handoffSectionHead}>
               <span>2. Documents &amp; Forms ({mandatoryCheckedCount}/{mandatoryRows.length} Mandatory Checked)</span>
               <span style={{ fontSize: '11.5px', color: '#475569', fontWeight: 600 }}>
-                Aadhaar, PAN, Sale Letter &amp; Disclaimer are mandatory
+                Aadhaar &amp; PAN are mandatory
               </span>
             </div>
 
