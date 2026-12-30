@@ -162,11 +162,10 @@ export function BoStage1Editor({
       {isFinalised ? (
         <div className={styles.finalisedBanner}>
           <div>
-            <strong>Stage 1 Finalised</strong>
-            {s1.ctdms_invoice_no ? ` · CTDMS Invoice: ${s1.ctdms_invoice_no}` : ''}
-            {finalisedByName ? ` · by ${finalisedByName}` : ''}
+            <strong>Finalised</strong>
+            {finalisedByName ? ` by ${finalisedByName}` : ''}
             {finalisedAt
-              ? ` on ${new Date(finalisedAt).toLocaleString('en-IN', {
+              ? ` · ${new Date(finalisedAt).toLocaleString('en-IN', {
                   timeZone: 'Asia/Kolkata',
                   dateStyle: 'medium',
                   timeStyle: 'short',

@@ -71,41 +71,29 @@ export function BoInsuranceHandoffModal({
   const docRows: MandatoryInsuranceDocRow[] = [
     {
       key: 'customer_photo',
-      label: '1. Customer Photo',
+      label: 'Customer Photo',
       doc: effectivePhotoDoc,
       canBoUpload: true,
     },
     {
       key: 'aadhaar',
-      label: '2. Aadhaar Card (KYC)',
+      label: 'Aadhaar Card',
       doc: aadhaarDoc,
       canBoUpload: false,
     },
     {
       key: 'pan',
-      label: '3. PAN Card (KYC)',
+      label: 'PAN Card',
       doc: panDoc,
       canBoUpload: false,
     },
     {
       key: 'driving_licence',
-      label: '4. Driving Licence (DL)',
+      label: 'Driving Licence',
       doc: effectiveDlDoc,
       canBoUpload: true,
     },
   ];
-
-  const [dataVerified, setDataVerified] = useState(true);
-  const [checkedKeys, setCheckedKeys] = useState<Record<string, boolean>>(() => ({
-    customer_photo: Boolean(effectivePhotoDoc?.id),
-    aadhaar: Boolean(aadhaarDoc?.id),
-    pan: Boolean(panDoc?.id),
-    driving_licence: Boolean(effectiveDlDoc?.id),
-  }));
-
-  const toggleDoc = (key: string) => {
-    setCheckedKeys(prev => ({ ...prev, [key]: !prev[key] }));
-  };
 
   async function handleBoUpload(kind: 'customer_photo' | 'driving_licence', file: File | null) {
     if (!file || uploadingKind) return;
@@ -135,7 +123,6 @@ export function BoInsuranceHandoffModal({
       };
       if (kind === 'customer_photo') setLocalPhotoDoc(nextRef);
       else setLocalDlDoc(nextRef);
-      setCheckedKeys(prev => ({ ...prev, [kind]: true }));
       toast.success(`${label} uploaded.`);
       router.refresh();
     } catch {
@@ -146,13 +133,11 @@ export function BoInsuranceHandoffModal({
   }
 
   const missingDocs = docRows.filter(r => !r.doc?.id);
-  const uncheckedDocs = docRows.filter(r => r.doc?.id && !checkedKeys[r.key]);
-  const readyCheckedCount = docRows.filter(r => Boolean(r.doc?.id && checkedKeys[r.key])).length;
-  const canConfirm = dataVerified && missingDocs.length === 0 && uncheckedDocs.length === 0;
+  const canConfirm = missingDocs.length === 0;
 
   const dataPairs: Array<{ label: string; value: string; mono?: boolean }> = [
     { label: 'Order ID', value: parsedBooking.booking_number || '—', mono: true },
-    { label: 'Registered Customer', value: stage1.customer_name || parsedBooking.customer_name || '—' },
+    { label: 'Customer', value: stage1.customer_name || parsedBooking.customer_name || '—' },
     {
       label: 'Vehicle',
       value:
@@ -162,15 +147,15 @@ export function BoInsuranceHandoffModal({
     },
     { label: 'Chassis / VIN', value: allocationRef || '—', mono: true },
     { label: 'Engine No.', value: submission?.engine_no || '—', mono: true },
-    { label: 'RTO & Reg. Type', value: `${stage1.rto_name || '—'} · ${parsedBooking.registration_type === 'temporary' ? 'Temporary' : 'Permanent'}` },
-    { label: 'Mobile (Aadhaar)', value: stage1.mobile_aadhaar || parsedBooking.mobile || '—', mono: true },
-    { label: 'PAN & DL No.', value: [stage1.pan_no, stage1.driving_licence_no].filter(Boolean).join(' · ') || '—', mono: true },
+    { label: 'RTO & Reg.', value: `${stage1.rto_name || '—'} · ${parsedBooking.registration_type === 'temporary' ? 'Temporary' : 'Permanent'}` },
+    { label: 'Mobile', value: stage1.mobile_aadhaar || parsedBooking.mobile || '—', mono: true },
+    { label: 'PAN / DL', value: [stage1.pan_no, stage1.driving_licence_no].filter(Boolean).join(' · ') || '—', mono: true },
     {
-      label: 'Insurance Preference',
+      label: 'Insurance',
       value: `${stage1.insurance_provider === 'direct' ? 'Direct' : 'Nippon'} · ${stage1.insurance_usage === 'taxi' ? 'Taxi' : 'Private'} · NCB ${stage1.insurance_ncb === 'yes' ? `Yes${stage1.insurance_ncb_pct ? ` (${stage1.insurance_ncb_pct}%)` : ''}` : 'No'}`,
     },
     {
-      label: 'Finance / Hypothecation',
+      label: 'Finance',
       value: stage1.hypothecation
         ? `${stage1.finance_source === 'dlr_dsa' ? 'Dlr / DSA' : 'Customer'} · ${stage1.hypothecation}`
         : 'Cash / Direct',
@@ -189,101 +174,72 @@ export function BoInsuranceHandoffModal({
         className={`${styles.modalCard} ${styles.handoffModalCard}`}
         role="dialog"
         aria-modal="true"
-        aria-label="Review 4 Mandatory KYC Documents Before Sending to Insurance"
+        aria-label="Send to Insurance"
         onClick={e => e.stopPropagation()}
       >
         <div className={styles.handoffModalHeader}>
-          <div>
-            <h3 className={styles.modalTitle} style={{ marginBottom: '2px' }}>
-              Send to Insurance · 4 Mandatory KYC Docs
-            </h3>
-            <p style={{ margin: 0, fontSize: '12.5px', color: '#475569' }}>
-              Verify details and confirm Customer Photo, Aadhaar, PAN, and Driving Licence before dispatching to Insurance.
-            </p>
-          </div>
-          <button
-            type="button"
-            className={styles.modalCancelBtn}
-            disabled={isDispatching || Boolean(uploadingKind)}
-            onClick={onCancel}
-            style={{ minHeight: '32px', padding: '4px 10px' }}
-          >
-            ✕
-          </button>
+          <h3 className={styles.modalTitle} style={{ margin: 0 }}>
+            Send to Insurance
+          </h3>
         </div>
 
         <div className={styles.handoffModalBody}>
-          <div className={styles.handoffSection}>
-            <div className={styles.handoffSectionHead}>
-              <span>1. Customer &amp; Vehicle Details</span>
-              <label className={styles.handoffInlineCheck}>
-                <input
-                  type="checkbox"
-                  checked={dataVerified}
-                  onChange={e => setDataVerified(e.target.checked)}
-                />
-                <span>Details verified *</span>
-              </label>
-            </div>
-            <div className={styles.handoffDataGrid}>
-              {dataPairs.map(item => (
-                <div key={item.label} className={styles.handoffDataCell}>
-                  <span className={styles.handoffDataLabel}>{item.label}</span>
-                  <span className={`${styles.handoffDataVal} ${item.mono ? styles.handoffDataMono : ''}`}>
-                    {item.value}
-                  </span>
-                </div>
-              ))}
-            </div>
+          <div className={styles.handoffDataGrid}>
+            {dataPairs.map(item => (
+              <div key={item.label} className={styles.handoffDataCell}>
+                <span className={styles.handoffDataLabel}>{item.label}</span>
+                <span className={`${styles.handoffDataVal} ${item.mono ? styles.handoffDataMono : ''}`}>
+                  {item.value}
+                </span>
+              </div>
+            ))}
           </div>
 
           <div className={styles.handoffSection}>
             <div className={styles.handoffSectionHead}>
-              <span>2. 4 Mandatory KYC Docs ({readyCheckedCount}/4 Ready &amp; Checked)</span>
-              <span style={{ fontSize: '11.5px', color: '#475569', fontWeight: 600 }}>
-                Photo, Aadhaar, PAN &amp; Driving Licence required
-              </span>
+              <span>KYC Documents ({4 - missingDocs.length}/4 Ready)</span>
             </div>
 
-            <div className={styles.handoffDocList}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                gap: '8px',
+              }}
+            >
               {docRows.map(row => {
                 const hasFile = Boolean(row.doc?.id);
-                const checked = Boolean(checkedKeys[row.key]);
                 return (
                   <div
                     key={row.key}
                     className={`${styles.handoffDocRow} ${
-                      !hasFile ? styles.handoffDocRowMissing : ''
-                    } ${hasFile && checked ? styles.handoffDocRowChecked : ''}`}
+                      hasFile ? styles.handoffDocRowChecked : styles.handoffDocRowMissing
+                    }`}
+                    style={{ padding: '9px 12px', gap: '10px' }}
                   >
-                    <label className={styles.handoffDocCheckWrap}>
-                      <input
-                        type="checkbox"
-                        disabled={!hasFile}
-                        checked={checked}
-                        onChange={() => toggleDoc(row.key)}
-                      />
-                      <div className={styles.handoffDocMeta}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <strong style={{ fontSize: '13px', color: '#0f172a' }}>
-                            {row.label}
-                            <span style={{ color: '#dc2626', marginLeft: '3px' }}>*</span>
-                          </strong>
-                          <span className={hasFile ? styles.handoffBadgeDone : styles.handoffBadgeMissing}>
-                            {hasFile
-                              ? `Ready${row.doc?.version ? ` v${row.doc.version}` : ''}`
-                              : 'Missing · Mandatory'}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: '11.5px', color: '#64748b', overflowWrap: 'anywhere' }}>
-                          {row.doc?.filename
-                            ? row.doc.filename
-                            : row.canBoUpload
-                            ? 'Upload JPEG/PNG/PDF right here or in Stage 1'
-                            : 'Must be uploaded in SO/TL KYC before dispatch'}
-                        </span>
-                      </div>
-                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '999px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          flexShrink: 0,
+                          background: hasFile ? '#16a34a' : '#ef4444',
+                          color: '#ffffff',
+                        }}
+                      >
+                        {hasFile ? '✓' : '!'}
+                      </span>
+                      <strong style={{ fontSize: '13px', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {row.label}
+                      </strong>
+                    </div>
 
                     <div className={styles.handoffDocActions} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       {row.doc?.id ? (
@@ -293,8 +249,7 @@ export function BoInsuranceHandoffModal({
                           title={row.label}
                           subtitle={stage1.customer_name || parsedBooking.customer_name || ''}
                         />
-                      ) : null}
-                      {row.canBoUpload && (row.key === 'customer_photo' || row.key === 'driving_licence') && (
+                      ) : row.canBoUpload && (row.key === 'customer_photo' || row.key === 'driving_licence') ? (
                         <label
                           style={{
                             display: 'inline-flex',
@@ -321,12 +276,10 @@ export function BoInsuranceHandoffModal({
                               void handleBoUpload(row.key as 'customer_photo' | 'driving_licence', file);
                             }}
                           />
-                          {uploadingKind === row.key
-                            ? 'Uploading...'
-                            : hasFile
-                            ? 'Replace'
-                            : 'Upload'}
+                          {uploadingKind === row.key ? 'Uploading...' : 'Upload'}
                         </label>
+                      ) : (
+                        <span className={styles.handoffBadgeMissing}>Missing</span>
                       )}
                     </div>
                   </div>
@@ -343,14 +296,10 @@ export function BoInsuranceHandoffModal({
         </div>
 
         <div className={styles.handoffModalFooter}>
-          <div style={{ fontSize: '12px', color: canConfirm ? '#047857' : '#b91c1c', fontWeight: 600 }}>
-            {!dataVerified
-              ? 'Tick "Details verified" to continue.'
-              : missingDocs.length > 0
-              ? `Missing mandatory doc(s): ${missingDocs.map(d => d.label).join(', ')}`
-              : uncheckedDocs.length > 0
-              ? `Check mandatory doc(s): ${uncheckedDocs.map(d => d.label).join(', ')}`
-              : 'All 4 mandatory KYC docs verified · Ready to send to Insurance'}
+          <div style={{ fontSize: '12px', color: '#b91c1c', fontWeight: 600 }}>
+            {missingDocs.length > 0
+              ? `Missing: ${missingDocs.map(d => d.label).join(', ')}`
+              : ''}
           </div>
 
           <div className={styles.modalActions}>

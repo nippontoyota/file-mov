@@ -114,8 +114,10 @@ export function BoWorkbenchSplit({
   onSavedExtraForm,
 }: BoWorkbenchSplitProps) {
   const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  const initialStage1Finalised = Boolean(prep?.bo_stage1_finalised_at);
+  const [prevStage1Finalised, setPrevStage1Finalised] = useState(initialStage1Finalised);
   const [stage1Open, setStage1Open] = useState<boolean>(() =>
-    shouldAutoExpandStage1(initialTab, Boolean(prep?.bo_stage1_finalised_at)),
+    shouldAutoExpandStage1(initialTab, initialStage1Finalised),
   );
   const [formsOpen, setFormsOpen] = useState<boolean>(() =>
     shouldAutoExpandForms(initialTab),
@@ -210,6 +212,12 @@ export function BoWorkbenchSplit({
   }
 
   const isStage1Finalised = Boolean(prep?.bo_stage1_finalised_at);
+  if (isStage1Finalised !== prevStage1Finalised) {
+    setPrevStage1Finalised(isStage1Finalised);
+    if (isStage1Finalised && initialTab !== 'stage1') {
+      setStage1Open(false);
+    }
+  }
   const isVahanAppSaved = Boolean(prep?.vahan_app_no && String(prep.vahan_app_no).trim());
   const isForm20Done = Boolean(prep?.form20_signed || form20Doc);
   const isPdiDispatched = Boolean(prep?.pdi_dispatched_at);
@@ -299,7 +307,7 @@ export function BoWorkbenchSplit({
     kicker: string;
     title: string;
     tone: 'urgent' | 'done' | 'normal';
-  } = (() => {
+  } | null = (() => {
     if (isTempRegDone) {
       return {
         kicker: 'Registration Completed ✓',
@@ -370,18 +378,7 @@ export function BoWorkbenchSplit({
         tone: 'normal',
       };
     }
-    if (!isStage1Finalised) {
-      return {
-        kicker: 'Priority · Action Needed',
-        title: 'Review & Finalise Stage 1 Registration owner & KYC details',
-        tone: 'urgent',
-      };
-    }
-    return {
-      kicker: 'Priority · Dispatch',
-      title: 'Stage 1 Finalised — Dispatch Insurance, PDI & Accessories on right rail',
-      tone: 'normal',
-    };
+    return null;
   })();
 
   const toggleDraftForm = (key: BoFormKey) => {
@@ -750,31 +747,22 @@ export function BoWorkbenchSplit({
           </>
         ) : (
           <>
-            <div
-              className={`${styles.priorityStrip} ${
-                boPriorityFocus.tone === 'done'
-                  ? styles.priorityStripDone
-                  : boPriorityFocus.tone === 'urgent'
-                  ? styles.priorityStripUrgent
-                  : ''
-              }`}
-            >
-              <div className={styles.priorityStripMeta}>
-                <span className={styles.priorityStripKicker}>{boPriorityFocus.kicker}</span>
-                <span className={styles.priorityStripTitle}>{boPriorityFocus.title}</span>
+            {boPriorityFocus && (
+              <div
+                className={`${styles.priorityStrip} ${
+                  boPriorityFocus.tone === 'done'
+                    ? styles.priorityStripDone
+                    : boPriorityFocus.tone === 'urgent'
+                    ? styles.priorityStripUrgent
+                    : ''
+                }`}
+              >
+                <div className={styles.priorityStripMeta}>
+                  <span className={styles.priorityStripKicker}>{boPriorityFocus.kicker}</span>
+                  <span className={styles.priorityStripTitle}>{boPriorityFocus.title}</span>
+                </div>
               </div>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                {!isStage1Finalised && !stage1Open && (
-                  <button
-                    type="button"
-                    className={styles.priorityJumpBtn}
-                    onClick={() => setStage1Open(true)}
-                  >
-                    Open Stage 1 →
-                  </button>
-                )}
-              </div>
-            </div>
+            )}
 
             {!isStage1Finalised && stage1SectionNode}
 
