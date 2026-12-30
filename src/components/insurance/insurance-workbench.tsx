@@ -310,7 +310,7 @@ export function InsuranceWorkbench({
     if (localFilePreview?.url) {
       URL.revokeObjectURL(localFilePreview.url);
     }
-    if (!file || !['application/pdf', 'image/jpeg'].includes(file.type)) {
+    if (!file || !['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
       setLocalFilePreview(null);
       return;
     }
@@ -1155,11 +1155,11 @@ export function InsuranceWorkbench({
 
                 {!isLocked && (
                   <div className={`${styles.fieldLabel} ${styles.formGridFull}`}>
-                    <span>External Policy / Customer Undertaking Copy (Optional PDF or JPEG)</span>
+                    <span>External Policy / Customer Undertaking Copy (Optional PDF, JPEG, or PNG)</span>
                     <input
                       name="external_policy_file"
                       type="file"
-                      accept=".pdf,image/jpeg"
+                      accept=".pdf,image/jpeg,image/png"
                       className={styles.inputControl}
                     />
                   </div>
@@ -1219,7 +1219,7 @@ export function InsuranceWorkbench({
             <div className={styles.formStack}>
               <div className={styles.fieldLabel}>
                 <span>
-                  Official Policy Document (PDF / JPEG){' '}
+                  Official Policy Document (PDF / JPEG / PNG){' '}
                   <span className={styles.reqStar} aria-hidden="true">*</span>
                 </span>
                 <input
@@ -1228,7 +1228,7 @@ export function InsuranceWorkbench({
                   id={`policy-file-${bookingId}`}
                   name="policy_file"
                   type="file"
-                  accept=".pdf,image/jpeg"
+                  accept=".pdf,image/jpeg,image/png"
                   disabled={isLocked || isSaving}
                   onChange={handleFileChange}
                   className={styles.srFileInput}
@@ -1300,7 +1300,7 @@ export function InsuranceWorkbench({
                       <line x1="12" y1="18" x2="12" y2="12" />
                       <polyline points="9 15 12 12 15 15" />
                     </svg>
-                    <span>Upload Official Policy Copy (PDF or JPEG) *</span>
+                    <span>Upload Official Policy Copy (PDF, JPEG, or PNG) *</span>
                   </label>
                 )}
               </div>

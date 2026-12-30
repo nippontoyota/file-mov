@@ -91,8 +91,8 @@ async function submitInsurancePolicy(form: FormData, complete: boolean): Promise
   let documentId: string | null = null;
   const policyFile = form.get('policy_file');
   if (policyFile instanceof File && policyFile.size > 0) {
-    if (!['application/pdf', 'image/jpeg'].includes(policyFile.type)) {
-      return { error: 'Insurance policy must be a PDF or JPEG document.' };
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(policyFile.type)) {
+      return { error: 'Insurance policy must be a PDF, JPEG, or PNG document.' };
     }
     const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
     if (!secret) return { error: 'Document verification service unconfigured.' };

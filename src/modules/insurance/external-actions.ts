@@ -41,8 +41,8 @@ export async function recordExternalInsuranceAction(
   let documentId: string | null = null;
   const externalFile = form.get('external_policy_file');
   if (externalFile instanceof File && externalFile.size > 0) {
-    if (!['application/pdf', 'image/jpeg'].includes(externalFile.type)) {
-      return { error: 'Uploaded policy copy must be a PDF or JPEG file.' };
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(externalFile.type)) {
+      return { error: 'Uploaded policy copy must be a PDF, JPEG, or PNG file.' };
     }
     const secret = process.env.DOCUMENT_VERIFICATION_SECRET;
     if (!secret) {
