@@ -1802,9 +1802,6 @@ export default async function Booking({
             canRequestVehicleChange={Boolean(own) && b.state !== 'archived'}
             hasPendingVehicleChange={Boolean(pendingVehicleChange)}
             discountMatrices={discountMatrices}
-            obfPreviewSlot={
-              <ObfPreviewModal booking={b} advancePayment={advancePayment} submission={submission.data} />
-            }
           />
           <BookingDocuments
             booking={id}
