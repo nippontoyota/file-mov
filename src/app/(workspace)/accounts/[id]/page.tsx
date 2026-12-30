@@ -27,7 +27,7 @@ export default async function AccountsFilePage({
   const [bookingRes, docsRes, paymentsRes, policyRes, accountsRes, accessoriesRes, deliveryRes, ledgerRes] = await Promise.all([
     session.client
       .from('bookings')
-      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(accounts_dispatched_at,accounts_returned_at,vahan_docs_verified_at,road_tax_dispatched_at,accounts_completed_at,vahan_app_no,vahan_entered_at,form20_data)')
+      .select('id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),teams(name),sales_submissions(allocation_ref,allocated_at,allocator_name,sm_approved_at,sm_approver_name,approved_discount,ctdms_invoice_no,discount_items,sm_tkm_share,sm_nippon_share,discount_invoice_treatment,discount_invoice_deduction,discount_off_invoice,discount_verified_at,discount_verifier_name,discount_remarks,stock_block_ref,stock_blocked_at,engine_no,tl_special_request,tl_special_request_notes,finance_type,outer_finance_bank,tl_confirmed_delivery_date,registration_stage1_data,registration_stage1_saved_at,registration_stage1_saved_by_name,registration_stage2_data,registration_stage2_saved_at,registration_stage2_saved_by_name,registration_edited_by_sm_at,registration_edited_by_sm_name),bo_preparations(*)')
       .eq('id', id)
       .maybeSingle(),
     session.client
@@ -42,7 +42,7 @@ export default async function AccountsFilePage({
       .order('created_at', { ascending: false }),
     session.client
       .from('insurance_policies')
-      .select('status,company_name,policy_number,policy_start_date,policy_end_date,tally_ref')
+      .select('*')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client

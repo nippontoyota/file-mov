@@ -50,33 +50,14 @@ export default async function InsurancePage({ searchParams }: { searchParams: Pr
           updated_at,
           so_name,
           data,
-          bo_preparations (
-            insurance_dispatched_at,
-            insurance_completed_at,
-            form20_data
-          ),
+          bo_preparations (*),
           sales_submissions (
             allocation_ref,
             allocated_at,
             tl_special_request,
             tl_special_request_notes
           ),
-          insurance_policies (
-            id,
-            status,
-            company_name,
-            policy_number,
-            idv_amount,
-            premium_amount,
-            issued_at,
-            hypothecation_bank,
-            document_id,
-            insurance_channel,
-            external_reason,
-            policy_tenure_type,
-            coverage_type,
-            margin_amount
-          )
+          insurance_policies (*)
         `)
         .eq('branch_id', branchId)
         .is('deleted_at', null)

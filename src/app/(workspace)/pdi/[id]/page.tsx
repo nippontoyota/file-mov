@@ -25,7 +25,7 @@ export default async function PdiFilePage({
   const bookingRes = await session.client
     .from('bookings')
     .select(
-      'id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),sales_submissions(allocation_ref,engine_no,tl_confirmed_delivery_date,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(bo_stage1_finalised_at,bo_stage1_finalised_by_name,pdi_dispatched_at,pdi_status,pdi_inspector_name,pdi_notes,pdi_completed_at,form20_data)',
+      'id,customer_id,state,revision,updated_at,so_name,data,deleted_at,branches(name),sales_submissions(allocation_ref,engine_no,tl_confirmed_delivery_date,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(*)',
     )
     .eq('id', id)
     .maybeSingle();

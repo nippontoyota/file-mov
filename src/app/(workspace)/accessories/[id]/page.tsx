@@ -31,7 +31,7 @@ export default async function AccessoriesFilePage({
     session.client
       .from('bookings')
       .select(
-        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,engine_no,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(bo_stage1_finalised_at,bo_stage1_finalised_by_name,accessories_dispatched_at,form20_data)',
+        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,engine_no,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(*)',
       )
       .eq('id', id)
       .maybeSingle(),
