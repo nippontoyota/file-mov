@@ -3,12 +3,10 @@
 import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { toast } from '@/components/toast';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import {
   closeFinanceMonth,
-  forwardReceiptsToAccounts,
   recordFinanceDisbursementReceipt,
   reopenFinanceMonth,
 } from '@/modules/finance/actions';
@@ -120,48 +118,24 @@ function inr(n: number): string {
   return `₹${Math.round(n).toLocaleString('en-IN')}`;
 }
 
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(d);
-}
-
-function paymentTypeLabel(t: string): string {
-  if (t === 'loan_disbursement') return 'Bank DO / Loan';
-  if (t === 'margin_money') return 'Margin Money';
-  if (t === 'balance_payment') return 'Part Payment';
-  if (t === 'accessories') return 'Accessories';
-  return 'Booking Advance';
-}
-
 export function FinanceControlTower({
   branchId,
   asParam = 'fin',
   initialTab,
   defaultMonthYm,
   bookings,
-  receipts,
   closings,
 }: FinanceControlTowerProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const initialMainTab =
-    initialTab === 'receipts' || initialTab === 'closing' ? initialTab : 'tracking';
-  const [activeTab, setActiveTab] = useState<'tracking' | 'receipts' | 'closing'>(initialMainTab);
+  const initialMainTab = initialTab === 'closing' ? 'closing' : 'tracking';
+  const [activeTab, setActiveTab] = useState<'tracking' | 'closing'>(initialMainTab);
 
   // Tab 1: Overall Tracking filters
-  const [stageFilter, setStageFilter] = useState<'all' | FinanceBookingRow['stageKey']>('all');
   const [finTypeFilter, setFinTypeFilter] = useState<'all' | 'pending' | 'in_house' | 'cash' | 'outer'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Tab 2: Receipts Forwarding state
-  const [receiptFilter, setReceiptFilter] = useState<'awaiting' | 'forwarded' | 'pending_cashier' | 'all'>('awaiting');
-  const [receiptSearch, setReceiptSearch] = useState('');
-  const [selectedReceiptIds, setSelectedReceiptIds] = useState<string[]>([]);
-  const [batchRef, setBatchRef] = useState('');
-  const [batchNotes, setBatchNotes] = useState('');
   const [showDoModal, setShowDoModal] = useState(false);
   const [doBookingId, setDoBookingId] = useState(bookings[0]?.id || '');
   const [doMethod, setDoMethod] = useState<'finance_do' | 'neft_rtgs' | 'cheque'>('finance_do');
@@ -169,7 +143,7 @@ export function FinanceControlTower({
   const [doRef, setDoRef] = useState('');
   const [doNotes, setDoNotes] = useState('');
 
-  // Tab 3: Month-End Closing state
+  // Month-End Closing state
   const [periodYm, setPeriodYm] = useState(defaultMonthYm);
   const [cohortBasis, setCohortBasis] = useState<'invoice_date' | 'delivery_date' | 'booking_date'>('invoice_date');
   const [closingFilter, setClosingFilter] = useState<'all' | 'ready' | 'exceptions'>('all');
@@ -179,15 +153,6 @@ export function FinanceControlTower({
 
   const asQuery = asParam ? `?as=${encodeURIComponent(asParam)}` : '';
 
-  // Top KPI computations
-  const awaitingForward = useMemo(
-    () => receipts.filter(r => r.status === 'verified' && !r.forwarded_to_accounts_at),
-    [receipts]
-  );
-  const forwardedReceipts = useMemo(
-    () => receipts.filter(r => r.status === 'verified' && Boolean(r.forwarded_to_accounts_at)),
-    [receipts]
-  );
   const currentClosing = useMemo(
     () => closings.find(c => c.period_ym === periodYm) || null,
     [closings, periodYm]
@@ -197,7 +162,6 @@ export function FinanceControlTower({
   const filteredBookings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return bookings.filter(b => {
-      if (stageFilter !== 'all' && b.stageKey !== stageFilter) return false;
       if (finTypeFilter === 'pending' && b.financeType !== null) return false;
       if (finTypeFilter !== 'all' && finTypeFilter !== 'pending' && b.financeType !== finTypeFilter) return false;
       if (!q) return true;
@@ -210,7 +174,7 @@ export function FinanceControlTower({
         (b.outerBank || '').toLowerCase().includes(q)
       );
     });
-  }, [bookings, stageFilter, finTypeFilter, searchQuery]);
+  }, [bookings, finTypeFilter, searchQuery]);
 
   const financeMix = useMemo(() => {
     let inHouse = 0;
@@ -225,53 +189,6 @@ export function FinanceControlTower({
     }
     return { inHouse, cash, outer, pending };
   }, [bookings]);
-
-  // Tab 2 Filtered Receipts
-  const filteredReceipts = useMemo(() => {
-    const q = receiptSearch.trim().toLowerCase();
-    return receipts.filter(r => {
-      if (receiptFilter === 'awaiting' && !(r.status === 'verified' && !r.forwarded_to_accounts_at)) return false;
-      if (receiptFilter === 'forwarded' && !(r.status === 'verified' && Boolean(r.forwarded_to_accounts_at))) return false;
-      if (receiptFilter === 'pending_cashier' && r.status !== 'pending_verification') return false;
-      if (!q) return true;
-      return (
-        r.customer_name.toLowerCase().includes(q) ||
-        r.booking_number.toLowerCase().includes(q) ||
-        r.reference_no.toLowerCase().includes(q) ||
-        (r.receipt_no || '').toLowerCase().includes(q)
-      );
-    });
-  }, [receipts, receiptFilter, receiptSearch]);
-
-  const selectableAwaitingIds = useMemo(
-    () => filteredReceipts.filter(r => r.status === 'verified' && !r.forwarded_to_accounts_at).map(r => r.id),
-    [filteredReceipts]
-  );
-
-  const toggleReceiptSelection = (id: string) => {
-    setSelectedReceiptIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
-  };
-
-  const handleForwardIds = (ids: string[]) => {
-    if (ids.length === 0 || isPending) return;
-    startTransition(async () => {
-      const res = await forwardReceiptsToAccounts({
-        paymentIds: ids,
-        batchRef,
-        notes: batchNotes,
-        asRole: asParam,
-      });
-      if (res.error) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(res.message || 'Receipts forwarded to Accounts.');
-      setSelectedReceiptIds([]);
-      setBatchRef('');
-      setBatchNotes('');
-      router.refresh();
-    });
-  };
 
   const handleCreateDisbursement = (e: React.FormEvent) => {
     e.preventDefault();
@@ -318,7 +235,7 @@ export function FinanceControlTower({
         return rawDate.slice(0, 7) === periodYm;
       })
       .map(b => {
-        const receiptsClean = b.verifiedReceiptCount > 0 && b.verifiedReceiptCount === b.forwardedReceiptCount;
+        const receiptsClean = b.verifiedReceiptCount > 0 && b.pendingReceiptCount === 0;
         const isReadyToClose =
           receiptsClean &&
           b.insuranceIssued &&
@@ -404,135 +321,80 @@ export function FinanceControlTower({
     });
   };
 
+  const typeFilterPills = useMemo(() => {
+    const pills: Array<{ key: 'all' | 'pending' | 'in_house' | 'cash' | 'outer'; label: string }> = [
+      { key: 'all', label: 'All' },
+    ];
+    if (financeMix.pending > 0) pills.push({ key: 'pending', label: `Unclassified (${financeMix.pending})` });
+    if (financeMix.inHouse > 0) pills.push({ key: 'in_house', label: `In-House (${financeMix.inHouse})` });
+    if (financeMix.cash > 0) pills.push({ key: 'cash', label: `Cash (${financeMix.cash})` });
+    if (financeMix.outer > 0) pills.push({ key: 'outer', label: `Outer (${financeMix.outer})` });
+    return pills;
+  }, [financeMix]);
+
   return (
     <div className={styles.container}>
-      {/* Top Header */}
-      <div className={styles.headerRow}>
-        <div>
-          <h1>Finance Desk</h1>
-        </div>
-
-        <div className={styles.headerActions}>
-          <button
-            type="button"
-            className={styles.outlineBtn}
-            onClick={() => setShowDoModal(true)}
-          >
-            + Bank DO / NEFT
-          </button>
-        </div>
-      </div>
-
-      {/* Tight KPI Summary */}
-      <div className={styles.kpiGrid} style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Active Files</span>
-          <span className={styles.kpiValue}>{bookings.length}</span>
-        </div>
-
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Finance Mix</span>
-          <span className={styles.kpiValue} style={{ fontSize: 18 }}>
-            {financeMix.inHouse} In-House · {financeMix.cash} Cash · {financeMix.outer} Outer
-          </span>
-          {financeMix.pending > 0 && (
-            <span className={styles.kpiMeta}>{financeMix.pending} awaiting classification</span>
-          )}
-        </div>
-
-        <div className={`${styles.kpiCard} ${awaitingForward.length > 0 ? styles.kpiCardAlert : ''}`}>
-          <span className={styles.kpiLabel}>Receipts to Forward</span>
-          <span className={styles.kpiValue}>{awaitingForward.length}</span>
-        </div>
-
-        <div className={styles.kpiCard}>
-          <span className={styles.kpiLabel}>Month-End ({periodYm})</span>
-          <span className={styles.kpiValue}>
-            {currentClosing?.status === 'closed' ? 'Closed' : 'Open'}
-          </span>
-        </div>
-      </div>
-
-      {/* Workspace Tabs */}
+      {/* Single Compact Header, Tabs & Action Bar */}
       <div className={styles.tabsBar}>
-        <div className={styles.tabGroup} role="tablist" aria-label="Finance Officer Sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'tracking'}
-            className={`${styles.tabBtn} ${activeTab === 'tracking' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('tracking')}
-          >
-            <span>Files</span>
-            <span className={styles.tabCountBadge}>{bookings.length}</span>
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', color: '#0f172a' }}>
+            Finance Desk
+          </h1>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'receipts'}
-            className={`${styles.tabBtn} ${activeTab === 'receipts' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('receipts')}
-          >
-            <span>Forward Receipts</span>
-            <span className={styles.tabCountBadge}>{awaitingForward.length}</span>
-          </button>
+          <div className={styles.tabGroup} role="tablist" aria-label="Finance Officer Sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'tracking'}
+              className={`${styles.tabBtn} ${activeTab === 'tracking' ? styles.tabBtnActive : ''}`}
+              onClick={() => setActiveTab('tracking')}
+            >
+              <span>Files</span>
+              {bookings.length > 0 && <span className={styles.tabCountBadge}>{bookings.length}</span>}
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'closing'}
-            className={`${styles.tabBtn} ${activeTab === 'closing' ? styles.tabBtnActive : ''}`}
-            onClick={() => setActiveTab('closing')}
-          >
-            <span>Month-End</span>
-            <span className={styles.tabCountBadge}>{monthStats.count}</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'closing'}
+              className={`${styles.tabBtn} ${activeTab === 'closing' ? styles.tabBtnActive : ''}`}
+              onClick={() => setActiveTab('closing')}
+            >
+              <span>Month-End</span>
+              {currentClosing?.status === 'closed' && (
+                <span className={styles.tabCountBadge}>Closed</span>
+              )}
+            </button>
+          </div>
         </div>
+
+        <button
+          type="button"
+          className={styles.outlineBtn}
+          onClick={() => setShowDoModal(true)}
+        >
+          + Bank DO / NEFT
+        </button>
       </div>
 
       {/* TAB 1: FILES */}
       {activeTab === 'tracking' && (
         <>
           <div className={styles.filterRow}>
-            <div className={styles.pillRow}>
-              {[
-                { key: 'all', label: 'All' },
-                { key: 'sales', label: 'Sales' },
-                { key: 'bo_ins', label: 'BO / Ins' },
-                { key: 'accounts', label: 'Accounts' },
-                { key: 'accessories', label: 'Accessories' },
-                { key: 'delivered', label: 'Delivered' },
-              ].map(p => (
-                <button
-                  key={p.key}
-                  type="button"
-                  className={`${styles.filterPill} ${stageFilter === p.key ? styles.filterPillActive : ''}`}
-                  onClick={() => setStageFilter(p.key as typeof stageFilter)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <div className={styles.pillRow}>
-              {[
-                { key: 'all', label: 'All Types' },
-                { key: 'pending', label: `Unclassified (${financeMix.pending})` },
-                { key: 'in_house', label: `In-House (${financeMix.inHouse})` },
-                { key: 'cash', label: `Cash (${financeMix.cash})` },
-                { key: 'outer', label: `Outer (${financeMix.outer})` },
-              ].map(fp => (
-                <button
-                  key={fp.key}
-                  type="button"
-                  className={`${styles.filterPill} ${finTypeFilter === fp.key ? styles.filterPillActive : ''}`}
-                  onClick={() => setFinTypeFilter(fp.key as typeof finTypeFilter)}
-                >
-                  {fp.label}
-                </button>
-              ))}
-            </div>
+            {typeFilterPills.length > 2 && (
+              <div className={styles.pillRow}>
+                {typeFilterPills.map(fp => (
+                  <button
+                    key={fp.key}
+                    type="button"
+                    className={`${styles.filterPill} ${finTypeFilter === fp.key ? styles.filterPillActive : ''}`}
+                    onClick={() => setFinTypeFilter(fp.key)}
+                  >
+                    {fp.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <input
               type="search"
@@ -552,24 +414,35 @@ export function FinanceControlTower({
                   <th>Vehicle &amp; VIN</th>
                   <th>Finance Type</th>
                   <th>Stage</th>
-                  <th>Receipts</th>
-                  <th>Collected</th>
-                  <th>Action</th>
+                  <th>Bank DO</th>
+                  <th>Payments</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredBookings.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className={styles.emptyState}>
+                    <td colSpan={6} className={styles.emptyState}>
                       No files found.
                     </td>
                   </tr>
                 ) : (
-                  filteredBookings.map(b => (
-                    <tr key={b.id}>
+                  filteredBookings.map(b => {
+                    const targetHref = `/finance/${b.id}${asQuery}`;
+                    return (
+                    <tr
+                      key={b.id}
+                      onClick={() => router.push(targetHref)}
+                      style={{ cursor: 'pointer' }}
+                    >
                       <td>
                         <div className={styles.cellStack}>
-                          <span className={styles.cellPrimary}>{b.customer_name || 'Customer'}</span>
+                          <Link
+                            href={targetHref}
+                            className={styles.cellPrimary}
+                            onClick={e => e.stopPropagation()}
+                          >
+                            {b.customer_name || 'Customer'}
+                          </Link>
                           <span className={styles.cellSub}>
                             #{b.booking_number || b.id.slice(0, 8)} · {b.so_name || 'SO'}
                           </span>
@@ -592,16 +465,9 @@ export function FinanceControlTower({
                       </td>
                       <td>
                         {b.financeType === 'in_house' ? (
-                          <div className={styles.cellStack}>
-                            <span className={`${styles.pill} ${styles.pillGreen}`}>In-House</span>
-                            <span className={styles.cellSub}>
-                              {b.hasInHouseDo ? 'DO Sent' : 'DO Pending'}
-                            </span>
-                          </div>
+                          <span className={`${styles.pill} ${styles.pillGreen}`}>In-House</span>
                         ) : b.financeType === 'cash' ? (
-                          <div className={styles.cellStack}>
-                            <span className={`${styles.pill} ${styles.pillAmber}`}>Cash Purchase</span>
-                          </div>
+                          <span className={`${styles.pill} ${styles.pillAmber}`}>Cash Purchase</span>
                         ) : b.financeType === 'outer' ? (
                           <div className={styles.cellStack}>
                             <span className={`${styles.pill} ${styles.pillRed}`}>
@@ -631,229 +497,25 @@ export function FinanceControlTower({
                         </span>
                       </td>
                       <td>
-                        {b.verifiedReceiptCount === 0 ? (
-                          <span className={`${styles.pill} ${styles.pillSlate}`}>—</span>
-                        ) : b.forwardedReceiptCount === b.verifiedReceiptCount ? (
-                          <span className={`${styles.pill} ${styles.pillGreen}`}>
-                            Forwarded ({b.forwardedReceiptCount})
+                        {b.financeType === 'in_house' || b.hasInHouseDo ? (
+                          <span className={`${styles.pill} ${b.hasInHouseDo ? styles.pillGreen : styles.pillAmber}`}>
+                            {b.hasInHouseDo ? 'DO Added' : 'DO Pending'}
                           </span>
                         ) : (
-                          <span className={`${styles.pill} ${styles.pillAmber}`}>
-                            {b.verifiedReceiptCount - b.forwardedReceiptCount} To Forward
-                          </span>
+                          <span className={styles.cellSub}>—</span>
                         )}
                       </td>
                       <td>
                         <div className={styles.cellStack}>
                           <span className={styles.numCell}>{inr(b.collectedTotal)}</span>
-                          {b.invoicedAmount > 0 && (
-                            <span className={styles.cellSub}>Inv {inr(b.invoicedAmount)}</span>
-                          )}
+                          <span className={styles.cellSub}>
+                            {b.pendingReceiptCount > 0
+                              ? `${b.pendingReceiptCount} with Cashier`
+                              : `${b.verifiedReceiptCount} verified`}
+                          </span>
                         </div>
                       </td>
-                      <td>
-                        <Link href={`/finance/${b.id}${asQuery}`} className={styles.outlineBtn}>
-                          Open →
-                        </Link>
-                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-
-      {/* TAB 2: FORWARD RECEIPTS TO ACCOUNTS */}
-      {activeTab === 'receipts' && (
-        <>
-          <div className={styles.filterRow}>
-            <div className={styles.pillRow}>
-              {[
-                { key: 'awaiting', label: `To Forward (${awaitingForward.length})` },
-                { key: 'forwarded', label: `Forwarded (${forwardedReceipts.length})` },
-                {
-                  key: 'pending_cashier',
-                  label: `Pending Cashier`,
-                },
-                { key: 'all', label: `All` },
-              ].map(p => (
-                <button
-                  key={p.key}
-                  type="button"
-                  className={`${styles.filterPill} ${receiptFilter === p.key ? styles.filterPillActive : ''}`}
-                  onClick={() => setReceiptFilter(p.key as typeof receiptFilter)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <input
-              type="search"
-              placeholder="Search receipt #, reference, customer..."
-              value={receiptSearch}
-              onChange={e => setReceiptSearch(e.target.value)}
-              className={styles.searchInput}
-              aria-label="Search receipts"
-            />
-          </div>
-
-          {selectableAwaitingIds.length > 0 && (
-            <div className={styles.batchBar}>
-              <div className={styles.batchInputs}>
-                <button
-                  type="button"
-                  className={styles.outlineBtn}
-                  onClick={() =>
-                    setSelectedReceiptIds(
-                      selectedReceiptIds.length === selectableAwaitingIds.length ? [] : selectableAwaitingIds
-                    )
-                  }
-                >
-                  {selectedReceiptIds.length === selectableAwaitingIds.length
-                    ? 'Deselect All'
-                    : `Select All Awaiting (${selectableAwaitingIds.length})`}
-                </button>
-                <input
-                  type="text"
-                  placeholder="Optional Batch Ref (e.g. FIN-BATCH-16DEC)"
-                  value={batchRef}
-                  onChange={e => setBatchRef(e.target.value)}
-                  className={styles.batchInput}
-                />
-                <input
-                  type="text"
-                  placeholder="Optional note for Accounts..."
-                  value={batchNotes}
-                  onChange={e => setBatchNotes(e.target.value)}
-                  className={styles.batchInput}
-                />
-              </div>
-
-              <button
-                type="button"
-                className={styles.greenBtn}
-                disabled={selectedReceiptIds.length === 0 || isPending}
-                onClick={() => handleForwardIds(selectedReceiptIds)}
-              >
-                {isPending
-                  ? 'Forwarding...'
-                  : `Forward Selected to Accounts (${selectedReceiptIds.length})`}
-              </button>
-            </div>
-          )}
-
-          <div className={styles.tableCard}>
-            <table className={styles.dataTable}>
-              <thead>
-                <tr>
-                  <th style={{ width: 38 }} />
-                  <th>Customer &amp; Booking</th>
-                  <th>Receipt &amp; Type</th>
-                  <th>Mode &amp; Reference</th>
-                  <th>Amount</th>
-                  <th>Accounts Status</th>
-                  <th>Proof / Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredReceipts.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className={styles.emptyState}>
-                      No receipts found for this filter.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredReceipts.map(r => {
-                    const canSelect = r.status === 'verified' && !r.forwarded_to_accounts_at;
-                    const checked = selectedReceiptIds.includes(r.id);
-                    return (
-                      <tr key={r.id}>
-                        <td>
-                          {canSelect && (
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleReceiptSelection(r.id)}
-                              aria-label={`Select receipt ${r.receipt_no || r.reference_no}`}
-                            />
-                          )}
-                        </td>
-                        <td>
-                          <div className={styles.cellStack}>
-                            <Link href={`/finance/${r.booking_id}${asQuery}`} className={styles.cellPrimary}>
-                              {r.customer_name || 'Customer'}
-                            </Link>
-                            <span className={styles.cellSub}>
-                              #{r.booking_number || r.booking_id.slice(0, 8)} · {r.model || 'Toyota'}
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className={styles.cellStack}>
-                            <strong>
-                              {r.receipt_no || (r.receipt_document_id ? 'Receipt Attached' : 'Pending Receipt')}
-                            </strong>
-                            <span className={styles.cellSub}>{paymentTypeLabel(r.payment_type)}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className={styles.cellStack}>
-                            <span className={styles.monoCode}>
-                              {r.payment_method.toUpperCase()} · {r.reference_no}
-                            </span>
-                            <span className={styles.cellSub}>{formatDate(r.created_at)}</span>
-                          </div>
-                        </td>
-                        <td className={styles.numCell}>{inr(r.amount)}</td>
-                        <td>
-                          {r.status !== 'verified' ? (
-                            <span className={`${styles.pill} ${styles.pillSlate}`}>Awaiting Cashier</span>
-                          ) : r.forwarded_to_accounts_at ? (
-                            <div className={styles.cellStack}>
-                              <span className={`${styles.pill} ${styles.pillGreen}`}>Forwarded</span>
-                              <span className={styles.cellSub}>
-                                {formatDate(r.forwarded_to_accounts_at)}
-                                {r.finance_batch_ref ? ` · ${r.finance_batch_ref}` : ''}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className={`${styles.pill} ${styles.pillAmber}`}>Ready</span>
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            {r.receipt_document_id && (
-                              <DocumentPreviewModal
-                                documentId={r.receipt_document_id}
-                                label="Official Receipt"
-                                title={`Official Receipt · ${r.receipt_no || r.reference_no}`}
-                                subtitle={`${r.customer_name} · ${inr(r.amount)}`}
-                              />
-                            )}
-                            {r.proof_document_id && r.proof_document_id !== r.receipt_document_id && (
-                              <DocumentPreviewModal
-                                documentId={r.proof_document_id}
-                                label={r.payment_type === 'loan_disbursement' ? 'DO Copy' : 'SO Slip'}
-                                title={`Submitted Proof · ${r.reference_no || paymentTypeLabel(r.payment_type)}`}
-                                subtitle={`${r.customer_name} · ${inr(r.amount)}`}
-                              />
-                            )}
-                            {canSelect && (
-                              <button
-                                type="button"
-                                className={styles.greenBtn}
-                                disabled={isPending}
-                                onClick={() => handleForwardIds([r.id])}
-                              >
-                                Forward →
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
                     );
                   })
                 )}
@@ -863,7 +525,7 @@ export function FinanceControlTower({
         </>
       )}
 
-      {/* TAB 3: MONTH-END CLOSING */}
+      {/* TAB 2: MONTH-END CLOSING */}
       {activeTab === 'closing' && (
         <>
           <div className={`${styles.closingBanner} ${currentClosing?.status === 'closed' ? styles.closingBannerLocked : ''}`}>

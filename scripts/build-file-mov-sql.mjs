@@ -22,7 +22,7 @@ function rewriteSqlToFileMov(sql) {
 
 const files = fs
   .readdirSync(MIGRATIONS_DIR)
-  .filter(f => f.endsWith('.sql') && f > CUTOFF_FILE)
+  .filter(f => f.endsWith('.sql') && f >= CUTOFF_FILE)
   .sort();
 
 const enumParts = [

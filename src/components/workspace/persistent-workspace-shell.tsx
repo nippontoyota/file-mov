@@ -190,7 +190,7 @@ export function PersistentWorkspaceShell({
   const avatarColor = primaryRoleMeta?.color;
 
   const isFrontlineRole =
-    activeRoles.every(role => ["SO", "TL", "Cashier", "SM", "PDI", "Insurance", "BO", "Accounts", "Accessories"].includes(role));
+    activeRoles.every(role => ["SO", "TL", "Cashier", "SM", "PDI", "Insurance", "BO", "Accounts", "Finance", "Accessories"].includes(role));
   const hasSidebar =
     !isFrontlineRole &&
     page !== "cashier" &&
@@ -200,6 +200,7 @@ export function PersistentWorkspaceShell({
     page !== "insurance" &&
     page !== "back-office" &&
     page !== "accounts" &&
+    page !== "finance" &&
     page !== "accessories" &&
     (isAdmin || hasDesks);
 
@@ -224,6 +225,8 @@ export function PersistentWorkspaceShell({
                   ? "/back-office?as=bo"
                   : page === "accounts"
                   ? "/accounts?as=acc"
+                  : page === "finance"
+                  ? "/finance?as=fin"
                   : page === "accessories"
                   ? "/accessories?as=accessories"
                   : activeAsKey
@@ -265,7 +268,7 @@ export function PersistentWorkspaceShell({
 
   const brandHref = (page as string) === "team-leader"
     ? "/team-leader?as=tl"
-    : page === "finance"
+    : (page as string) === "finance"
     ? `/finance${activeAsKey ? `?as=${activeAsKey}` : ""}`
     : page === "security"
     ? `/security${activeAsKey ? `?as=${activeAsKey}` : ""}`
@@ -347,7 +350,7 @@ export function PersistentWorkspaceShell({
       if (isPDI) deskItems.push({ href: "/pdi?as=pdi", label: "PDI desk", icon: "car", active: (page as string) === "pdi", accentColor: roles.PDI.color });
       if (isInsurance) deskItems.push({ href: "/insurance?as=ins", label: "Insurance desk", icon: "shield", active: (page as string) === "insurance", accentColor: roles.Insurance.color });
       if (isAccounts) deskItems.push({ href: "/accounts?as=acc", label: "Accounts desk", icon: "card", active: (page as string) === "accounts", accentColor: roles.Accounts.color });
-      if (isFinance) deskItems.push({ href: "/finance?as=fin", label: "Finance desk", icon: "wallet", active: page === "finance", accentColor: roles.Finance.color });
+      if (isFinance) deskItems.push({ href: "/finance?as=fin", label: "Finance desk", icon: "wallet", active: (page as string) === "finance", accentColor: roles.Finance.color });
       if (isAccessories) deskItems.push({ href: "/accessories?as=accessories", label: "Accessories desk", icon: "tools", active: (page as string) === "accessories", accentColor: roles.Accessories.color });
       if (isSecurity) deskItems.push({ href: "/security?as=security", label: "Security desk", icon: "shield", active: page === "security", accentColor: roles.Security.color });
       sections.push({ title: "Departmental Desks", items: deskItems });

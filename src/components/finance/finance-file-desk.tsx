@@ -1,10 +1,9 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
-import { CustomerFileLedgerModal } from '@/components/ledger/customer-file-ledger';
 import type {
   LedgerAccessoriesRecord,
   LedgerAccountsRecord,
@@ -21,11 +20,6 @@ import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import { toast } from '@/components/toast';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
-import {
-  computeInvoiceAmounts,
-  INVOICE_TREATMENT_META,
-  normalizeInvoiceTreatment,
-} from '@/modules/bookings/discounts';
 import { bookingDocumentsEndpoint } from '@/lib/role-url';
 import {
   CASH_PURCHASE_REASONS,
@@ -36,10 +30,8 @@ import {
   type FinanceDealType,
 } from '@/modules/finance/options';
 import {
-  forwardReceiptsToAccounts,
   recordFinanceDisbursementReceipt,
   saveFinanceDealType,
-  saveFinanceLedgerEntry,
 } from '@/modules/finance/actions';
 import styles from './finance.module.css';
 
@@ -76,17 +68,6 @@ interface FinanceFileDeskProps {
   isMonthLocked: boolean;
 }
 
-function numStr(v: number | string | null | undefined): string {
-  if (v === null || v === undefined || v === '') return '';
-  const n = Number(v);
-  return Number.isFinite(n) && n !== 0 ? String(n) : '';
-}
-
-function numVal(s: string): number {
-  const n = Number(s);
-  return Number.isFinite(n) ? n : 0;
-}
-
 function inr(n: number): string {
   return `₹${Math.round(n).toLocaleString('en-IN')}`;
 }
@@ -107,15 +88,7 @@ export function FinanceFileDesk({
   allocationRef,
   asParam = 'fin',
   submission,
-  prep,
-  insurancePolicy,
-  accountsRecord,
-  accessoriesRecord,
-  deliveryRecord,
   payments,
-  docs,
-  savedForm20,
-  savedFormsData,
   financeLedger,
   isMonthLocked,
 }: FinanceFileDeskProps) {
@@ -151,105 +124,14 @@ export function FinanceFileDesk({
       : '',
   );
   const [caseComments, setCaseComments] = useState(financeLedger?.finance_case_comments || '');
+  const [showSoPayments, setShowSoPayments] = useState(false);
 
-  // Side 3 Commercial Calculations state
-  const defaultFinancier =
-    financeLedger?.finance_company ||
-    (savedForm20?.agreement_type && savedForm20.agreement_type !== 'none'
-      ? savedForm20.financier_name || ''
-      : '');
-  const [financeCompany, setFinanceCompany] = useState(defaultFinancier);
-  const [dsaDma, setDsaDma] = useState(financeLedger?.dsa_dma || '');
-  const [finComm, setFinComm] = useState(numStr(financeLedger?.finance_commission));
-  const [finSubv, setFinSubv] = useState(numStr(financeLedger?.finance_subvention));
-  const [insComm, setInsComm] = useState(numStr(financeLedger?.insurance_commission));
-  const [tkmNonTarget, setTkmNonTarget] = useState(numStr(financeLedger?.tkm_non_target));
-  const [tkmTarget, setTkmTarget] = useState(
-    numStr(
-      financeLedger?.tkm_target ??
-        (submission?.discount_verified_at ? submission?.sm_tkm_share : undefined),
-    ),
-  );
-  const [incSo, setIncSo] = useState(numStr(financeLedger?.incentive_so));
-  const [incIns, setIncIns] = useState(numStr(financeLedger?.incentive_insurance));
-  const [incFin, setIncFin] = useState(numStr(financeLedger?.incentive_finance));
-  const [incAcc, setIncAcc] = useState(numStr(financeLedger?.incentive_accessories));
-  const [dealerDiscount, setDealerDiscount] = useState(
-    numStr(
-      financeLedger?.dealer_discount ??
-        (submission?.discount_verified_at ? submission?.sm_nippon_share : undefined),
-    ),
-  );
-  const [vehMargin, setVehMargin] = useState(numStr(financeLedger?.veh_margin));
-  const [accInc, setAccInc] = useState(numStr(financeLedger?.acc_incentive));
-  const [admnInc, setAdmnInc] = useState(numStr(financeLedger?.admn_incentive));
-  const [kmplInt, setKmplInt] = useState(numStr(financeLedger?.kmpl_interest));
-  const [otherIn, setOtherIn] = useState(numStr(financeLedger?.other_income));
-  const [otherEx, setOtherEx] = useState(numStr(financeLedger?.other_expense));
-  const [remarks, setRemarks] = useState(financeLedger?.remarks || '');
-  const hasAdvancedValues = Boolean(
-    tkmNonTarget || tkmTarget || incSo || incIns || incFin || incAcc || accInc || admnInc || kmplInt || otherIn || otherEx,
-  );
-  const [showAdvancedLedger, setShowAdvancedLedger] = useState(hasAdvancedValues);
-  const [showSide3Form, setShowSide3Form] = useState(false);
-
-  const accMargin = Number(accessoriesRecord?.profit_loss_amount || 0) || 0;
-  const finBalance = numVal(finComm) - numVal(finSubv);
-  const tkmTotal = numVal(tkmNonTarget) + numVal(tkmTarget);
-  const incentiveTotal = numVal(incSo) + numVal(incIns) + numVal(incFin) + numVal(incAcc);
-
-  const liveNett = useMemo(() => {
-    const inflows =
-      finBalance + numVal(insComm) + accMargin + numVal(vehMargin) + tkmTotal + numVal(otherIn);
-    const outflows =
-      incentiveTotal +
-      numVal(dealerDiscount) +
-      numVal(accInc) +
-      numVal(admnInc) +
-      numVal(kmplInt) +
-      numVal(otherEx);
-    return inflows - outflows;
-  }, [
-    finBalance,
-    insComm,
-    accMargin,
-    vehMargin,
-    tkmTotal,
-    otherIn,
-    incentiveTotal,
-    dealerDiscount,
-    accInc,
-    admnInc,
-    kmplInt,
-    otherEx,
-  ]);
-
-  const aadhaarDoc = docs.find(d => d.kind === 'aadhaar' && d.status === 'ready') ?? null;
-  const panDoc = docs.find(d => d.kind === 'pan' && d.status === 'ready') ?? null;
-  const form20Doc = docs.find(d => d.kind === 'form20' && d.status === 'ready');
-  const form21Doc = docs.find(d => d.kind === 'form21' && d.status === 'ready');
-  const form22Doc = docs.find(d => d.kind === 'form22' && d.status === 'ready');
-  const form34Doc = docs.find(d => d.kind === 'form34' && d.status === 'ready');
-  const policyDoc = docs.find(d => d.kind === 'insurance_policy' && d.status === 'ready');
-  const invoiceDoc = docs.find(d => d.kind === 'vehicle_invoice' && d.status === 'ready');
-  const roadTaxDoc = docs.find(d => d.kind === 'road_tax_receipt' && d.status === 'ready');
-
-  const unforwardedIds = payments
-    .filter(p => p.status === 'verified' && !p.forwarded_to_accounts_at)
-    .map(p => p.id);
-
-  const handleForwardPayments = (ids: string[]) => {
-    if (ids.length === 0 || isPending) return;
-    startTransition(async () => {
-      const res = await forwardReceiptsToAccounts({ paymentIds: ids, asRole: asParam });
-      if (res.error) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(res.message || 'Receipts forwarded to Accounts.');
-      router.refresh();
-    });
-  };
+  const doPayments = payments.filter(p => p.payment_type === 'loan_disbursement');
+  const soPayments = payments.filter(p => p.payment_type !== 'loan_disbursement');
+  const soVerifiedTotal = soPayments
+    .filter(p => p.status === 'verified')
+    .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+  const soVerifiedCount = soPayments.filter(p => p.status === 'verified').length;
 
   const canSubmitFinType =
     !isPending &&
@@ -334,70 +216,6 @@ export function FinanceFileDesk({
     });
   };
 
-  const handleSaveLedger = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isPending || isMonthLocked) return;
-    startTransition(async () => {
-      const res = await saveFinanceLedgerEntry(
-        booking.id,
-        {
-          finance_company: financeCompany,
-          dsa_dma: dsaDma,
-          finance_commission: numVal(finComm),
-          finance_subvention: numVal(finSubv),
-          finance_balance: finBalance,
-          insurance_commission: numVal(insComm),
-          tkm_non_target: numVal(tkmNonTarget),
-          tkm_target: numVal(tkmTarget),
-          incentive_so: numVal(incSo),
-          incentive_insurance: numVal(incIns),
-          incentive_finance: numVal(incFin),
-          incentive_accessories: numVal(incAcc),
-          dealer_discount: numVal(dealerDiscount),
-          veh_margin: numVal(vehMargin),
-          acc_incentive: numVal(accInc),
-          admn_incentive: numVal(admnInc),
-          kmpl_interest: numVal(kmplInt),
-          other_income: numVal(otherIn),
-          other_expense: numVal(otherEx),
-          remarks,
-        },
-        asParam
-      );
-      if (res.error) {
-        toast.error(res.error);
-        return;
-      }
-      toast.success(res.message || 'Side 3 commercial calculations saved.');
-      router.refresh();
-    });
-  };
-
-  const liveMergedFinance: LedgerFinanceEntry = {
-    ...financeLedger,
-    finance_company: financeCompany,
-    dsa_dma: dsaDma,
-    finance_commission: numVal(finComm),
-    finance_subvention: numVal(finSubv),
-    finance_balance: finBalance,
-    insurance_commission: numVal(insComm),
-    tkm_non_target: numVal(tkmNonTarget),
-    tkm_target: numVal(tkmTarget),
-    incentive_so: numVal(incSo),
-    incentive_insurance: numVal(incIns),
-    incentive_finance: numVal(incFin),
-    incentive_accessories: numVal(incAcc),
-    dealer_discount: numVal(dealerDiscount),
-    veh_margin: numVal(vehMargin),
-    acc_incentive: numVal(accInc),
-    admn_incentive: numVal(admnInc),
-    kmpl_interest: numVal(kmplInt),
-    other_income: numVal(otherIn),
-    other_expense: numVal(otherEx),
-    nett_profit: liveNett,
-    remarks,
-  };
-
   return (
     <div className={styles.container}>
       <div className={styles.headerRow}>
@@ -431,40 +249,13 @@ export function FinanceFileDesk({
           </p>
         </div>
 
-        <div className={styles.headerActions}>
-          {isMonthLocked && financeLedger?.month_closed_ym && (
+        {isMonthLocked && financeLedger?.month_closed_ym && (
+          <div className={styles.headerActions}>
             <span className={`${styles.pill} ${styles.pillGreen}`}>
               Closed ({financeLedger.month_closed_ym})
             </span>
-          )}
-          <CustomerFileLedgerModal
-            viewerRole="Finance"
-            label="File Ledger"
-            booking={booking}
-            advancePayment={payments.find(p => p.payment_type === 'booking_advance') || payments[0] || null}
-            payments={payments}
-            submission={submission}
-            prep={prep}
-            insurancePolicy={insurancePolicy}
-            accountsRecord={accountsRecord}
-            accessoriesRecord={accessoriesRecord}
-            deliveryRecord={deliveryRecord}
-            financeLedger={liveMergedFinance}
-            docs={docs}
-            aadhaarDoc={aadhaarDoc}
-            panDoc={panDoc}
-            form20Doc={form20Doc ? { id: form20Doc.id, version: form20Doc.version } : null}
-            form21Doc={form21Doc ? { id: form21Doc.id, version: form21Doc.version } : null}
-            form22Doc={form22Doc ? { id: form22Doc.id, version: form22Doc.version } : null}
-            form34Doc={form34Doc ? { id: form34Doc.id, version: form34Doc.version } : null}
-            insurancePolicyDoc={policyDoc ? { id: policyDoc.id, version: policyDoc.version } : null}
-            vehicleInvoiceDoc={invoiceDoc ? { id: invoiceDoc.id, version: invoiceDoc.version } : null}
-            roadTaxDoc={roadTaxDoc ? { id: roadTaxDoc.id, version: roadTaxDoc.version } : null}
-            savedForm20={savedForm20}
-            savedFormsData={savedFormsData}
-            branchName={booking.branches?.name}
-          />
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Finance Officer Deal Classification */}
@@ -700,41 +491,20 @@ export function FinanceFileDesk({
         )}
       </section>
 
-      <div className={styles.fileGrid}>
-        {/* Left: Receipts & Forwarding to Accounts */}
-        <section className={styles.panelCard} aria-label="Receipts and Forwarding">
+        <section className={styles.panelCard} aria-label="Bank DO and Loan Disbursement">
           <div className={styles.panelHeader}>
             <div>
-              <h2>
-                {savedFinType === 'in_house' ? 'Bank DO & Receipts' : 'Receipts & Forward to Accounts'}
-              </h2>
-              {savedFinType === 'in_house' && (
-                <span className={styles.cellSub}>
-                  Issue Bank DO to Cashier for Official Receipt verification.
-                </span>
-              )}
+              <h2>Bank DO &amp; Disbursement</h2>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {savedFinType === 'in_house' && (
-                <button
-                  type="button"
-                  className={!showDoForm ? styles.primaryBtn : styles.outlineBtn}
-                  onClick={() => setShowDoForm(v => !v)}
-                >
-                  {showDoForm ? 'Close Form' : '+ Trigger Bank DO'}
-                </button>
-              )}
-              {unforwardedIds.length > 0 && (
-                <button
-                  type="button"
-                  className={styles.greenBtn}
-                  disabled={isPending}
-                  onClick={() => handleForwardPayments(unforwardedIds)}
-                >
-                  Forward All ({unforwardedIds.length}) →
-                </button>
-              )}
-            </div>
+            {!isMonthLocked && (
+              <button
+                type="button"
+                className={!showDoForm ? styles.primaryBtn : styles.outlineBtn}
+                onClick={() => setShowDoForm(v => !v)}
+              >
+                {showDoForm ? 'Close' : '+ Add Bank DO / NEFT'}
+              </button>
+            )}
           </div>
 
           {showDoForm && (
@@ -750,12 +520,7 @@ export function FinanceFileDesk({
                 gap: 10,
               }}
             >
-              <div>
-                <strong style={{ fontSize: 13 }}>Trigger Bank DO / Loan Disbursement to Cashier</strong>
-                <div className={styles.cellSub}>
-                  Cashier will verify the DO and attach the Official Receipt so Sales Officer &amp; Accounts see approval.
-                </div>
-              </div>
+              <strong style={{ fontSize: 13 }}>Add Bank DO / Loan Disbursement to Cashier</strong>
               <div className={styles.formGrid3}>
                 <label className={styles.fieldLabel}>
                   Method
@@ -794,10 +559,10 @@ export function FinanceFileDesk({
                 </label>
               </div>
               <label className={styles.fieldLabel}>
-                Attach Bank DO Copy (PDF / JPEG, optional)
+                Attach Bank DO Copy (PDF, JPEG, or PNG, optional)
                 <input
                   type="file"
-                  accept=".pdf,image/jpeg"
+                  accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
                   onChange={e => setDoFile(e.target.files?.[0] || null)}
                 />
               </label>
@@ -813,17 +578,19 @@ export function FinanceFileDesk({
               </label>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                 <button type="submit" className={styles.primaryBtn} disabled={isPending}>
-                  {isPending ? 'Triggering...' : 'Trigger DO to Cashier →'}
+                  {isPending ? 'Saving...' : 'Send DO to Cashier →'}
                 </button>
               </div>
             </form>
           )}
 
-          {payments.length === 0 ? (
-            <div className={styles.emptyState}>No receipts or DOs recorded for this booking yet.</div>
+          {doPayments.length === 0 ? (
+            <div className={styles.emptyState}>
+              No Bank DO recorded yet. Use <strong>+ Add Bank DO / NEFT</strong> when sanctioned.
+            </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {payments.map(p => (
+              {doPayments.map(p => (
                 <div
                   key={p.id}
                   style={{
@@ -843,12 +610,8 @@ export function FinanceFileDesk({
                       <strong>
                         {p.receipt_no
                           ? `Receipt #${p.receipt_no}`
-                          : p.receipt_document_id
-                          ? 'Official Receipt Attached'
                           : p.status === 'verified'
-                          ? 'Verified'
-                          : p.payment_type === 'loan_disbursement'
-                          ? 'With Cashier · DO Pending Receipt'
+                          ? 'Cashier Verified'
                           : 'With Cashier · Receipt Pending'}
                       </strong>
                       <span className={styles.monoCode}>{p.payment_method.toUpperCase()}</span>
@@ -871,25 +634,14 @@ export function FinanceFileDesk({
                     {p.proof_document_id && p.proof_document_id !== p.receipt_document_id && (
                       <DocumentPreviewModal
                         documentId={p.proof_document_id}
-                        label={p.payment_type === 'loan_disbursement' ? 'DO Copy' : 'Slip'}
-                        title={p.payment_type === 'loan_disbursement' ? `Bank DO ${p.reference_no}` : `Payment Slip`}
+                        label="DO Copy"
+                        title={`Bank DO ${p.reference_no}`}
                         subtitle={`${customerName} · ${inr(Number(p.amount))}`}
                       />
                     )}
-                    {p.status !== 'verified' ? (
-                      <span className={`${styles.pill} ${styles.pillAmber}`}>Awaiting Cashier Receipt</span>
-                    ) : p.forwarded_to_accounts_at ? (
-                      <span className={`${styles.pill} ${styles.pillGreen}`}>Forwarded</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className={styles.greenBtn}
-                        disabled={isPending}
-                        onClick={() => handleForwardPayments([p.id])}
-                      >
-                        Forward →
-                      </button>
-                    )}
+                    <span className={`${styles.pill} ${p.status === 'verified' ? styles.pillGreen : styles.pillAmber}`}>
+                      {p.status === 'verified' ? 'Verified' : 'With Cashier'}
+                    </span>
                   </div>
                 </div>
               ))}
@@ -897,330 +649,98 @@ export function FinanceFileDesk({
           )}
         </section>
 
-        {/* Right: Side 3 Commercial Calculations & P&L */}
-        <section className={styles.panelCard} aria-label="Side 3 Commercial Calculations">
-          <div className={styles.panelHeader} style={{ marginBottom: showSide3Form ? 12 : 0 }}>
-            <div>
-              <h2>Side 3 Commercials</h2>
-              {!showSide3Form && (
-                <span className={styles.cellSub}>
-                  {liveNett !== 0 || financeCompany || finComm || insComm || vehMargin || dealerDiscount
-                    ? `${financeCompany ? `${financeCompany} · ` : ''}Fin: ${inr(numVal(finComm))} · Ins: ${inr(numVal(insComm))} · Disc: ${inr(numVal(dealerDiscount))}`
-                    : 'No commercial entries saved yet'}
-                </span>
-              )}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span className={styles.pill} style={{ background: '#f1f5f9', color: '#0f172a', fontWeight: 700 }}>
-                NETT: {inr(liveNett)}
+        {/* Quiet Collapsible Reference: Customer / Cash Payments already recorded by SO */}
+        <section className={styles.panelCard} aria-label="SO Customer Payments">
+          <button
+            type="button"
+            onClick={() => setShowSoPayments(v => !v)}
+            aria-expanded={showSoPayments}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              width: '100%',
+              background: 'transparent',
+              border: 0,
+              padding: 0,
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: '#475569' }}>
+                SO &amp; Customer Payments
               </span>
-              {isMonthLocked ? (
-                <span className={`${styles.pill} ${styles.pillAmber}`}>Month Closed</span>
-              ) : (
-                <button
-                  type="button"
-                  className={styles.outlineBtn}
-                  onClick={() => setShowSide3Form(v => !v)}
-                >
-                  {showSide3Form ? 'Collapse' : 'Edit Side 3'}
-                </button>
-              )}
+              <span className={styles.cellSub}>
+                {soPayments.length === 0
+                  ? 'None recorded yet'
+                  : `${soVerifiedCount}/${soPayments.length} Cashier Verified · ${inr(soVerifiedTotal)}`}
+              </span>
             </div>
-          </div>
+            <span style={{ fontSize: 12, fontWeight: 650, color: '#64748b' }}>
+              {showSoPayments ? 'Hide ▴' : 'View ▾'}
+            </span>
+          </button>
 
-          {submission?.discount_verified_at && (() => {
-            const smTot = Number(submission.approved_discount || 0);
-            const treat = normalizeInvoiceTreatment(submission.discount_invoice_treatment);
-            const inv = computeInvoiceAmounts(
-              smTot,
-              treat,
-              submission.discount_invoice_deduction ?? undefined,
-            );
-            return (
-              <div
-                style={{
-                  marginTop: showSide3Form ? 0 : 10,
-                  marginBottom: showSide3Form ? 12 : 0,
-                  padding: '8px 11px',
-                  borderRadius: 7,
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
-                  fontSize: 12,
-                  color: '#334155',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <span>
-                  <strong>SM Split:</strong> Approved {inr(smTot)} · TKM Support{' '}
-                  <strong>{inr(Number(submission.sm_tkm_share || 0))}</strong> · Nippon Discount{' '}
-                  <strong>{inr(Number(submission.sm_nippon_share ?? smTot))}</strong>
-                </span>
-                <span>
-                  {INVOICE_TREATMENT_META[treat].shortLabel}: Invoice -{inr(inv.invoiceDeduction)}
-                  {inv.offInvoice > 0 ? ` · Off-Inv ${inr(inv.offInvoice)}` : ''}
-                </span>
+          {showSoPayments && (
+            soPayments.length === 0 ? (
+              <div className={styles.emptyState}>No customer payments recorded by SO yet.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {soPayments.map(p => (
+                  <div
+                    key={p.id}
+                    style={{
+                      border: '1px solid #e2e8f0',
+                      background: '#f8fafc',
+                      borderRadius: 8,
+                      padding: '8px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div className={styles.cellStack}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13, fontWeight: 650, color: '#0f172a' }}>
+                          {financePaymentLabel(p.payment_type)} · {inr(Number(p.amount))}
+                        </span>
+                        <span className={styles.monoCode}>{p.payment_method.toUpperCase()}</span>
+                        {p.reference_no && <span className={styles.cellSub}>{p.reference_no}</span>}
+                      </div>
+                      <span className={styles.cellSub}>
+                        {p.receipt_no ? `Receipt #${p.receipt_no} · ` : ''}
+                        {p.status === 'verified' ? 'Cashier Verified' : 'With Cashier'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {p.receipt_document_id && (
+                        <DocumentPreviewModal
+                          documentId={p.receipt_document_id}
+                          label="Receipt"
+                          title={p.receipt_no ? `Official Receipt #${p.receipt_no}` : 'Official Receipt'}
+                          subtitle={`${customerName} · ${inr(Number(p.amount))}`}
+                        />
+                      )}
+                      {p.proof_document_id && p.proof_document_id !== p.receipt_document_id && (
+                        <DocumentPreviewModal
+                          documentId={p.proof_document_id}
+                          label="Slip"
+                          title="Payment Slip"
+                          subtitle={`${customerName} · ${inr(Number(p.amount))}`}
+                        />
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-            );
-          })()}
-
-          {showSide3Form && (
-          <form onSubmit={handleSaveLedger} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className={styles.formGrid2}>
-              <label className={styles.fieldLabel}>
-                Finance Company
-                <input
-                  type="text"
-                  value={financeCompany}
-                  onChange={e => setFinanceCompany(e.target.value)}
-                  disabled={isMonthLocked}
-                  placeholder="Bank / Cash"
-                  className={styles.fieldInput}
-                />
-              </label>
-              <label className={styles.fieldLabel}>
-                DSA / DMA
-                <input
-                  type="text"
-                  value={dsaDma}
-                  onChange={e => setDsaDma(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-              <label className={styles.fieldLabel}>
-                Finance Commission
-                <input
-                  type="number"
-                  step="0.01"
-                  value={finComm}
-                  onChange={e => setFinComm(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-              <label className={styles.fieldLabel}>
-                Subvention
-                <input
-                  type="number"
-                  step="0.01"
-                  value={finSubv}
-                  onChange={e => setFinSubv(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-            </div>
-
-            <div className={styles.formGrid3}>
-              <label className={styles.fieldLabel}>
-                Insurance Comm (B)
-                <input
-                  type="number"
-                  step="0.01"
-                  value={insComm}
-                  onChange={e => setInsComm(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-              <label className={styles.fieldLabel}>
-                Vehicle Margin
-                <input
-                  type="number"
-                  step="0.01"
-                  value={vehMargin}
-                  onChange={e => setVehMargin(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-              <label className={styles.fieldLabel}>
-                Dealer Discount (G)
-                <input
-                  type="number"
-                  step="0.01"
-                  value={dealerDiscount}
-                  onChange={e => setDealerDiscount(e.target.value)}
-                  disabled={isMonthLocked}
-                  className={styles.fieldInput}
-                />
-              </label>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAdvancedLedger(v => !v)}
-              className={styles.outlineBtn}
-              style={{ alignSelf: 'flex-start', fontSize: 12 }}
-            >
-              {showAdvancedLedger ? 'Hide TKM & Incentives' : '+ TKM Support & Incentives'}
-            </button>
-
-            {showAdvancedLedger && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4, borderTop: '1px dashed #e2e8f0' }}>
-                <div className={styles.formGrid2}>
-                  <label className={styles.fieldLabel}>
-                    TKM Non-Target
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={tkmNonTarget}
-                      onChange={e => setTkmNonTarget(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    TKM Target
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={tkmTarget}
-                      onChange={e => setTkmTarget(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    SO Incentive
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={incSo}
-                      onChange={e => setIncSo(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    Insurance Incentive
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={incIns}
-                      onChange={e => setIncIns(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    Finance Incentive
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={incFin}
-                      onChange={e => setIncFin(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    Accessories Incentive
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={incAcc}
-                      onChange={e => setIncAcc(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                </div>
-
-                <div className={styles.formGrid3}>
-                  <label className={styles.fieldLabel}>
-                    ACC INC
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={accInc}
-                      onChange={e => setAccInc(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    ADMN INC
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={admnInc}
-                      onChange={e => setAdmnInc(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    KMPL Interest
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={kmplInt}
-                      onChange={e => setKmplInt(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                </div>
-
-                <div className={styles.formGrid2}>
-                  <label className={styles.fieldLabel}>
-                    Other Income
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={otherIn}
-                      onChange={e => setOtherIn(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                  <label className={styles.fieldLabel}>
-                    Other Deductions
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={otherEx}
-                      onChange={e => setOtherEx(e.target.value)}
-                      disabled={isMonthLocked}
-                      className={styles.fieldInput}
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            <label className={styles.fieldLabel}>
-              Remarks
-              <input
-                type="text"
-                value={remarks}
-                onChange={e => setRemarks(e.target.value)}
-                disabled={isMonthLocked}
-                placeholder="Optional remarks..."
-                className={styles.fieldInput}
-              />
-            </label>
-
-            <div className={styles.nettStrip}>
-              <strong>NETT</strong>
-              <span className={styles.nettValue}>{inr(liveNett)}</span>
-            </div>
-
-            {!isMonthLocked && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <button type="submit" className={styles.primaryBtn} disabled={isPending}>
-                  {isPending ? 'Saving...' : 'Save Side 3'}
-                </button>
-              </div>
-            )}
-          </form>
+            )
           )}
         </section>
-      </div>
     </div>
   );
 }
