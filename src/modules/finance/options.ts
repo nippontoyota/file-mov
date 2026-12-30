@@ -55,6 +55,12 @@ export const OUTER_FINANCE_REASONS = [
   { value: 'other', label: 'Other reason (specify in comments)' },
 ] as const;
 
+export const DISBURSEMENT_METHOD_OPTIONS = [
+  { value: 'finance_do', label: 'Financier DO' },
+  { value: 'neft_rtgs', label: 'Bank NEFT / RTGS' },
+  { value: 'cheque', label: 'DD / Cheque' },
+] as const;
+
 export function labelForReason(
   type: FinanceDealType | null | undefined,
   reasonValue: string | null | undefined,

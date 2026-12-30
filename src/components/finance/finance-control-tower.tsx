@@ -4,7 +4,9 @@ import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { toast } from '@/components/toast';
+import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { DISBURSEMENT_METHOD_OPTIONS } from '@/modules/finance/options';
 import {
   closeFinanceMonth,
   recordFinanceDisbursementReceipt,
@@ -540,18 +542,23 @@ export function FinanceControlTower({
                 />
               </label>
 
-              <label className={styles.fieldLabel}>
-                Cohort Basis
-                <select
+              <div className={styles.fieldLabel} style={{ minWidth: 215 }}>
+                <span>Cohort Basis</span>
+                <InHouseSelect
+                  id="fin-cohort-basis"
+                  name="cohort_basis"
+                  label="Cohort Basis"
+                  compact
+                  size="sm"
                   value={cohortBasis}
-                  onChange={e => setCohortBasis(e.target.value as typeof cohortBasis)}
-                  className={styles.monthInput}
-                >
-                  <option value="invoice_date">Invoice Date (Retail Books)</option>
-                  <option value="delivery_date">Delivery Date</option>
-                  <option value="booking_date">Booking Date</option>
-                </select>
-              </label>
+                  onChange={val => setCohortBasis(val as typeof cohortBasis)}
+                  options={[
+                    { value: 'invoice_date', label: 'Invoice Date (Retail Books)' },
+                    { value: 'delivery_date', label: 'Delivery Date' },
+                    { value: 'booking_date', label: 'Booking Date' },
+                  ]}
+                />
+              </div>
 
               <div className={styles.cellStack} style={{ paddingLeft: 6 }}>
                 <strong>
@@ -737,36 +744,38 @@ export function FinanceControlTower({
           <form className={styles.modalCard} onClick={e => e.stopPropagation()} onSubmit={handleCreateDisbursement}>
             <h3 className={styles.modalTitle}>Trigger Bank Loan DO to Cashier</h3>
 
-            <label className={styles.fieldLabel}>
-              Customer Booking File
-              <select
+            <div className={styles.fieldLabel}>
+              <span>Customer Booking File</span>
+              <InHouseSelect
+                id="fin-modal-booking"
+                name="booking_id"
+                label="Customer Booking File"
+                compact
+                size="sm"
+                placeholder="Select a booking..."
                 value={doBookingId}
-                onChange={e => setDoBookingId(e.target.value)}
-                required
-                className={styles.fieldInput}
-              >
-                <option value="">Select a booking...</option>
-                {bookings.map(b => (
-                  <option key={b.id} value={b.id}>
-                    {b.customer_name} (#{b.booking_number || b.id.slice(0, 8)} · {b.model})
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={setDoBookingId}
+                options={bookings.map(b => ({
+                  value: b.id,
+                  label: `${b.customer_name} (#${b.booking_number || b.id.slice(0, 8)} · ${b.model})`,
+                }))}
+              />
+            </div>
 
             <div className={styles.formGrid2}>
-              <label className={styles.fieldLabel}>
-                Method
-                <select
+              <div className={styles.fieldLabel}>
+                <span>Method</span>
+                <InHouseSelect
+                  id="fin-modal-method"
+                  name="do_method"
+                  label="Method"
+                  compact
+                  size="sm"
                   value={doMethod}
-                  onChange={e => setDoMethod(e.target.value as typeof doMethod)}
-                  className={styles.fieldInput}
-                >
-                  <option value="finance_do">Financier Delivery Order (DO)</option>
-                  <option value="neft_rtgs">Bank NEFT / RTGS</option>
-                  <option value="cheque">Bank DD / Cheque</option>
-                </select>
-              </label>
+                  onChange={val => setDoMethod(val as typeof doMethod)}
+                  options={DISBURSEMENT_METHOD_OPTIONS}
+                />
+              </div>
 
               <label className={styles.fieldLabel}>
                 Amount (Rs.) *

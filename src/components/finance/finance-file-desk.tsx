@@ -23,6 +23,7 @@ import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { bookingDocumentsEndpoint } from '@/lib/role-url';
 import {
   CASH_PURCHASE_REASONS,
+  DISBURSEMENT_METHOD_OPTIONS,
   OUTER_FINANCE_BANKS,
   OUTER_FINANCE_REASONS,
   labelForReason,
@@ -450,18 +451,19 @@ export function FinanceFileDesk({
             onSubmit={handleSaveDisbursement}
             style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}
           >
-            <label className={styles.fieldLabel} style={{ minWidth: 170, flex: '1 1 170px' }}>
+            <div className={styles.fieldLabel} style={{ minWidth: 185, flex: '1 1 185px' }}>
               <span>Method</span>
-              <select
+              <InHouseSelect
+                id="fin-do-method"
+                name="do_method"
+                label="Method"
+                compact
+                size="sm"
                 value={doMethod}
-                onChange={e => setDoMethod(e.target.value as typeof doMethod)}
-                className={styles.fieldInput}
-              >
-                <option value="finance_do">Financier DO</option>
-                <option value="neft_rtgs">Bank NEFT / RTGS</option>
-                <option value="cheque">DD / Cheque</option>
-              </select>
-            </label>
+                onChange={val => setDoMethod(val as typeof doMethod)}
+                options={DISBURSEMENT_METHOD_OPTIONS}
+              />
+            </div>
 
             <label className={styles.fieldLabel} style={{ minWidth: 140, flex: '0.8 1 140px' }}>
               <span>Amount (Rs.) *</span>
