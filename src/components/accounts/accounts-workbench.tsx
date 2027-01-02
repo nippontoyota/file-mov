@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { ActionForm } from '@/components/action-form';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
+import { FrozenFileBanner } from '@/components/workspace/frozen-file-banner';
 import { bookingData } from '@/modules/bookings/fields';
 import {
   recordVehicleInvoice,
@@ -78,6 +79,10 @@ export interface DeliverySummary {
   status: string;
   financial_closure_at?: string | null;
   financial_closure_notes?: string | null;
+  sm_gate_pass_approved_at?: string | null;
+  sm_gate_pass_approved_by_name?: string | null;
+  sm_gate_pass_no?: string | null;
+  sm_gate_pass_notes?: string | null;
   gate_pass_no?: string | null;
   delivered_at?: string | null;
   security_file_returned_at?: string | null;
@@ -98,6 +103,19 @@ interface AccountsWorkbenchProps {
     vahan_docs_verified_at?: string | null;
     road_tax_dispatched_at?: string | null;
     accounts_completed_at?: string | null;
+    pdi_dispatched_at?: string | null;
+    pdi_status?: string | null;
+    pdi_completed_at?: string | null;
+    pdi_sent_to_accounts_at?: string | null;
+    pdi_sent_to_accounts_by_name?: string | null;
+    accessories_dispatched_at?: string | null;
+    accessories_completed_at?: string | null;
+    accessories_sent_to_accounts_at?: string | null;
+    accessories_sent_to_accounts_by_name?: string | null;
+    rto_completed_at?: string | null;
+    rto_registration_no?: string | null;
+    reg_completed_at?: string | null;
+    reg_completion_mode?: string | null;
     vahan_app_no?: string | null;
     vahan_entered_at?: string | null;
     form20_data?: Partial<Form20Data> | null;
@@ -270,7 +288,13 @@ export function AccountsWorkbench({
   const isRoadTaxUnlocked = Boolean(prep?.road_tax_dispatched_at || prep?.vahan_docs_verified_at || hasRoadTax);
   const readyToReturnToBo = hasTallyFlow && hasFastagFlow;
   const isCleared = Boolean(prep?.accounts_completed_at || accounts?.status === 'cleared');
+  const isRegDone = Boolean(prep?.reg_completed_at || prep?.rto_completed_at);
+  const isPdiReady = !prep?.pdi_dispatched_at || Boolean(prep?.pdi_sent_to_accounts_at);
+  const isAccessoriesReady =
+    !prep?.accessories_dispatched_at ||
+    Boolean(prep?.accessories_sent_to_accounts_at || accessories?.status === 'forwarded_bo' || accessories?.status === 'completed');
   const isFinancialClosed = Boolean(delivery?.financial_closure_at);
+  const isSmGatePassApproved = Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no);
   const isReturnedBySecurity = Boolean(delivery?.security_file_returned_at);
   const isArchived = Boolean(delivery?.archived_at || bookingState === 'archived');
   const showPostBoStage = Boolean(
@@ -279,7 +303,7 @@ export function AccountsWorkbench({
 
   const [step, setStep] = useState<Stage1StepKey>(() => (hasTallyFlow ? 'fastag' : 'invoice'));
   const [postStep, setPostStep] = useState<PostBoStepKey>(() =>
-    isCleared && (isReturnedBySecurity || accessories?.status === 'forwarded_bo' || isFinancialClosed)
+    isCleared && (isRegDone || isReturnedBySecurity || isFinancialClosed)
       ? 'closure'
       : 'tax'
   );
@@ -385,6 +409,8 @@ export function AccountsWorkbench({
 
   const readyForClearance = hasInvoice && hasFastag && hasRoadTax;
   const accessoriesMarginMissing = Boolean(accessories?.bill_number && !accessories?.margin_signed);
+  const readyForFinalClearance =
+    isCleared && isRegDone && isPdiReady && isAccessoriesReady && !accessoriesMarginMissing;
 
   const stage1Tabs: Array<{ key: Stage1StepKey; num: string; label: string; done: boolean; toneClass: string }> = [
     { key: 'invoice', num: '01', label: 'Tally', done: hasTallyFlow, toneClass: styles.toneIndigo },
@@ -393,7 +419,7 @@ export function AccountsWorkbench({
 
   const postBoTabs: Array<{ key: PostBoStepKey; num: string; label: string; done: boolean; toneClass: string }> = [
     { key: 'tax', num: '03', label: 'Road Tax', done: isCleared, toneClass: styles.toneAmber },
-    { key: 'closure', num: '04', label: 'Registration', done: isArchived, toneClass: styles.toneViolet },
+    { key: 'closure', num: '04', label: 'Final Clearance', done: isFinancialClosed, toneClass: styles.toneViolet },
   ];
 
   const renderToggleBar = <T extends string>(
@@ -511,6 +537,43 @@ export function AccountsWorkbench({
   return (
     <MotionConfig reducedMotion="user">
       <div className={styles.wrap}>
+        {isSmGatePassApproved && (
+          <FrozenFileBanner
+            bookingId={bookingId}
+            passNo={delivery?.sm_gate_pass_no || delivery?.gate_pass_no}
+            approvedAt={delivery?.sm_gate_pass_approved_at}
+            approvedBy={delivery?.sm_gate_pass_approved_by_name}
+            asParam={asParam || 'acc'}
+            canPreviewGatePass
+            subtitle="Gate Pass issued by Sales Manager. Accounts edits are frozen — only 1-Page Gate Pass preview and printing are active."
+          />
+        )}
+
+        <fieldset
+          disabled={isSmGatePassApproved}
+          style={
+            isSmGatePassApproved
+              ? {
+                  border: 'none',
+                  margin: 0,
+                  padding: 0,
+                  opacity: 0.56,
+                  filter: 'grayscale(0.45)',
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '16px',
+                }
+              : {
+                  border: 'none',
+                  margin: 0,
+                  padding: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '16px',
+                }
+          }
+        >
         {/* Copy-Paste Reference Bar (shared across all stages) */}
         {(primaryCopyRefs.length > 0 || extendedCopyRefs.length > 0) && (
           <div className={styles.copyRefStrip}>
@@ -1198,7 +1261,7 @@ export function AccountsWorkbench({
             </motion.div>
           )}
 
-          {/* STEP 02: Post-Delivery Accessories Financial Closure & Final Archive */}
+          {/* STEP 02: Final Accounts Clearance (Post-Registration, PDI & Accessories) & Archive */}
           {postStep === 'closure' && (
             <motion.div
               key="step-closure"
@@ -1208,56 +1271,102 @@ export function AccountsWorkbench({
               exit={{ opacity: 0, x: 10 }}
               transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             >
-              {/* Card A: Accessories Verification & Financial Closure */}
+              {/* Card A: Pre-Delivery Department Clearance & Accounts Approval */}
               <div className={styles.card}>
                 <div className={styles.cardHeader}>
-                  <h3>Accessories Verification &amp; Financial Closure</h3>
+                  <h3>Final Accounts Clearance &amp; Delivery Approval</h3>
                 </div>
 
-                {accessories && (
-                  <div className={styles.kvGrid}>
-                    <div className={styles.kvBox}>
-                      <span className={styles.kvLabel}>Accessories Bill No.</span>
-                      <span className={styles.kvValue}>{accessories.bill_number || 'No bill yet'}</span>
-                    </div>
-                    <div className={styles.kvBox}>
-                      <span className={styles.kvLabel}>Bill Total / Margin</span>
-                      <span className={styles.kvValue}>
-                        Rs. {Number(accessories.total_bill_amount || 0).toLocaleString('en-IN')} ·{' '}
-                        {accessories.margin_signed ? 'Margin Signed' : 'Margin Pending'}
-                      </span>
-                    </div>
+                <div className={styles.kvGrid}>
+                  <div className={styles.kvBox}>
+                    <span className={styles.kvLabel}>1. Registration</span>
+                    <span className={styles.kvValue} style={{ color: isRegDone ? '#047857' : '#b45309' }}>
+                      {isRegDone
+                        ? prep?.rto_registration_no
+                          ? `Completed (${prep.rto_registration_no})`
+                          : prep?.reg_completion_mode === 'temporary'
+                          ? 'Temp Reg Completed ✓'
+                          : 'Completed ✓'
+                        : 'Pending BO Registration'}
+                    </span>
                   </div>
-                )}
+                  <div className={styles.kvBox}>
+                    <span className={styles.kvLabel}>2. PDI Clearance</span>
+                    <span className={styles.kvValue} style={{ color: isPdiReady ? '#047857' : '#b45309' }}>
+                      {prep?.pdi_sent_to_accounts_at
+                        ? `Confirmed · ${prep.pdi_sent_to_accounts_by_name || 'PDI'} ✓`
+                        : !prep?.pdi_dispatched_at && prep?.pdi_status === 'passed'
+                        ? 'PDI Passed ✓'
+                        : !prep?.pdi_dispatched_at
+                        ? 'Not Dispatched'
+                        : prep?.pdi_status === 'passed'
+                        ? 'Passed · Awaiting PDI Send'
+                        : `Waiting PDI (${prep?.pdi_status || 'pending'})`}
+                    </span>
+                  </div>
+                  <div className={styles.kvBox}>
+                    <span className={styles.kvLabel}>3. Accessories Clearance</span>
+                    <span className={styles.kvValue} style={{ color: isAccessoriesReady && !accessoriesMarginMissing ? '#047857' : '#b45309' }}>
+                      {!prep?.accessories_dispatched_at
+                        ? 'Not Dispatched'
+                        : isAccessoriesReady && !accessoriesMarginMissing
+                        ? accessories?.bill_number
+                          ? `Billed ₹${Number(accessories.total_bill_amount || 0).toLocaleString('en-IN')} · Sent ✓`
+                          : 'NIL Confirmed · Sent ✓'
+                        : 'Waiting Accessories Send'}
+                    </span>
+                  </div>
+                  <div className={styles.kvBox}>
+                    <span className={styles.kvLabel}>4. SM Gate Pass</span>
+                    <span className={styles.kvValue} style={{ color: isSmGatePassApproved ? '#047857' : '#475569' }}>
+                      {isSmGatePassApproved
+                        ? `Approved · ${delivery?.sm_gate_pass_no || delivery?.gate_pass_no || 'Ready'}`
+                        : isFinancialClosed
+                        ? 'With SM for 1-Page Approval'
+                        : 'Unlocks after Accounts Approval'}
+                    </span>
+                  </div>
+                </div>
 
                 {isFinancialClosed ? (
                   <div className={styles.issuedSummaryBanner}>
                     <div className={styles.issuedSummaryText}>
-                      <strong>Financial Closure Recorded</strong>
-                      <small>{delivery?.financial_closure_notes || 'Cleared for Security gate pass release.'}</small>
+                      <strong>Accounts Final Clearance Approved ✓</strong>
+                      <small>
+                        {delivery?.financial_closure_notes
+                          ? `${delivery.financial_closure_notes} · `
+                          : ''}
+                        Reflected in Sales Officer (Waiting for Delivery) &amp; Sales Manager (1-Page Gate Pass Approval).
+                      </small>
                     </div>
                   </div>
                 ) : (
                   <div className={styles.formSubmitWrap}>
                     <ActionForm
                       action={recordFinancialClosure}
-                      label="Complete Financial Closure & Send to Security"
+                      label="Approve & Clear for Delivery →"
                       centerSubmit
-                      disabled={!isCleared || accessoriesMarginMissing}
+                      disabled={!readyForFinalClearance}
                       disabledReason={
                         !isCleared
-                          ? 'Complete Accounts clearance first.'
-                          : 'Accessories profit/loss margin signature required first.'
+                          ? 'Save Invoice, FASTag & Road Tax first.'
+                          : !isRegDone
+                          ? 'Waiting for Back Office to complete Registration.'
+                          : !isPdiReady
+                          ? 'Waiting for PDI to confirm Passed & send to Accounts.'
+                          : accessoriesMarginMissing
+                          ? 'Accessories profit/loss margin signature required first.'
+                          : 'Waiting for Accessories to confirm & send to Accounts.'
                       }
                     >
                       <input type="hidden" name="operation" value={operationId} />
                       <input type="hidden" name="booking" value={bookingId} />
                       <input type="hidden" name="revision" value={revision} />
                       <label className={styles.fieldLabel} style={{ marginBottom: '10px' }}>
-                        Closure Verification Notes
+                        Accounts Clearance Notes (Optional)
                         <input
                           name="notes"
-                          placeholder="e.g. All vehicle & accessory bills settled"
+                          placeholder="e.g. All vehicle, tax, PDI & accessory accounts verified & cleared"
                           className={styles.inputControl}
                         />
                       </label>
@@ -1328,6 +1437,7 @@ export function AccountsWorkbench({
             </AnimatePresence>
           </div>
         )}
+        </fieldset>
       </div>
     </MotionConfig>
   );

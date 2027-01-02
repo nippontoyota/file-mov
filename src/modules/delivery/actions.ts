@@ -8,7 +8,8 @@ import { inspectDocument } from '@/modules/bookings/documents';
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 
 export async function recordFinancialClosure(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = String(form.get('booking'));
   const operation = String(form.get('operation'));
   const revision = Number(form.get('revision'));
@@ -31,10 +32,59 @@ export async function recordFinancialClosure(_: ActionState, form: FormData): Pr
   revalidatePath('/bookings');
   revalidatePath('/accounts');
   revalidatePath(`/accounts/${id}`);
+  revalidatePath('/sales-manager');
+  revalidatePath(`/sales-manager/${id}`);
   revalidatePath('/security');
   revalidatePath(`/bookings/${id}`);
-  invalidateTags(CACHE_TAGS.queues.accounts, CACHE_TAGS.queues.security, CACHE_TAGS.queues.bookings);
-  return { success: 'Accounts financial closure completed; file routed to Security for gate release.' };
+  revalidatePath(`/bookings/${id}/print-gate-pass`);
+  invalidateTags(
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.salesManager,
+    CACHE_TAGS.queues.security,
+    CACHE_TAGS.queues.bookings,
+  );
+  return { success: 'Accounts final clearance approved! Reflected in Sales Officer & Sales Manager desks for Gate Pass approval.' };
+}
+
+export async function approveSmGatePassAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole || 'sm');
+  const id = String(form.get('booking'));
+  const operation = String(form.get('operation'));
+  const revision = Number(form.get('revision'));
+
+  if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
+    return { error: 'Refresh the file before approving Gate Pass.' };
+  }
+
+  const gatePassNo = textField(form, 'gate_pass_no', 64);
+  const notes = textField(form, 'notes', 500);
+
+  const result = await client.rpc('approve_sm_gate_pass', {
+    p_operation: operation,
+    p_booking: id,
+    p_revision: revision,
+    p_gate_pass_no: gatePassNo || undefined,
+    p_notes: notes || undefined,
+  });
+
+  if (result.error) return { error: safeError(result.error) };
+
+  revalidatePath('/sales-manager');
+  revalidatePath(`/sales-manager/${id}`);
+  revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
+  revalidatePath(`/bookings/${id}/print-gate-pass`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/security');
+  invalidateTags(
+    CACHE_TAGS.queues.salesManager,
+    CACHE_TAGS.queues.bookings,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.security,
+  );
+  return { success: '1-Page Gate Pass issued by Sales Manager! Portal file is now frozen.' };
 }
 
 export async function issueGatePass(_: ActionState, form: FormData): Promise<ActionState> {

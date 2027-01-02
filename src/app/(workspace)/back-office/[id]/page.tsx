@@ -65,7 +65,7 @@ export default async function BackOfficeWorkbenchPage({
       .maybeSingle(),
     session.client
       .from('delivery_records')
-      .select('id,status,gate_pass_no,delivered_at,security_file_returned_at')
+      .select('id,status,gate_pass_no,sm_gate_pass_approved_at,sm_gate_pass_approved_by_name,sm_gate_pass_no,delivered_at,security_file_returned_at')
       .eq('booking_id', id)
       .maybeSingle(),
   ]);

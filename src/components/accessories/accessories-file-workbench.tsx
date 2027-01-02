@@ -7,11 +7,14 @@ import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import {
   recordAccessoriesWork,
   recordAccessoriesBill,
   signAccessoriesMargin,
+  sendAccessoriesToAccountsAction,
 } from '@/modules/accessories/actions';
+import { formatShortDeliveryDate, normalizeDeliveryYmd } from '@/modules/bookings/delivery-schedule';
 import styles from '@/components/pdi/pdi.module.css';
 
 export interface AccessoryChecklistItem {
@@ -34,8 +37,11 @@ interface AccessoriesFileWorkbenchProps {
   engineNo?: string | null;
   specialRequest?: boolean;
   specialRequestNotes?: string | null;
+  deliveryDate?: string | null;
   boFinalisedByName?: string | null;
   dispatchedAt?: string | null;
+  sentToAccountsAt?: string | null;
+  sentToAccountsByName?: string | null;
   asParam?: string;
   canEdit: boolean;
   canSignMargin: boolean;
@@ -53,6 +59,12 @@ interface AccessoriesFileWorkbenchProps {
     margin_percentage?: number | string | null;
     margin_signed?: boolean | null;
     status?: string | null;
+  } | null;
+  delivery?: {
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_approved_by_name?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
   } | null;
   billDoc?: { id: string } | null;
 }
@@ -84,12 +96,16 @@ export function AccessoriesFileWorkbench({
   engineNo,
   specialRequest,
   specialRequestNotes,
+  deliveryDate,
   boFinalisedByName,
   dispatchedAt,
+  sentToAccountsAt,
+  sentToAccountsByName,
   asParam,
   canEdit,
   canSignMargin,
   accessories,
+  delivery = null,
   billDoc,
 }: AccessoriesFileWorkbenchProps) {
   const initialItems =
@@ -101,21 +117,37 @@ export function AccessoriesFileWorkbench({
   const [newName, setNewName] = useState('');
   const [newPartNo, setNewPartNo] = useState('');
   const [billDate, setBillDate] = useState<string>(() => accessories?.bill_date || todayYmd());
-  const [opWork] = useState(() => crypto.randomUUID());
-  const [opBill] = useState(() => crypto.randomUUID());
-  const [opMargin] = useState(() => crypto.randomUUID());
+  const [prevRevision, setPrevRevision] = useState(revision);
+  const [opWork, setOpWork] = useState(() => crypto.randomUUID());
+  const [opBill, setOpBill] = useState(() => crypto.randomUUID());
+  const [opMargin, setOpMargin] = useState(() => crypto.randomUUID());
+  const [opSendAccounts, setOpSendAccounts] = useState(() => crypto.randomUUID());
+  const [opNoAccessories, setOpNoAccessories] = useState(() => crypto.randomUUID());
+
+  if (revision !== prevRevision) {
+    setPrevRevision(revision);
+    setOpWork(crypto.randomUUID());
+    setOpBill(crypto.randomUUID());
+    setOpMargin(crypto.randomUUID());
+    setOpSendAccounts(crypto.randomUUID());
+    setOpNoAccessories(crypto.randomUUID());
+  }
 
   const asQuery = asParam ? `?as=${encodeURIComponent(asParam)}` : '';
   const hasBill = Boolean(accessories?.bill_number);
   const marginSigned = Boolean(accessories?.margin_signed);
+  const isSentToAccounts = Boolean(sentToAccountsAt || accessories?.status === 'forwarded_bo' || accessories?.status === 'completed');
+  const deliveryYmd = normalizeDeliveryYmd(deliveryDate);
 
   const vinEngineDisplay =
     allocationRef && engineNo
       ? `${allocationRef} · Engine: ${engineNo}`
       : allocationRef || engineNo || '—';
 
-  const statusLabel = marginSigned
-    ? 'Synced to Accounts & Finance'
+  const statusLabel = isSentToAccounts
+    ? 'Sent to Accounts ✓'
+    : marginSigned
+    ? 'Ready for Accounts'
     : hasBill
     ? 'Margin Sign-Off Required'
     : accessories?.stock_status === 'partial_stock'
@@ -124,7 +156,7 @@ export function AccessoriesFileWorkbench({
     ? 'Bill Pending'
     : 'Pending Fitment';
 
-  const statusBadgeClass = marginSigned
+  const statusBadgeClass = isSentToAccounts || marginSigned
     ? styles.badgePassed
     : accessories?.stock_status === 'partial_stock'
     ? styles.badgeRework
@@ -162,6 +194,14 @@ export function AccessoriesFileWorkbench({
         </span>
       </div>
 
+      <FrozenPortalShell
+        frozen={Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no)}
+        bookingId={bookingId}
+        passNo={delivery?.sm_gate_pass_no || delivery?.gate_pass_no}
+        approvedAt={delivery?.sm_gate_pass_approved_at}
+        approvedBy={delivery?.sm_gate_pass_approved_by_name}
+        canPreviewGatePass={false}
+      >
       <div className={styles.sheetCard}>
         <div className={styles.sheetHeader}>
           <div className={styles.titleGroup}>
@@ -227,6 +267,13 @@ export function AccessoriesFileWorkbench({
             <div className={styles.factItem}>
               <span className={styles.kvLabel}>Colour</span>
               <span className={styles.kvValue}>{colour || '—'}</span>
+            </div>
+
+            <div className={styles.factItem}>
+              <span className={styles.kvLabel}>Expected Delivery</span>
+              <span className={styles.kvValue}>
+                {deliveryYmd ? formatShortDeliveryDate(deliveryYmd) : '—'}
+              </span>
             </div>
           </div>
         </section>
@@ -536,7 +583,89 @@ export function AccessoriesFileWorkbench({
             </p>
           )}
         </section>
+
+        {/* 4. Confirm & Send to Accounts for Final Clearance */}
+        <section className={styles.sectionBlock} aria-label="Confirm Accessories and Send to Accounts">
+          <div className={styles.sectionHeadingRow}>
+            <h2 className={styles.sectionTitle}>4. Confirm &amp; Send to Accounts for Clearance</h2>
+            <span
+              className={`${styles.statusBadge} ${
+                isSentToAccounts ? styles.badgePassed : marginSigned ? styles.badgePending : styles.badgeRework
+              }`}
+            >
+              {isSentToAccounts ? 'Sent to Accounts ✓' : marginSigned ? 'Ready to Send' : 'Complete Margin / NIL'}
+            </span>
+          </div>
+
+          {isSentToAccounts ? (
+            <div
+              style={{
+                padding: '12px 16px',
+                borderRadius: 8,
+                background: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#065f46',
+                fontSize: 13.5,
+                fontWeight: 600,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 10,
+              }}
+            >
+              <span>Accessories confirmed complete and forwarded to Accounts for final delivery clearance.</span>
+              {sentToAccountsAt && (
+                <span style={{ fontSize: 12, fontWeight: 500, color: '#047857' }}>
+                  {sentToAccountsByName ? `${sentToAccountsByName} · ` : ''}
+                  {new Date(sentToAccountsAt).toLocaleString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                  })}
+                </span>
+              )}
+            </div>
+          ) : canEdit ? (
+            marginSigned ? (
+              <div className={styles.footerRow}>
+                <span className={styles.savedHint}>
+                  Fitment, bill, and profit margin signed off. Send file to Accounts for delivery clearance.
+                </span>
+                <ActionForm action={sendAccessoriesToAccountsAction} label="Confirm & Send to Accounts →">
+                  <input type="hidden" name="booking" value={bookingId} />
+                  <input type="hidden" name="operation" value={opSendAccounts} />
+                  <input type="hidden" name="revision" value={revision} />
+                  <input type="hidden" name="as_role" value={asParam || 'accessories'} />
+                  <input type="hidden" name="no_accessories" value="false" />
+                </ActionForm>
+              </div>
+            ) : !hasBill ? (
+              <div className={styles.footerRow}>
+                <span className={styles.savedHint}>
+                  Complete Section 2 &amp; 3 above, or confirm NIL if the customer took no accessories.
+                </span>
+                <ActionForm action={sendAccessoriesToAccountsAction} label="No Accessories (NIL) — Send to Accounts →">
+                  <input type="hidden" name="booking" value={bookingId} />
+                  <input type="hidden" name="operation" value={opNoAccessories} />
+                  <input type="hidden" name="revision" value={revision} />
+                  <input type="hidden" name="as_role" value={asParam || 'accessories'} />
+                  <input type="hidden" name="no_accessories" value="true" />
+                </ActionForm>
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
+                Sign off the accessory profit margin in Section 3 before sending to Accounts.
+              </p>
+            )
+          ) : (
+            <p style={{ margin: 0, fontSize: 13, color: '#64748b' }}>
+              Awaiting Accessories team to confirm and forward to Accounts.
+            </p>
+          )}
+        </section>
       </div>
+      </FrozenPortalShell>
     </div>
   );
 }

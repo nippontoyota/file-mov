@@ -35,8 +35,8 @@ export async function installFixtures() {
       }
       await sql.query("delete from public.sm_kitty_ledger_entries where branch_id=any($1::uuid[])",[fixtureBranches]);
       await sql.query("delete from public.stock_block_events where branch_id=any($1::uuid[])",[fixtureBranches]);
-      await sql.query("delete from public.booking_payments where branch_id=any($1::uuid[])",[fixtureBranches]);
       await sql.query("delete from public.delivery_records where branch_id=any($1::uuid[])",[fixtureBranches]);
+      await sql.query("delete from public.booking_payments where branch_id=any($1::uuid[])",[fixtureBranches]);
       await sql.query("delete from public.accessories_records where branch_id=any($1::uuid[])",[fixtureBranches]);
       await sql.query("delete from public.accounts_records where branch_id=any($1::uuid[])",[fixtureBranches]);
       await sql.query("delete from public.insurance_policies where branch_id=any($1::uuid[])",[fixtureBranches]);

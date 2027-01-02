@@ -119,14 +119,15 @@ export function RegistrationFlowModal({
   accessoriesBillB,
   asRole = 'so',
   compactButtonOnly = false,
+  defaultOpen = false,
   onOpenChange,
   discountMatrices,
   bankSuggestions = [],
   branchSuggestions = [],
-}: RegistrationFlowModalProps) {
+}: RegistrationFlowModalProps & { defaultOpen?: boolean }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => Boolean(defaultOpen && unlocked && canOpen));
 
   useEffect(() => {
     onOpenChange?.(open);

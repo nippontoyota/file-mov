@@ -87,7 +87,60 @@ export async function recordPdiInspectionAction(input: {
     success: true,
     message:
       input.status === 'passed'
-        ? 'PDI inspection marked Passed and synced to Back Office.'
+        ? 'PDI inspection marked Passed. Confirm below to send to Accounts for clearance.'
         : 'PDI status and delivery readiness updated.',
+  };
+}
+
+export async function sendPdiToAccountsAction(input: {
+  bookingId: string;
+  revision: number;
+  asRole?: string;
+}): Promise<PdiActionResult> {
+  const session = await requireStaff(input.asRole || 'pdi');
+  const pdiRole = session.memberships.find(m => ['PDI', 'BO', 'Admin'].includes(m.role));
+  if (!pdiRole) {
+    return { error: 'Permission denied: PDI or Back Office role required.' };
+  }
+  if (!uuid.test(input.bookingId) || !Number.isSafeInteger(input.revision) || input.revision < 1) {
+    return { error: 'Refresh the file before sending PDI clearance to Accounts.' };
+  }
+
+  const { error } = await session.client.rpc('send_pdi_to_accounts', {
+    p_operation: randomUUID(),
+    p_booking: input.bookingId,
+    p_revision: input.revision,
+  });
+
+  if (error) {
+    const msg = error.message || '';
+    if (msg.includes('stale_revision')) {
+      return { error: 'This booking file was updated elsewhere. Refresh and try again.' };
+    }
+    if (msg.includes('pdi_pass_required_before_accounts_send')) {
+      return { error: 'Save PDI Inspection outcome as Passed before sending to Accounts.' };
+    }
+    return { error: safeError(error) };
+  }
+
+  revalidatePath('/pdi');
+  revalidatePath(`/pdi/${input.bookingId}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${input.bookingId}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${input.bookingId}`);
+  revalidatePath('/sales-manager');
+  revalidatePath('/bookings');
+  revalidatePath(`/bookings/${input.bookingId}`);
+  invalidateTags(
+    CACHE_TAGS.queues.pdi,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.backOffice,
+    CACHE_TAGS.queues.salesManager,
+    CACHE_TAGS.queues.bookings,
+  );
+  return {
+    success: true,
+    message: 'PDI confirmed complete and sent to Accounts for final clearance.',
   };
 }

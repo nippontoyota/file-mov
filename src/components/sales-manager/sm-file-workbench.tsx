@@ -11,6 +11,7 @@ import { DocumentPreviewModal } from '@/components/document-preview-modal';
 import { EXTRA_KYC_KIND_SET, kycKindLabel } from '@/modules/bookings/kyc';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
+import { FrozenFileBanner } from '@/components/workspace/frozen-file-banner';
 import { RegistrationFlowModal } from '@/components/bookings/registration-flow-modal';
 import {
   SmDiscountSplitControl,
@@ -103,6 +104,14 @@ interface SmFileWorkbenchProps {
   };
   data: BookingData;
   sub?: ExtendedSubmissionInfo | null;
+  delivery?: {
+    status?: string | null;
+    financial_closure_at?: string | null;
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_approved_by_name?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
+  } | null;
   documents: BookingDoc[];
   payments: PaymentRecord[];
   stockEvents?: StockEventSummary[];
@@ -134,6 +143,7 @@ export function SmFileWorkbench({
   booking,
   data,
   sub,
+  delivery = null,
   documents,
   payments,
   stockEvents = [],
@@ -192,6 +202,9 @@ export function SmFileWorkbench({
   const isDiscountVerified = Boolean(sub?.discount_verified_at);
   const currentChassis = sub?.allocation_ref || ((data as Record<string, unknown>).allocation_ref as string) || '';
   const hasStockMatch = Boolean(currentChassis);
+  const isGatePassFrozen = Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no);
+  const gatePassNo = delivery?.sm_gate_pass_no || delivery?.gate_pass_no || '';
+  const isFinancialClosed = Boolean(delivery?.financial_closure_at);
   const isProgressedToBo = ['bo_review', 'insurance_pending', 'accounts_pending', 'rto_pending', 'accessories_pending', 'ready_for_delivery', 'delivered', 'archived'].includes(
     booking.state,
   );
@@ -337,12 +350,66 @@ export function SmFileWorkbench({
           ← Back to Sales Manager Desk
         </Link>
         <div className={styles.topBarActions}>
-          <ObfPreviewModal booking={booking} advancePayment={advancePayment} submission={sub} />
+          {isGatePassFrozen ? (
+            <Link
+              href={`/bookings/${booking.id}/print-gate-pass${asQuery}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '7px 14px',
+                borderRadius: '8px',
+                fontSize: '12.5px',
+                fontWeight: 750,
+                background: '#0f172a',
+                color: '#ffffff',
+                textDecoration: 'none',
+              }}
+            >
+              Preview &amp; Print 1-Page Gate Pass →
+            </Link>
+          ) : isFinancialClosed ? (
+            <Link
+              href={`/bookings/${booking.id}/print-gate-pass${asQuery}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '7px 14px',
+                borderRadius: '8px',
+                fontSize: '12.5px',
+                fontWeight: 750,
+                background: '#0f172a',
+                color: '#ffffff',
+                textDecoration: 'none',
+              }}
+            >
+              Issue Gatepass →
+            </Link>
+          ) : (
+            <ObfPreviewModal booking={booking} advancePayment={advancePayment} submission={sub} />
+          )}
         </div>
       </motion.div>
 
+      {isGatePassFrozen && (
+        <FrozenFileBanner
+          bookingId={booking.id}
+          passNo={gatePassNo}
+          approvedAt={delivery?.sm_gate_pass_approved_at}
+          approvedBy={delivery?.sm_gate_pass_approved_by_name}
+          asParam={asParam || 'sm'}
+          canPreviewGatePass
+          subtitle="Gate Pass issued. Sales Manager file controls are frozen — only 1-Page Gate Pass preview and printing are active."
+        />
+      )}
+
       {/* Main Header Card */}
-      <motion.div className={styles.headerCard} variants={itemVariants}>
+      <motion.div
+        className={styles.headerCard}
+        variants={itemVariants}
+        style={isGatePassFrozen ? { opacity: 0.72, background: '#f8fafc' } : undefined}
+      >
         <div className={styles.headerTitleGroup}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <h1 style={{ margin: 0 }}>{data.customer_name || 'Customer Booking File'}</h1>
@@ -388,6 +455,21 @@ export function SmFileWorkbench({
       </motion.div>
 
       {/* 2-Column Responsive Layout */}
+      <fieldset
+        disabled={isGatePassFrozen}
+        style={
+          isGatePassFrozen
+            ? {
+                border: 'none',
+                margin: 0,
+                padding: 0,
+                opacity: 0.56,
+                filter: 'grayscale(0.45)',
+                pointerEvents: 'none',
+              }
+            : { border: 'none', margin: 0, padding: 0 }
+        }
+      >
       <div className={styles.grid}>
         {/* Left Column: Clean Single-Sheet 4-Part Expandable Accordion */}
         <div className={styles.leftColumn}>
@@ -1238,6 +1320,7 @@ export function SmFileWorkbench({
           </motion.div>
         </div>
       </div>
+      </fieldset>
 
     </motion.div>
   );

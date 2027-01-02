@@ -1,6 +1,7 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'framer-motion';
 import { Icon } from '@/components/workspace/icon';
 import styles from './document-preview-modal.module.css';
 
@@ -10,6 +11,7 @@ export interface DocumentPreviewModalProps {
   title?: string;
   subtitle?: string;
   className?: string;
+  children?: ReactNode;
 }
 
 export function DocumentPreviewModal({
@@ -18,6 +20,7 @@ export function DocumentPreviewModal({
   title = 'Payment Proof Slip',
   subtitle,
   className,
+  children,
 }: DocumentPreviewModalProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [docState, setDocState] = useState<{
@@ -79,15 +82,29 @@ export function DocumentPreviewModal({
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openModal}
-        className={className || styles.triggerBtn}
-        aria-label={label}
-      >
-        <Icon name="eye" />
-        <span>{label}</span>
-      </button>
+      {children ? (
+        <motion.button
+          type="button"
+          onClick={openModal}
+          whileHover={{ y: -1.5 }}
+          whileTap={{ scale: 0.99 }}
+          transition={{ duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
+          className={className || styles.triggerBtn}
+          aria-label={label}
+        >
+          {children}
+        </motion.button>
+      ) : (
+        <button
+          type="button"
+          onClick={openModal}
+          className={className || styles.triggerBtn}
+          aria-label={label}
+        >
+          <Icon name="eye" />
+          <span>{label}</span>
+        </button>
+      )}
 
       {isOpen && typeof document !== 'undefined' && createPortal(
         <div

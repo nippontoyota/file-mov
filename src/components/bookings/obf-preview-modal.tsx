@@ -404,15 +404,6 @@ export function ObfDocumentSheet({
 
       {/* Main Two-Column Section: Particulars Table + Purchase Boxes */}
       <div className={styles.midSectionGrid}>
-        {/* Faint Toyota-style watermark circle */}
-        <div className={styles.watermarkCrest} aria-hidden="true">
-          <svg viewBox="0 0 120 80" fill="none" stroke="currentColor" strokeWidth="4">
-            <ellipse cx="60" cy="40" rx="54" ry="34" />
-            <ellipse cx="60" cy="24" rx="22" ry="11" />
-            <ellipse cx="60" cy="40" rx="14" ry="34" />
-          </svg>
-        </div>
-
         {/* Left: Particulars Table */}
         <table className={styles.partTable}>
           <thead>

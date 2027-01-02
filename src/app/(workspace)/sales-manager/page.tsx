@@ -19,6 +19,7 @@ import type {
   SmCompletedTempRegistrationItem,
   TempRegRecencyBucket,
 } from '@/components/sales-manager/sm-temp-registrations-panel';
+import type { SmGatePassItem } from '@/components/sales-manager/sm-gate-pass-panel';
 import type { RegistrationStage1Data } from '@/modules/bookings/registration';
 import { SmQueueWorkspace, type SmQueueTab } from '@/components/sales-manager/sm-queue-workspace';
 import styles from './sales-manager.module.css';
@@ -43,6 +44,8 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
   const activeTab: SmQueueTab =
     rawTab === 'allocated'
       ? 'allocated'
+      : rawTab === 'gate_pass'
+      ? 'gate_pass'
       : rawTab === 'all'
       ? 'all'
       : rawTab === 'temp_registrations'
@@ -134,15 +137,36 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
           bo_preparations(
             accounts_completed_at,
             rto_completed_at,
+            rto_registration_no,
             reg_completed_at,
             reg_completion_mode,
-            vahan_app_no
+            vahan_app_no,
+            pdi_sent_to_accounts_at,
+            accessories_sent_to_accounts_at
           ),
           accounts_records(
+            invoice_number,
             road_tax_receipt_no,
             road_tax_amount,
             road_tax_paid_date,
             road_tax_recorded_at
+          ),
+          accessories_records(
+            bill_number,
+            total_bill_amount
+          ),
+          insurance_policies(
+            policy_number
+          ),
+          delivery_records(
+            id,
+            status,
+            financial_closure_at,
+            financial_closure_notes,
+            sm_gate_pass_approved_at,
+            sm_gate_pass_approved_by_name,
+            sm_gate_pass_no,
+            gate_pass_no
           )
         `)
         .eq('branch_id', branchId)
@@ -229,6 +253,9 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
     const sub = Array.isArray(b.sales_submissions) ? b.sales_submissions[0] : b.sales_submissions;
     const prep = Array.isArray(b.bo_preparations) ? b.bo_preparations[0] : b.bo_preparations;
     const acc = Array.isArray(b.accounts_records) ? b.accounts_records[0] : b.accounts_records;
+    const accessories = Array.isArray(b.accessories_records) ? b.accessories_records[0] : b.accessories_records;
+    const policy = Array.isArray(b.insurance_policies) ? b.insurance_policies[0] : b.insurance_policies;
+    const delivery = Array.isArray(b.delivery_records) ? b.delivery_records[0] : b.delivery_records;
     const payments = Array.isArray(b.booking_payments) ? b.booking_payments : [];
     const documents = Array.isArray(b.booking_documents) ? b.booking_documents : [];
     const data = bookingData(b.data);
@@ -237,6 +264,9 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
       sub,
       prep,
       acc,
+      accessories,
+      policy,
+      delivery,
       payments,
       documents,
       data,
@@ -348,9 +378,46 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
     team_name: (b.teams as { name?: string } | null)?.name || 'Branch Team',
     data: b.data,
     sub: b.sub || null,
+    delivery: b.delivery || null,
     documents: b.documents,
     payments: b.payments,
   }));
+
+  const gatePassItems: SmGatePassItem[] = allBookings
+    .filter(b => Boolean(b.delivery?.financial_closure_at))
+    .map(b => {
+      const s1 = (b.sub?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
+      return {
+        bookingId: b.id,
+        revision: b.revision,
+        orderId: b.data.booking_number || b.customer_id || b.id.slice(0, 8),
+        customerName: s1?.customer_name || b.data.customer_name || 'Customer',
+        mobile: s1?.mobile_aadhaar || b.data.mobile || '',
+        soName: b.so_name || 'Sales Officer',
+        model: s1?.model || b.data.model || 'Toyota Vehicle',
+        suffix: s1?.suffix || b.data.suffix_1 || '',
+        colour: s1?.colour || b.data.colour_1 || '',
+        vin: b.sub?.allocation_ref || '',
+        registrationType: b.data.registration_type || null,
+        regNo: b.prep?.rto_registration_no || '',
+        regMode: b.prep?.reg_completion_mode || '',
+        deliveryDate:
+          s1?.delivery_date || b.sub?.tl_confirmed_delivery_date || b.data.likely_delivery_date || '',
+        specialRequest: Boolean(b.sub?.tl_special_request),
+        specialRequestNotes: b.sub?.tl_special_request_notes || null,
+        invoiceNo: b.acc?.invoice_number || '',
+        roadTaxReceiptNo: b.acc?.road_tax_receipt_no || '',
+        accessoriesBillNo: b.accessories?.bill_number || '',
+        accessoriesTotal: Number(b.accessories?.total_bill_amount || 0),
+        insurancePolicyNo: b.policy?.policy_number || '',
+        financialClosureAt: b.delivery?.financial_closure_at || '',
+        financialClosureNotes: b.delivery?.financial_closure_notes || '',
+        smGatePassApprovedAt: b.delivery?.sm_gate_pass_approved_at || '',
+        smGatePassApprovedByName: b.delivery?.sm_gate_pass_approved_by_name || '',
+        smGatePassNo: b.delivery?.sm_gate_pass_no || '',
+        gatePassNo: b.delivery?.gate_pass_no || '',
+      };
+    });
 
   const claimBookings: SmClaimBookingSummary[] = allBookings
     .filter((b) => Boolean(b.sub?.discount_verified_at))
@@ -437,6 +504,7 @@ export default async function SalesManagerPage({ searchParams }: { searchParams:
       <SmQueueWorkspace
         allItems={queueItems}
         tempRegistrations={tempRegistrations}
+        gatePassItems={gatePassItems}
         initialTab={activeTab}
         initialQuery={params.q || ''}
         asParam={asParam}

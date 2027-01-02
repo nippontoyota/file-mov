@@ -12,6 +12,10 @@ import {
   SmTempRegistrationsPanel,
   type SmCompletedTempRegistrationItem,
 } from './sm-temp-registrations-panel';
+import {
+  SmGatePassPanel,
+  type SmGatePassItem,
+} from './sm-gate-pass-panel';
 import type {
   SmKittyLedgerEntryRow,
   SmKittyMonthlyPoolRow,
@@ -19,11 +23,18 @@ import type {
 } from '@/modules/bookings/discounts';
 import styles from '@/app/(workspace)/sales-manager/sales-manager.module.css';
 
-export type SmQueueTab = 'awaiting_review' | 'allocated' | 'temp_registrations' | 'all' | 'schemes_kitty';
+export type SmQueueTab =
+  | 'awaiting_review'
+  | 'allocated'
+  | 'gate_pass'
+  | 'temp_registrations'
+  | 'all'
+  | 'schemes_kitty';
 
 export function SmQueueWorkspace({
   allItems,
   tempRegistrations = [],
+  gatePassItems = [],
   initialTab,
   initialQuery = '',
   asParam = '',
@@ -37,6 +48,7 @@ export function SmQueueWorkspace({
 }: {
   allItems: SmQueueItem[];
   tempRegistrations?: SmCompletedTempRegistrationItem[];
+  gatePassItems?: SmGatePassItem[];
   initialTab: SmQueueTab;
   initialQuery?: string;
   asParam?: string;
@@ -124,6 +136,24 @@ export function SmQueueWorkspace({
     );
   }, [tempRegistrations, query]);
 
+  const filteredGatePassItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return gatePassItems;
+    return gatePassItems.filter(item =>
+      item.customerName.toLowerCase().includes(q) ||
+      item.orderId.toLowerCase().includes(q) ||
+      item.model.toLowerCase().includes(q) ||
+      item.vin.toLowerCase().includes(q) ||
+      item.regNo.toLowerCase().includes(q) ||
+      item.soName.toLowerCase().includes(q)
+    );
+  }, [gatePassItems, query]);
+
+  const pendingGatePassCount = useMemo(
+    () => gatePassItems.filter(i => !i.smGatePassApprovedAt && !i.gatePassNo).length,
+    [gatePassItems],
+  );
+
   const yesterdayTempCount = useMemo(
     () => tempRegistrations.filter(t => t.bucket === 'yesterday').length,
     [tempRegistrations],
@@ -157,6 +187,7 @@ export function SmQueueWorkspace({
   const tabs: Array<{ key: SmQueueTab; label: string; count: number }> = [
     { key: 'awaiting_review', label: 'Registration & Approval Queue', count: smActionCount },
     { key: 'allocated', label: 'Sent to Back Office', count: sentToBoCount },
+    { key: 'gate_pass', label: 'Gate Pass Approval', count: gatePassItems.length },
     { key: 'temp_registrations', label: 'Completed Temp Reg', count: tempRegistrations.length },
     { key: 'all', label: 'All Files', count: totalFiles },
     ...(canManageSchemes
@@ -166,6 +197,67 @@ export function SmQueueWorkspace({
 
   return (
     <MotionConfig reducedMotion="user">
+      {pendingGatePassCount > 0 && activeTab !== 'gate_pass' && activeTab !== 'schemes_kitty' && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: '12px',
+            borderRadius: '10px',
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: 750,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                padding: '3px 8px',
+                borderRadius: '999px',
+                background: '#1d4ed8',
+                color: '#ffffff',
+              }}
+            >
+              Accounts Cleared
+            </span>
+            <span style={{ fontSize: '13px', fontWeight: 650, color: '#1e3a8a' }}>
+              {pendingGatePassCount} delivery file{pendingGatePassCount === 1 ? '' : 's'} ready for 1-Page Gate Pass Approval
+            </span>
+            <span style={{ fontSize: '12px', color: '#1d4ed8' }}>
+              {gatePassItems
+                .filter(i => !i.smGatePassApprovedAt && !i.gatePassNo)
+                .slice(0, 3)
+                .map(i => `${i.customerName} (#${i.orderId})`)
+                .join(' · ')}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSelectTab('gate_pass')}
+            style={{
+              minHeight: '30px',
+              padding: '5px 12px',
+              borderRadius: '7px',
+              border: '1px solid #1d4ed8',
+              background: '#ffffff',
+              color: '#1d4ed8',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Review 1-Page Gate Pass ({pendingGatePassCount}) →
+          </button>
+        </div>
+      )}
       {tempRegistrations.length > 0 && activeTab !== 'temp_registrations' && activeTab !== 'schemes_kitty' && (
         <div
           style={{
@@ -302,6 +394,11 @@ export function SmQueueWorkspace({
               ledgerEntries={ledgerEntries}
               claimBookings={claimBookings}
               asParam={asParam || 'sm'}
+            />
+          ) : activeTab === 'gate_pass' ? (
+            <SmGatePassPanel
+              items={filteredGatePassItems}
+              asParam={asParam}
             />
           ) : activeTab === 'temp_registrations' ? (
             <SmTempRegistrationsPanel

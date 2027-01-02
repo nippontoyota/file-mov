@@ -6,8 +6,9 @@ import { useRouter } from 'next/navigation';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { DatePickerPopover } from '@/components/ui/date-picker-popover';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import { toast } from '@/components/toast';
-import { recordPdiInspectionAction } from '@/modules/pdi/actions';
+import { recordPdiInspectionAction, sendPdiToAccountsAction } from '@/modules/pdi/actions';
 import { bookingData } from '@/modules/bookings/fields';
 import type { RegistrationStage1Data } from '@/modules/bookings/registration';
 import type { Form20Data } from '@/modules/back-office/form20-types';
@@ -24,6 +25,7 @@ export function PdiWorkbench({
   booking,
   submission,
   prep,
+  delivery = null,
   asParam = 'pdi',
 }: {
   booking: {
@@ -49,12 +51,21 @@ export function PdiWorkbench({
     pdi_inspector_name?: string | null;
     pdi_notes?: string | null;
     pdi_completed_at?: string | null;
+    pdi_sent_to_accounts_at?: string | null;
+    pdi_sent_to_accounts_by_name?: string | null;
     form20_data?: Partial<Form20Data> | null;
+  } | null;
+  delivery?: {
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_approved_by_name?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
   } | null;
   asParam?: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [isSendingAccounts, startSendAccountsTransition] = useTransition();
   const data = bookingData(booking.data);
   const s1 = (submission?.registration_stage1_data || null) as Partial<RegistrationStage1Data> | null;
   const f20 = (prep?.form20_data || null) as Partial<Form20Data> | null;
@@ -170,8 +181,29 @@ export function PdiWorkbench({
   }
 
   const effectiveStatus = isSavedAndClean ? savedSnapshot.status : prep?.pdi_status;
+  const sentToAccountsAt = prep?.pdi_sent_to_accounts_at || null;
+  const canSendToAccounts = prep?.pdi_status === 'passed' && isSavedAndClean && !sentToAccountsAt;
+
+  function handleSendToAccounts() {
+    startSendAccountsTransition(async () => {
+      const res = await sendPdiToAccountsAction({
+        bookingId: booking.id,
+        revision: booking.revision,
+        asRole: asParam || 'pdi',
+      });
+      if (res.error) {
+        toast.error(res.error);
+        return;
+      }
+      toast.success(res.message || 'PDI sent to Accounts for final clearance.');
+      router.refresh();
+    });
+  }
+
   const pdiStatusLabel =
-    effectiveStatus === 'passed'
+    sentToAccountsAt
+      ? 'Sent to Accounts ✓'
+      : effectiveStatus === 'passed'
       ? 'Passed'
       : effectiveStatus === 'rework'
       ? 'Rework Required'
@@ -215,6 +247,14 @@ export function PdiWorkbench({
         </span>
       </div>
 
+      <FrozenPortalShell
+        frozen={Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no)}
+        bookingId={booking.id}
+        passNo={delivery?.sm_gate_pass_no || delivery?.gate_pass_no}
+        approvedAt={delivery?.sm_gate_pass_approved_at}
+        approvedBy={delivery?.sm_gate_pass_approved_by_name}
+        canPreviewGatePass={false}
+      >
       <div className={styles.sheetCard}>
         <div className={styles.sheetHeader}>
           <div className={styles.titleGroup}>
@@ -378,7 +418,78 @@ export function PdiWorkbench({
             </div>
           </form>
         </section>
+
+        {/* Confirm & Send to Accounts for Clearance */}
+        <section className={styles.sectionBlock} aria-label="Send PDI Clearance to Accounts">
+          <div className={styles.sectionHeadingRow}>
+            <h2 className={styles.sectionTitle}>Accounts Clearance Handoff</h2>
+            <span
+              className={`${styles.statusBadge} ${
+                sentToAccountsAt
+                  ? styles.badgePassed
+                  : canSendToAccounts
+                  ? styles.badgePending
+                  : styles.badgeRework
+              }`}
+            >
+              {sentToAccountsAt
+                ? 'Sent to Accounts ✓'
+                : canSendToAccounts
+                ? 'Ready to Send'
+                : 'Pass PDI First'}
+            </span>
+          </div>
+
+          {sentToAccountsAt ? (
+            <div
+              style={{
+                padding: '12px 16px',
+                borderRadius: 8,
+                background: '#ecfdf5',
+                border: '1px solid #a7f3d0',
+                color: '#065f46',
+                fontSize: 13.5,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>PDI confirmed complete and sent to Accounts for final delivery clearance.</span>
+              <span style={{ fontSize: 12, fontWeight: 500, color: '#047857' }}>
+                {prep?.pdi_sent_to_accounts_by_name ? `${prep.pdi_sent_to_accounts_by_name} · ` : ''}
+                {new Date(sentToAccountsAt).toLocaleString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}
+              </span>
+            </div>
+          ) : (
+            <div className={styles.footerRow}>
+              <span className={styles.savedHint}>
+                {prep?.pdi_status === 'passed' && !isSavedAndClean
+                  ? 'Save your updated PDI changes above before confirming and sending to Accounts.'
+                  : prep?.pdi_status === 'passed'
+                  ? 'Vehicle passed PDI. Confirm completion to send to Accounts for clearance.'
+                  : 'Save Inspection Outcome as Passed before sending to Accounts.'}
+              </span>
+              <button
+                type="button"
+                disabled={!canSendToAccounts || isSendingAccounts}
+                onClick={handleSendToAccounts}
+                className={styles.saveBtn}
+                style={{ background: canSendToAccounts ? '#0f172a' : undefined }}
+              >
+                {isSendingAccounts ? 'Sending to Accounts...' : 'Confirm & Send to Accounts →'}
+              </button>
+            </div>
+          )}
+        </section>
       </div>
+      </FrozenPortalShell>
     </div>
   );
 }

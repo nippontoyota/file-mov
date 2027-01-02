@@ -70,7 +70,7 @@ export function BookingsAutoSearch({
         value={value}
         onChange={handleChange}
         maxLength={200}
-        placeholder="Search Order ID, customer..."
+        placeholder="Search name, mobile, Order ID..."
         aria-label="Search bookings"
         type="search"
         className={styles.searchInput}

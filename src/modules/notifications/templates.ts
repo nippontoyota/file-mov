@@ -115,3 +115,72 @@ export function buildSoWhatsappTemplate(params: {
     messagePreview: `Hi ${soName}, Road Tax paid (Ref ${roadTaxRef} · ${amountLabel}) for ${customerName} (${orderId} · ${vehicleLabel} · VAHAN ${vahanAppNo}). Permanent Registration is WAITING for Vehicle Number Plate allocation.`,
   };
 }
+
+export type DepartmentTomorrowRole = 'PDI' | 'Accessories';
+
+export interface BuiltDepartmentTomorrowTemplate {
+  targetRole: DepartmentTomorrowRole;
+  templateName: string;
+  language: string;
+  placeholders: string[];
+  messagePreview: string;
+}
+
+export function buildDepartmentTomorrowWhatsappTemplate(params: {
+  targetRole: DepartmentTomorrowRole;
+  recipientName: string;
+  deliveryDateLabel: string;
+  deliveryTime?: string;
+  customerName: string;
+  customerMobile?: string;
+  orderId: string;
+  vehicleLabel: string;
+  vin?: string;
+  regDisplay?: string;
+  soName: string;
+  extraSummary?: string;
+  env?: Record<string, string | undefined>;
+}): BuiltDepartmentTomorrowTemplate {
+  const env = params.env || process.env;
+  const language = (env.DOUBLETICK_TEMPLATE_LANGUAGE || 'en').trim() || 'en';
+  const recipientName = (params.recipientName || `${params.targetRole} Team`).trim();
+  const timeStr = (params.deliveryTime || '').trim();
+  const dateTimeLabel = timeStr
+    ? `${params.deliveryDateLabel} at ${timeStr}`
+    : `${params.deliveryDateLabel} (Time TBD)`;
+  const customerContact = params.customerMobile?.trim()
+    ? `${params.customerName.trim()} (${params.customerMobile.trim()})`
+    : params.customerName.trim();
+  const orderVehicleLabel = `${params.orderId.trim()} · ${params.vehicleLabel.trim()}`;
+  const vinRegLabel = [
+    params.vin?.trim() ? `VIN ${params.vin.trim()}` : 'VIN Pending',
+    params.regDisplay?.trim() || 'Reg In-Process',
+  ].join(' · ');
+
+  const deptActionNote =
+    params.targetRole === 'PDI'
+      ? `Complete final PDI inspection & delivery readiness check (${params.extraSummary || 'Stockyard check'}). SO: ${params.soName.trim()}`
+      : `Complete accessory fitment, billing & margin confirmation (${params.extraSummary || 'Check fitment sheet'}). SO: ${params.soName.trim()}`;
+
+  const templateName =
+    params.targetRole === 'PDI'
+      ? (env.DOUBLETICK_TEMPLATE_PDI_TOMORROW_DELIVERY || 'nt_pdi_tomorrow_delivery').trim()
+      : (env.DOUBLETICK_TEMPLATE_ACCESSORIES_TOMORROW_DELIVERY || 'nt_accessories_tomorrow_delivery').trim();
+
+  const messagePreview = `Dear ${recipientName}, Tomorrow's Delivery Scheduled (${dateTimeLabel}): ${customerContact} · ${orderVehicleLabel} · ${vinRegLabel}. ${deptActionNote}.`;
+
+  return {
+    targetRole: params.targetRole,
+    templateName,
+    language,
+    placeholders: [
+      recipientName,
+      dateTimeLabel,
+      customerContact,
+      orderVehicleLabel,
+      vinRegLabel,
+      deptActionNote,
+    ],
+    messagePreview,
+  };
+}

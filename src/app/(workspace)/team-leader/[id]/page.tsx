@@ -27,7 +27,7 @@ export default async function TeamLeaderFilePage({
   const tlMembership = session.memberships.find((m) => ['TL', 'Admin'].includes(m.role));
   if (!tlMembership) redirect('/workspace');
 
-  const [bookingRes, docsRes, paymentsRes, vcRes] = await Promise.all([
+  const [bookingRes, docsRes, paymentsRes, vcRes, deliveryRes] = await Promise.all([
     session.client
       .from('bookings')
       .select(
@@ -52,6 +52,11 @@ export default async function TeamLeaderFilePage({
       .eq('status', 'pending')
       .order('created_at', { ascending: false })
       .limit(1)
+      .maybeSingle(),
+    session.client
+      .from('delivery_records')
+      .select('sm_gate_pass_approved_at,sm_gate_pass_approved_by_name,sm_gate_pass_no,gate_pass_no')
+      .eq('booking_id', id)
       .maybeSingle(),
   ]);
 
@@ -82,6 +87,7 @@ export default async function TeamLeaderFilePage({
       payments={paymentsRes.data || []}
       pendingVehicleChange={pendingVc}
       discountMatrices={discountMatrices}
+      delivery={deliveryRes.data}
       asParam={asParam}
     />
   );

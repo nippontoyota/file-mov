@@ -9,6 +9,7 @@ import {
   RegistrationTypePill,
   extractRegistrationType,
 } from '@/components/workspace/registration-type-pill';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import { InsuranceWorkbench, type InsurancePolicyRecord } from './insurance-workbench';
 import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { Json } from '@/lib/database.types';
@@ -59,6 +60,12 @@ interface InsuranceSplitWorkspaceProps {
     form20_data?: Partial<Form20Data> | null;
   } | null;
   policy?: InsurancePolicyRecord | null;
+  delivery?: {
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_approved_by_name?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
+  } | null;
   docs: Array<{ id: string; kind: string; filename: string; status: string; version: number }>;
   aadhaarDoc?: { id: string } | null;
   panDoc?: { id: string } | null;
@@ -76,6 +83,7 @@ export function InsuranceSplitWorkspace({
   submission,
   prep,
   policy,
+  delivery = null,
   docs,
   aadhaarDoc,
   panDoc,
@@ -86,6 +94,8 @@ export function InsuranceSplitWorkspace({
   asParam = '',
 }: InsuranceSplitWorkspaceProps) {
   const backQueueHref = asParam ? `/insurance?as=${encodeURIComponent(asParam)}` : '/insurance';
+  const isGatePassFrozen = Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no);
+  const frozenPassNo = delivery?.sm_gate_pass_no || delivery?.gate_pass_no || '';
 
   return (
     <div style={{ maxWidth: 1080, margin: '0 auto', padding: '4px 12px 56px' }}>
@@ -181,6 +191,14 @@ export function InsuranceSplitWorkspace({
             </div>
           </div>
 
+          <FrozenPortalShell
+            frozen={isGatePassFrozen}
+            bookingId={booking.id}
+            passNo={frozenPassNo}
+            approvedAt={delivery?.sm_gate_pass_approved_at}
+            approvedBy={delivery?.sm_gate_pass_approved_by_name}
+            canPreviewGatePass={false}
+          >
           <InsuranceWorkbench
             bookingId={booking.id}
             revision={booking.revision}
@@ -197,6 +215,7 @@ export function InsuranceSplitWorkspace({
             form20Doc={form20Doc}
             asParam={asParam}
           />
+          </FrozenPortalShell>
         </div>
       </div>
     </div>

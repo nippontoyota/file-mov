@@ -415,3 +415,80 @@
     width: 100%;
   }
 }
+
+/* Delivery Schedule Windows (Tomorrow / Next Week / Other) */
+.scheduleStack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.scheduleSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scheduleHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px;
+  flex-wrap: wrap;
+}
+
+.scheduleTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scheduleTitle {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.scheduleWindowPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #e2e8f0;
+}
+
+.scheduleWindowTomorrow {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.scheduleWindowWeek {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.scheduleCount {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.scheduleEmpty {
+  padding: 18px 20px;
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #64748b;
+  text-align: center;
+}

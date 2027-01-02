@@ -60,7 +60,7 @@ export default async function CashierPage({
     ),
     session.client
       .from('bookings')
-      .select('id,state,revision,cashier_sent_at,updated_at,data')
+      .select('id,state,revision,cashier_sent_at,updated_at,data,delivery_records(sm_gate_pass_approved_at,gate_pass_no)')
       .eq('branch_id', branchId)
       .is('deleted_at', null)
       .neq('state', 'archived')
@@ -68,7 +68,12 @@ export default async function CashierPage({
       .limit(200),
   ]);
 
-  const bookingOptions: CashierBookingOption[] = (branchBookingsRes.data || []).map((b) => {
+  const bookingOptions: CashierBookingOption[] = (branchBookingsRes.data || [])
+    .filter((b) => {
+      const dr = Array.isArray(b.delivery_records) ? b.delivery_records[0] : b.delivery_records;
+      return !(dr?.sm_gate_pass_approved_at || dr?.gate_pass_no);
+    })
+    .map((b) => {
     const bd = bookingData(b.data);
     const order = bd.booking_number || b.id.slice(0, 8);
     const cust = bd.customer_name || 'Customer';

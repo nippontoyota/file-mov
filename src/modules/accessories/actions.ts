@@ -255,6 +255,50 @@ export async function forwardAccessoriesToAccounts(_: ActionState, form: FormDat
   return { success: 'Accessory bills forwarded to Accounts for final financial clearance.' };
 }
 
+export async function sendAccessoriesToAccountsAction(_: ActionState, form: FormData): Promise<ActionState> {
+  const asRole = textField(form, 'as_role', 32) || undefined;
+  const { client } = await requireStaff(asRole || 'accessories');
+  const id = String(form.get('booking'));
+  const operation = String(form.get('operation'));
+  const revision = Number(form.get('revision'));
+  const noAccessories = form.get('no_accessories') === 'true';
+
+  if (!uuid.test(id) || !uuid.test(operation) || !Number.isSafeInteger(revision)) {
+    return { error: 'Refresh the file before sending Accessories clearance to Accounts.' };
+  }
+
+  const result = await client.rpc('send_accessories_to_accounts', {
+    p_operation: operation,
+    p_booking: id,
+    p_revision: revision,
+    p_no_accessories: noAccessories,
+  });
+
+  if (result.error) return { error: safeError(result.error) };
+
+  revalidatePath('/accessories');
+  revalidatePath(`/accessories/${id}`);
+  revalidatePath('/accounts');
+  revalidatePath(`/accounts/${id}`);
+  revalidatePath('/back-office');
+  revalidatePath(`/back-office/${id}`);
+  revalidatePath('/sales-manager');
+  revalidatePath('/bookings');
+  revalidatePath(`/bookings/${id}`);
+  invalidateTags(
+    CACHE_TAGS.queues.accessories,
+    CACHE_TAGS.queues.accounts,
+    CACHE_TAGS.queues.backOffice,
+    CACHE_TAGS.queues.salesManager,
+    CACHE_TAGS.queues.bookings,
+  );
+  return {
+    success: noAccessories
+      ? 'No Accessories (NIL) confirmed and sent to Accounts for final clearance.'
+      : 'Accessories confirmed complete and sent to Accounts for final clearance.',
+  };
+}
+
 export async function recordRTORegistration(_: ActionState, form: FormData): Promise<ActionState> {
   const asRole = textField(form, 'as_role', 32) || undefined;
   const { client } = await requireStaff(asRole);

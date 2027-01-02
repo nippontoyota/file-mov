@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDepartmentTomorrowWhatsappTemplate,
   buildSoWhatsappTemplate,
   normalizeWhatsappPhone,
 } from './templates';
@@ -70,5 +71,49 @@ describe('SO WhatsApp DoubleTick helpers', () => {
     expect(res.templateName).toBe('nt_so_perm_waiting_plate');
     expect(res.messagePreview).toContain('WAITING for Vehicle Number Plate allocation');
     expect(res.messagePreview).toContain('Rs. 7,00,580');
+  });
+
+  it('builds clean PDI and Accessories Tomorrow Delivery DoubleTick templates with time and vehicle data', () => {
+    const pdiTmpl = buildDepartmentTomorrowWhatsappTemplate({
+      targetRole: 'PDI',
+      recipientName: 'Demo PDI Officer',
+      deliveryDateLabel: '02 Jan',
+      deliveryTime: '10:30 AM',
+      customerName: 'Flow Check Buyer',
+      customerMobile: '9995228904',
+      orderId: 'ORD26FLOW01',
+      vehicleLabel: 'Innova HyCross ZX(O) (Super White)',
+      vin: 'MBJFLOW20260001',
+      regDisplay: 'KL-07-TMP-FLOW-01',
+      soName: 'Sales Officer',
+      extraSummary: 'PDI status: passed',
+    });
+
+    expect(pdiTmpl.templateName).toBe('nt_pdi_tomorrow_delivery');
+    expect(pdiTmpl.placeholders[1]).toBe('02 Jan at 10:30 AM');
+    expect(pdiTmpl.messagePreview).toContain('02 Jan at 10:30 AM');
+    expect(pdiTmpl.messagePreview).toContain('Flow Check Buyer (9995228904)');
+    expect(pdiTmpl.messagePreview).toContain('ORD26FLOW01');
+    expect(pdiTmpl.messagePreview).toContain('MBJFLOW20260001');
+    expect(pdiTmpl.messagePreview).toContain('PDI inspection');
+
+    const accTmpl = buildDepartmentTomorrowWhatsappTemplate({
+      targetRole: 'Accessories',
+      recipientName: 'Accessories Team',
+      deliveryDateLabel: '02 Jan',
+      deliveryTime: '10:30 AM',
+      customerName: 'Flow Check Buyer',
+      customerMobile: '9995228904',
+      orderId: 'ORD26FLOW01',
+      vehicleLabel: 'Innova HyCross ZX(O) (Super White)',
+      vin: 'MBJFLOW20260001',
+      regDisplay: 'KL-07-TMP-FLOW-01',
+      soName: 'Sales Officer',
+      extraSummary: 'Bill ACC-FLOW-01',
+    });
+
+    expect(accTmpl.templateName).toBe('nt_accessories_tomorrow_delivery');
+    expect(accTmpl.messagePreview).toContain('accessory fitment, billing & margin confirmation');
+    expect(accTmpl.messagePreview).toContain('02 Jan at 10:30 AM');
   });
 });

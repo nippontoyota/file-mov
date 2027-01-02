@@ -21,6 +21,7 @@ export function InHouseSelect({
   disabled = false,
   compact = false,
   size = 'default',
+  tone = 'default',
 }: {
   id?: string;
   name: string;
@@ -34,6 +35,7 @@ export function InHouseSelect({
   disabled?: boolean;
   compact?: boolean;
   size?: 'default' | 'sm';
+  tone?: 'default' | 'green' | 'amber';
 }) {
   const [internalValue, setInternalValue] = useState(
     defaultValue || (placeholder ? '' : (options[0]?.value ?? '')),
@@ -76,7 +78,7 @@ export function InHouseSelect({
         type="button"
         disabled={disabled}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`${styles.trigger} ${compact ? styles.triggerCompact : ''} ${size === 'sm' ? styles.triggerSm : ''} ${isOpen ? styles.triggerOpen : ''} ${disabled ? styles.triggerDisabled : ''}`}
+        className={`${styles.trigger} ${compact ? styles.triggerCompact : ''} ${size === 'sm' ? styles.triggerSm : ''} ${tone === 'green' ? styles.triggerToneGreen : tone === 'amber' ? styles.triggerToneAmber : ''} ${isOpen ? styles.triggerOpen : ''} ${disabled ? styles.triggerDisabled : ''}`}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={menuId}

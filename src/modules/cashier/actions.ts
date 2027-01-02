@@ -8,7 +8,8 @@ import { inspectDocument, requiredBookingFields } from '@/modules/bookings/docum
 import { CACHE_TAGS, invalidateTags } from '@/lib/cache-tags';
 
 export async function recordPayment(_: ActionState, form: FormData): Promise<ActionState> {
-  const { client } = await requireStaff();
+  const asRole = textField(form, 'as_role', 30) || textField(form, 'as', 30) || undefined;
+  const { client } = await requireStaff(asRole);
   const id = textField(form, 'booking', 36);
   const operation = textField(form, 'operation', 36);
   const method = textField(form, 'method', 20);
@@ -106,7 +107,7 @@ export async function recordPayment(_: ActionState, form: FormData): Promise<Act
 
       document = docId;
     } catch (err) {
-      return { error: err instanceof Error ? err.message : 'Invalid proof document file. Choose a valid PDF or JPEG.' };
+      return { error: err instanceof Error ? err.message : 'Invalid proof document file. Choose a valid PDF, JPEG, or PNG.' };
     }
   }
 

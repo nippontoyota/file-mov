@@ -1,4 +1,7 @@
-export function safeError(error: { code?: string } | null): string {
+export function safeError(error: { code?: string; message?: string } | null): string {
+  if (error?.message?.includes("gate_pass_frozen")) {
+    return "This file is frozen because its Gate Pass has already been issued. Only Gate Pass preview and printing are permitted.";
+  }
   switch (error?.code) {
     case "42501": return "You no longer have permission for this action. Refresh your workspace or contact your administrator.";
     case "40001": return "This record changed. Refresh and review the latest version before trying again.";

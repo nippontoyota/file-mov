@@ -4,6 +4,7 @@ describe("trust-boundary failures", () => {
   it("does not expose database messages or target information", () => {
     expect(safeError({ code: "40001" })).toContain("record changed");
     expect(safeError({ code: "unknown" })).toContain("could not be confirmed");
+    expect(safeError({ code: "22023", message: "gate_pass_frozen" })).toContain("Gate Pass has already been issued");
   });
   it("rejects files and oversized fields and accepts opaque UUIDs", () => {
     const form = new FormData();

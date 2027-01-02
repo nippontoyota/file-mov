@@ -5,6 +5,72 @@
 -- Target schemas: file_mov, file_mov_private
 -- ==========================================
 
+-- ===== Migration: supabase/migrations/20261203000400_defer_registration_before_tl.sql =====
+-- Migration: 20261203000400_defer_registration_before_tl.sql
+-- Allows booking drafts to defer Registration details until later while still
+-- letting SO attach KYC documents (Aadhaar/PAN) and Send to TL using Booking Customer fallback.
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov_private.registration_subject(p_data jsonb) returns jsonb
+language sql immutable set search_path='' as $$
+  select jsonb_build_object(
+    'name', coalesce(nullif(btrim(p_data->>'registration_name'), ''), coalesce(p_data->>'customer_name', '')),
+    'address', coalesce(nullif(btrim(p_data->>'registration_address'), ''), coalesce(p_data->>'communication_address', '')),
+    'pin', coalesce(nullif(btrim(p_data->>'registration_pin'), ''), coalesce(p_data->>'pin', ''))
+  )
+$$;
+
+create or replace function file_mov.reserve_booking_document(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_kind text,
+  p_filename text,
+  p_mime text,
+  p_size integer,
+  p_sha256 text
+) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+  d uuid;
+  n integer;
+  req jsonb;
+  saved file_mov_private.command_results;
+begin
+  if auth.uid() is null or p_operation is null then raise exception 'forbidden' using errcode='42501'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||p_operation::text,0));
+  b := file_mov_private.lock_booking_for_document(p_booking, p_kind);
+  req := jsonb_build_object('command','reserve_document','booking',p_booking,'revision',p_revision,'kind',p_kind,'filename',p_filename,'mime',p_mime,'size',p_size,'sha256',p_sha256);
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if saved.input<>req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+  if p_revision is distinct from b.revision then raise exception 'stale_revision' using errcode='40001'; end if;
+  if nullif(btrim(coalesce(nullif(btrim(b.data->>'registration_name'), ''), b.data->>'customer_name')), '') is null then
+    raise exception 'registered_owner_required' using errcode='22023';
+  end if;
+  select coalesce(max(version),0)+1 into n from file_mov.booking_documents where booking_id=b.id and kind=p_kind;
+  insert into file_mov.booking_documents(booking_id,kind,version,owner_snapshot,filename,mime_type,byte_size,sha256,uploaded_by)
+  values(b.id,p_kind,n,file_mov_private.registration_subject(b.data),p_filename,p_mime,p_size,p_sha256,auth.uid()) returning id into d;
+  insert into file_mov.audit_events(branch_id,actor_id,action,target_id,revision) values(b.branch_id,auth.uid(),'document.reserved',d,b.revision);
+  insert into file_mov_private.command_results values(auth.uid(),p_operation,req,d);
+  return d;
+end $$;
+
+alter function file_mov_private.registration_subject(jsonb) owner to filesdigi_commands;
+alter function file_mov.reserve_booking_document(uuid,uuid,integer,text,text,text,integer,text) owner to filesdigi_commands;
+revoke all on function file_mov_private.registration_subject(jsonb) from public,anon,authenticated,service_role;
+revoke all on function file_mov.reserve_booking_document(uuid,uuid,integer,text,text,text,integer,text) from public,anon,authenticated,service_role;
+grant execute on function file_mov.reserve_booking_document(uuid,uuid,integer,text,text,text,integer,text) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
 -- ===== Migration: supabase/migrations/20261203000500_fix_allocate_vehicle_sm_data_check.sql =====
 -- Fix bookings_data_check violation (SQLSTATE 23514) in allocate_vehicle_sm.
 -- bookings.data and booking_versions.data enforce file_mov_private.valid_booking_draft(data),
@@ -19523,6 +19589,4221 @@ grant execute on function file_mov.record_so_whatsapp_result(uuid, text, text, t
 revoke create on schema file_mov, file_mov_private from filesdigi_commands;
 
 notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261229000100_stage1_rto_dl_aadhaar_optional_delivery.sql =====
+-- Migration: 20261229000100_stage1_rto_dl_aadhaar_optional_delivery.sql
+-- 1. Allow SO (owner), TL (same team), and Admin to upload/replace 'driving_licence' during Registration Stage 1 ('sm_review', 'allocated', 'bo_review') as well as 'draft' / 'tl_review'.
+-- 2. Require Driving Licence PDF/JPEG alongside Customer Photo, Aadhaar, and PAN in Stage 1 Registration.
+-- 3. Require 'aadhaar_no' in Registration completeness, unify mobile_fastag fallback from mobile_aadhaar, and store hypothecation_bank / hypothecation_branch / driving_licence_document_id.
+-- 4. Make Stage 1 Delivery Date & Delivery Time optional instead of mandatory.
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov_private.lock_booking_for_document(p_booking uuid, p_kind text) returns file_mov.bookings
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then raise exception 'forbidden' using errcode='42501'; end if;
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if p_kind in ('aadhaar', 'pan', 'passport', 'voter_id', 'address_proof', 'gst_certificate') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'driving_licence' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and (
+          (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+          or (m.role='TL' and m.team_id=b.team_id)
+          or m.role='Admin'
+        ))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'customer_photo' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or (m.role='TL' and m.team_id=b.team_id)
+        or m.role='Admin'
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('sm_review', 'allocated', 'bo_review') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'vehicle_change_letter' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or m.role in ('TL','Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.role in ('BO','Admin') and m.branch_id=b.branch_id and m.active and s.active for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('bo_review', 'allocated') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'payment_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and (
+          (m.role='SO' and m.team_id=b.team_id and b.so_id=auth.uid() and b.state in ('draft', 'sm_review', 'allocated', 'bo_review'))
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'cashier_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and m.role in ('Cashier', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'insurance_policy' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Insurance','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null) then
+      raise exception 'insurance_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind in ('vehicle_invoice','road_tax_receipt','fastag_document') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accounts','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null) then
+      raise exception 'accounts_not_dispatched' using errcode='42501';
+    end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_completed_at is not null) then
+      raise exception 'insurance_must_precede_invoicing' using errcode='22023';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'accessories_bill' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accessories','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null) then
+      raise exception 'accessories_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'gate_pass' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'delivery_acknowledgment' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('SO','BO','Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  else
+    raise exception 'invalid_document_kind' using errcode='22023';
+  end if;
+  return b;
+end $$;
+
+create or replace function file_mov_private.document_object_insert(p_name text) returns boolean
+language sql stable security definer set search_path='' as $$
+  select exists(
+    select 1 from file_mov.booking_documents d
+    join file_mov.bookings b on b.id = d.booking_id
+    join file_mov.memberships m on m.branch_id = b.branch_id and m.staff_id = auth.uid() and m.active
+    where d.id::text = p_name and d.status = 'pending' and d.uploaded_by = auth.uid()
+      and (
+        (b.state = 'draft' and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state = 'tl_review' and m.role in ('TL','Admin') and (m.role = 'Admin' or m.team_id = b.team_id) and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and d.kind in ('customer_photo', 'driving_licence') and (
+          (b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role = 'TL' and m.team_id = b.team_id)
+          or m.role = 'Admin'
+        ))
+        or (b.deleted_at is null and b.state <> 'archived' and d.kind = 'vehicle_change_letter' and ((m.role = 'SO' and b.so_id = auth.uid() and m.team_id = b.team_id) or m.role in ('TL', 'Admin')))
+        or (b.state in ('bo_review', 'allocated') and m.role in ('BO','Admin') and d.kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy'))
+        or (d.kind = 'payment_receipt' and (
+          (b.state in ('draft', 'sm_review', 'allocated', 'bo_review') and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ))
+        or (d.kind = 'cashier_receipt' and b.deleted_at is null and b.state <> 'archived' and m.role in ('Cashier', 'Admin'))
+        or (d.kind = 'insurance_policy' and m.role in ('Insurance','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null
+        ))
+        or (d.kind in ('vehicle_invoice','road_tax_receipt','fastag_document') and m.role in ('Accounts','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null
+        ))
+        or (d.kind = 'accessories_bill' and m.role in ('Accessories','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null
+        ))
+        or (d.kind = 'gate_pass' and m.role in ('Security','Admin'))
+        or (d.kind = 'delivery_acknowledgment' and m.role in ('SO','BO','Security','Admin'))
+      )
+  )
+$$;
+
+create or replace function file_mov_private.registration_missing_fields(
+  p_booking uuid,
+  p_sub file_mov.sales_submissions
+) returns text[]
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  s1 jsonb := coalesce(p_sub.registration_stage1_data, '{}'::jsonb);
+  s2 jsonb := coalesce(p_sub.registration_stage2_data, '{}'::jsonb);
+  v_missing text[] := array[]::text[];
+  v_aadhaar_ok boolean := false;
+  v_pan_ok boolean := false;
+  v_photo_ok boolean := false;
+  v_dl_ok boolean := false;
+begin
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=p_booking and d.kind='aadhaar' and d.status='ready') into v_aadhaar_ok;
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=p_booking and d.kind='pan' and d.status='ready') into v_pan_ok;
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=p_booking and d.kind='customer_photo' and d.status='ready') into v_photo_ok;
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=p_booking and d.kind='driving_licence' and d.status='ready') into v_dl_ok;
+
+  if not v_photo_ok then v_missing := array_append(v_missing, 'Customer Photo'); end if;
+  if not v_aadhaar_ok then v_missing := array_append(v_missing, 'Aadhaar Card'); end if;
+  if not v_pan_ok then v_missing := array_append(v_missing, 'PAN Card'); end if;
+  if not v_dl_ok then v_missing := array_append(v_missing, 'Driving Licence Copy'); end if;
+
+  if btrim(coalesce(s1->>'customer_name','')) = '' then v_missing := array_append(v_missing, 'Customer Name'); end if;
+  if btrim(coalesce(s1->>'relation_designation','')) = '' then v_missing := array_append(v_missing, 'S/o - D/o - W/o - Designation'); end if;
+  if btrim(coalesce(s1->>'rto_name','')) = '' then v_missing := array_append(v_missing, 'RTO Name'); end if;
+  if btrim(coalesce(s1->>'permanent_address','')) = '' then v_missing := array_append(v_missing, 'Permanent Address'); end if;
+  if btrim(coalesce(s1->>'permanent_pin','')) !~ '^\d{6}$' then v_missing := array_append(v_missing, 'Permanent PIN'); end if;
+  if btrim(coalesce(s1->>'temporary_address','')) = '' then v_missing := array_append(v_missing, 'Temporary Address'); end if;
+  if btrim(coalesce(s1->>'temporary_pin','')) !~ '^\d{6}$' then v_missing := array_append(v_missing, 'Temporary PIN'); end if;
+  if btrim(coalesce(s1->>'mobile_aadhaar','')) = '' then v_missing := array_append(v_missing, 'Phone Number (Aadhaar & FASTag)'); end if;
+  if btrim(coalesce(s1->>'email','')) = '' then v_missing := array_append(v_missing, 'E-mail'); end if;
+  if btrim(coalesce(s1->>'aadhaar_no','')) = '' then v_missing := array_append(v_missing, 'Aadhaar Number'); end if;
+  if btrim(coalesce(s1->>'pan_no','')) = '' then v_missing := array_append(v_missing, 'PAN No.'); end if;
+  if btrim(coalesce(s1->>'driving_licence_no','')) = '' then v_missing := array_append(v_missing, 'Driving Licence No.'); end if;
+  if btrim(coalesce(s1->>'finance_source','')) not in ('dlr_dsa','customer') then v_missing := array_append(v_missing, 'Finance Source'); end if;
+  if btrim(coalesce(s1->>'hypothecation','')) = '' then v_missing := array_append(v_missing, 'Hypothecation Bank'); end if;
+  if btrim(coalesce(s1->>'insurance_provider','')) not in ('nippon','direct') then v_missing := array_append(v_missing, 'Insurance Provider'); end if;
+  if btrim(coalesce(s1->>'insurance_usage','')) not in ('private','taxi') then v_missing := array_append(v_missing, 'Insurance Category'); end if;
+  if btrim(coalesce(s1->>'insurance_ncb','')) not in ('yes','no') then v_missing := array_append(v_missing, 'Insurance NCB'); end if;
+  if coalesce(s1->>'insurance_ncb','') = 'yes' and btrim(coalesce(s1->>'insurance_ncb_pct','')) = '' then
+    v_missing := array_append(v_missing, 'NCB %');
+  end if;
+  if btrim(coalesce(s1->>'nominee_name','')) = '' then v_missing := array_append(v_missing, 'Nominee Name'); end if;
+  if btrim(coalesce(s1->>'nominee_age','')) = '' then v_missing := array_append(v_missing, 'Nominee Age'); end if;
+  if btrim(coalesce(s1->>'nominee_relation','')) = '' then v_missing := array_append(v_missing, 'Nominee Relation'); end if;
+  if btrim(coalesce(s1->>'delivery_date','')) <> '' and btrim(coalesce(s1->>'delivery_date','')) !~ '^\d{4}-\d{2}-\d{2}$' then
+    v_missing := array_append(v_missing, 'Delivery Date');
+  end if;
+  if btrim(coalesce(s1->>'discount_details','')) = '' then v_missing := array_append(v_missing, 'Discount Details'); end if;
+  if btrim(coalesce(s1->>'model','')) = '' then v_missing := array_append(v_missing, 'Model'); end if;
+  if btrim(coalesce(s1->>'suffix','')) = '' then v_missing := array_append(v_missing, 'Suffix'); end if;
+  if btrim(coalesce(s1->>'colour','')) = '' then v_missing := array_append(v_missing, 'Colour'); end if;
+
+  if coalesce((s2->>'ex_showroom')::numeric, 0) <= 0 then v_missing := array_append(v_missing, 'Ex-Showroom Price'); end if;
+  if coalesce(s1->>'insurance_provider','') = 'nippon' and coalesce((s2->>'insurance')::numeric, 0) <= 0 then
+    v_missing := array_append(v_missing, 'Insurance Amount');
+  end if;
+  if coalesce((s2->>'road_tax')::numeric, 0) <= 0 then v_missing := array_append(v_missing, 'Road Tax'); end if;
+  if coalesce((s2->>'rto_fees')::numeric, 0) <= 0 then v_missing := array_append(v_missing, 'RTO Fees'); end if;
+  if coalesce((s2->>'fastag')::numeric, 0) <= 0 then v_missing := array_append(v_missing, 'FASTag'); end if;
+  if coalesce(s2->>'existing_customer','') not in ('yes','no') then v_missing := array_append(v_missing, 'Existing Customer'); end if;
+  if btrim(coalesce(s2->>'no_of_vehicle','')) = '' then v_missing := array_append(v_missing, 'No. of Vehicle'); end if;
+  if btrim(coalesce(s2->>'taxi_pvt','')) = '' then v_missing := array_append(v_missing, 'Taxi / Pvt'); end if;
+  if btrim(coalesce(s2->>'source_of_enquiry','')) = '' then v_missing := array_append(v_missing, 'Source of Enquiry'); end if;
+
+  return v_missing;
+end $$;
+
+create or replace function file_mov.save_registration_stage1(
+  p_operation uuid,
+  p_booking uuid,
+  p_payload jsonb
+) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  caller_role text;
+  v_now timestamptz := now();
+  v_unlocked boolean := false;
+  v_cust_name text := btrim(coalesce(p_payload->>'customer_name', ''));
+  v_rel_desig text := btrim(coalesce(p_payload->>'relation_designation', ''));
+  v_rto text := btrim(coalesce(p_payload->>'rto_name', ''));
+  v_perm_addr text := btrim(coalesce(p_payload->>'permanent_address', ''));
+  v_perm_pin text := btrim(coalesce(p_payload->>'permanent_pin', ''));
+  v_temp_same boolean := coalesce((p_payload->>'temporary_same_as_permanent')::boolean, false);
+  v_temp_addr text := btrim(coalesce(p_payload->>'temporary_address', ''));
+  v_temp_pin text := btrim(coalesce(p_payload->>'temporary_pin', ''));
+  v_model text := btrim(coalesce(p_payload->>'model', ''));
+  v_suffix text := btrim(coalesce(p_payload->>'suffix', ''));
+  v_colour text := btrim(coalesce(p_payload->>'colour', ''));
+  v_mob_aadhaar text := btrim(coalesce(p_payload->>'mobile_aadhaar', ''));
+  v_mob_fastag text := btrim(coalesce(p_payload->>'mobile_fastag', ''));
+  v_email text := btrim(coalesce(p_payload->>'email', ''));
+  v_aadhaar_no text := btrim(coalesce(p_payload->>'aadhaar_no', ''));
+  v_pan text := upper(btrim(coalesce(p_payload->>'pan_no', '')));
+  v_fin_source text := lower(btrim(coalesce(p_payload->>'finance_source', 'customer')));
+  v_hypo text := btrim(coalesce(p_payload->>'hypothecation', ''));
+  v_hypo_bank text := btrim(coalesce(p_payload->>'hypothecation_bank', ''));
+  v_hypo_branch text := btrim(coalesce(p_payload->>'hypothecation_branch', ''));
+  v_ins_provider text := lower(btrim(coalesce(p_payload->>'insurance_provider', 'nippon')));
+  v_ins_usage text := lower(btrim(coalesce(p_payload->>'insurance_usage', 'private')));
+  v_ncb text := lower(btrim(coalesce(p_payload->>'insurance_ncb', 'no')));
+  v_ncb_pct text := btrim(coalesce(p_payload->>'insurance_ncb_pct', ''));
+  v_ins_sr text := btrim(coalesce(p_payload->>'insurance_special_request', ''));
+  v_dl text := upper(btrim(coalesce(p_payload->>'driving_licence_no', '')));
+  v_nom_name text := btrim(coalesce(p_payload->>'nominee_name', ''));
+  v_nom_age text := btrim(coalesce(p_payload->>'nominee_age', ''));
+  v_nom_rel text := btrim(coalesce(p_payload->>'nominee_relation', ''));
+  v_del_date text := btrim(coalesce(p_payload->>'delivery_date', ''));
+  v_del_time text := btrim(coalesce(p_payload->>'delivery_time', ''));
+  v_discount_details text := btrim(coalesce(p_payload->>'discount_details', ''));
+  v_photo_doc_id uuid;
+  v_dl_doc_id uuid;
+  v_aadhaar_ok boolean;
+  v_pan_ok boolean;
+  v_stage1 jsonb;
+  v_data jsonb;
+  v_reg_same text;
+  v_so_resets boolean := false;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'invalid_payload' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'save_registration_stage1', 'booking', p_booking, 'payload', p_payload);
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if b.state not in ('sm_review', 'allocated', 'bo_review') then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  select m.role into caller_role
+  from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+  where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+    and (
+      m.role = 'Admin'
+      or (m.role='TL' and m.team_id=b.team_id)
+      or (m.role='SO' and m.team_id=b.team_id and b.so_id=auth.uid())
+    )
+  order by case m.role when 'TL' then 1 when 'Admin' then 2 else 3 end
+  limit 1;
+  if caller_role is null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+  if not found then
+    raise exception 'submission_missing' using errcode='22023';
+  end if;
+
+  select exists(
+    select 1 from file_mov.booking_payments p
+    where p.booking_id = b.id
+      and p.payment_type in ('balance_payment', 'margin_money', 'loan_disbursement')
+      and p.status = 'verified'
+      and p.receipt_document_id is not null
+  ) into v_unlocked;
+  if not v_unlocked then
+    raise exception 'registration_payment_required' using errcode='22023';
+  end if;
+
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='aadhaar' and d.status='ready') into v_aadhaar_ok;
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='pan' and d.status='ready') into v_pan_ok;
+  select d.id into v_photo_doc_id
+  from file_mov.booking_documents d
+  where d.booking_id=b.id and d.kind='customer_photo' and d.status='ready'
+  order by d.version desc
+  limit 1;
+  select d.id into v_dl_doc_id
+  from file_mov.booking_documents d
+  where d.booking_id=b.id and d.kind='driving_licence' and d.status='ready'
+  order by d.version desc
+  limit 1;
+
+  if not v_aadhaar_ok or not v_pan_ok or v_photo_doc_id is null or v_dl_doc_id is null then
+    raise exception 'mandatory_registration_docs_missing' using errcode='22023';
+  end if;
+
+  if v_temp_same then
+    v_temp_addr := v_perm_addr;
+    v_temp_pin := v_perm_pin;
+  end if;
+
+  if v_cust_name = '' or v_rto = '' or v_perm_addr = '' or v_perm_pin !~ '^\d{6}$' then
+    raise exception 'registration_identity_required' using errcode='22023';
+  end if;
+  if v_temp_pin <> '' and v_temp_pin !~ '^\d{6}$' then
+    raise exception 'invalid_temp_pin' using errcode='22023';
+  end if;
+  if v_mob_aadhaar = '' or v_email = '' or v_pan = '' then
+    raise exception 'contact_pan_required' using errcode='22023';
+  end if;
+  if v_fin_source not in ('dlr_dsa', 'customer') then
+    raise exception 'invalid_finance_source' using errcode='22023';
+  end if;
+  if v_ins_provider not in ('nippon', 'direct') or v_ins_usage not in ('private', 'taxi') or v_ncb not in ('yes', 'no') then
+    raise exception 'invalid_insurance_selection' using errcode='22023';
+  end if;
+  if v_nom_name = '' or v_nom_rel = '' then
+    raise exception 'nominee_required' using errcode='22023';
+  end if;
+  if v_del_date <> '' then
+    if v_del_date !~ '^\d{4}-\d{2}-\d{2}$' then
+      raise exception 'invalid_delivery_date' using errcode='22023';
+    end if;
+    perform v_del_date::date;
+  end if;
+
+  if v_model = '' then v_model := coalesce(b.data->>'model', ''); end if;
+  if v_suffix = '' then v_suffix := coalesce(b.data->>'suffix_1', ''); end if;
+  if v_colour = '' then v_colour := coalesce(b.data->>'colour_1', ''); end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  v_stage1 := jsonb_build_object(
+    'customer_name', left(v_cust_name, 200),
+    'relation_designation', left(v_rel_desig, 200),
+    'rto_name', left(v_rto, 120),
+    'permanent_address', left(v_perm_addr, 2000),
+    'permanent_pin', v_perm_pin,
+    'temporary_same_as_permanent', v_temp_same,
+    'temporary_address', left(v_temp_addr, 2000),
+    'temporary_pin', v_temp_pin,
+    'model', left(v_model, 120),
+    'suffix', left(v_suffix, 120),
+    'colour', left(v_colour, 120),
+    'mobile_aadhaar', left(v_mob_aadhaar, 30),
+    'mobile_fastag', left(coalesce(nullif(v_mob_fastag, ''), v_mob_aadhaar), 30),
+    'email', left(v_email, 200),
+    'aadhaar_no', left(v_aadhaar_no, 24),
+    'pan_no', left(v_pan, 20),
+    'finance_source', v_fin_source,
+    'hypothecation', left(v_hypo, 240),
+    'hypothecation_bank', left(v_hypo_bank, 140),
+    'hypothecation_branch', left(v_hypo_branch, 140),
+    'insurance_provider', v_ins_provider,
+    'insurance_usage', v_ins_usage,
+    'insurance_ncb', v_ncb,
+    'insurance_ncb_pct', left(v_ncb_pct, 10),
+    'insurance_special_request', left(v_ins_sr, 300),
+    'driving_licence_no', left(v_dl, 40),
+    'nominee_name', left(v_nom_name, 160),
+    'nominee_age', left(v_nom_age, 10),
+    'nominee_relation', left(v_nom_rel, 80),
+    'delivery_date', v_del_date,
+    'delivery_time', left(v_del_time, 30),
+    'discount_details', left(v_discount_details, 500),
+    'customer_photo_document_id', v_photo_doc_id::text,
+    'driving_licence_document_id', v_dl_doc_id::text
+  );
+
+  v_data := coalesce(b.data, '{}'::jsonb) || jsonb_build_object(
+    'registration_name', left(v_cust_name, 200),
+    'registration_address', left(v_perm_addr, 2000),
+    'registration_pin', v_perm_pin,
+    'registration_model', left(v_model, 200),
+    'registration_suffix', left(v_suffix, 200),
+    'registration_colour', left(v_colour, 200),
+    'mobile', left(v_mob_aadhaar, 200),
+    'email', left(v_email, 200),
+    'nominee_name', left(v_nom_name, 200),
+    'nominee_relation', left(v_nom_rel, 200)
+  );
+  if v_hypo_bank <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo_bank, 200));
+  elsif v_hypo <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo, 200));
+  end if;
+  if v_hypo_branch <> '' then
+    v_data := v_data || jsonb_build_object('financier_branch', left(v_hypo_branch, 200));
+  end if;
+
+  v_reg_same := case
+    when coalesce(v_data->>'registration_name','') = coalesce(v_data->>'customer_name','')
+      and coalesce(v_data->>'registration_address','') = coalesce(v_data->>'communication_address','')
+      and coalesce(v_data->>'registration_pin','') = coalesce(v_data->>'pin','')
+      and coalesce(v_data->>'registration_model','') = coalesce(v_data->>'model','')
+      and coalesce(v_data->>'registration_suffix','') = coalesce(v_data->>'suffix_1','')
+      and coalesce(v_data->>'registration_colour','') = coalesce(v_data->>'colour_1','')
+    then 'yes' else 'no'
+  end;
+  v_data := v_data || jsonb_build_object('registration_same', v_reg_same);
+
+  update file_mov.bookings set
+    data = v_data,
+    revision = revision + 1,
+    updated_at = v_now
+  where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  v_so_resets := (caller_role = 'SO' and sub.registration_sent_to_tl_at is not null);
+
+  update file_mov.sales_submissions set
+    registration_stage1_data = v_stage1,
+    registration_stage1_saved_at = v_now,
+    registration_stage1_saved_by = auth.uid(),
+    registration_stage1_saved_by_name = actor_name,
+    tl_confirmed_delivery_date = case when v_del_date <> '' then v_del_date::date else null end,
+    registration_sent_to_tl_at = case when v_so_resets then null else registration_sent_to_tl_at end,
+    registration_sent_to_tl_by = case when v_so_resets then null else registration_sent_to_tl_by end,
+    registration_sent_to_tl_by_name = case when v_so_resets then null else registration_sent_to_tl_by_name end,
+    registration_tl_verified_at = case when v_so_resets then null else registration_tl_verified_at end,
+    registration_tl_verified_by = case when v_so_resets then null else registration_tl_verified_by end,
+    registration_tl_verifier_name = case when v_so_resets then null else registration_tl_verifier_name end,
+    registration_sent_to_sm_at = case when v_so_resets then null else registration_sent_to_sm_at end,
+    registration_sent_to_sm_by = case when v_so_resets then null else registration_sent_to_sm_by end,
+    registration_sent_to_sm_by_name = case when v_so_resets then null else registration_sent_to_sm_by_name end
+  where booking_id = b.id;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(
+      b.branch_id,
+      auth.uid(),
+      'registration.stage1_saved',
+      b.id,
+      b.revision,
+      v_rto || case when v_del_date <> '' then ' · Delivery ' || v_del_date || coalesce(' ' || nullif(v_del_time, ''), '') else '' end
+    );
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+exception
+  when datetime_field_overflow or invalid_datetime_format then
+    raise exception 'invalid_delivery_date' using errcode='22023';
+end $$;
+
+create or replace function file_mov.bo_finalise_stage1(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_payload jsonb
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_now timestamptz := now();
+  v_cust_name text := btrim(coalesce(p_payload->>'customer_name', ''));
+  v_rel_desig text := btrim(coalesce(p_payload->>'relation_designation', ''));
+  v_rto text := btrim(coalesce(p_payload->>'rto_name', ''));
+  v_perm_addr text := btrim(coalesce(p_payload->>'permanent_address', ''));
+  v_perm_pin text := btrim(coalesce(p_payload->>'permanent_pin', ''));
+  v_temp_same boolean := coalesce((p_payload->>'temporary_same_as_permanent')::boolean, false);
+  v_temp_addr text := btrim(coalesce(p_payload->>'temporary_address', ''));
+  v_temp_pin text := btrim(coalesce(p_payload->>'temporary_pin', ''));
+  v_model text := btrim(coalesce(p_payload->>'model', ''));
+  v_suffix text := btrim(coalesce(p_payload->>'suffix', ''));
+  v_colour text := btrim(coalesce(p_payload->>'colour', ''));
+  v_mob_aadhaar text := btrim(coalesce(p_payload->>'mobile_aadhaar', ''));
+  v_mob_fastag text := btrim(coalesce(p_payload->>'mobile_fastag', ''));
+  v_email text := btrim(coalesce(p_payload->>'email', ''));
+  v_aadhaar_no text := btrim(coalesce(p_payload->>'aadhaar_no', ''));
+  v_pan text := upper(btrim(coalesce(p_payload->>'pan_no', '')));
+  v_fin_source text := lower(btrim(coalesce(p_payload->>'finance_source', 'customer')));
+  v_hypo text := btrim(coalesce(p_payload->>'hypothecation', ''));
+  v_hypo_bank text := btrim(coalesce(p_payload->>'hypothecation_bank', ''));
+  v_hypo_branch text := btrim(coalesce(p_payload->>'hypothecation_branch', ''));
+  v_ins_provider text := lower(btrim(coalesce(p_payload->>'insurance_provider', 'nippon')));
+  v_ins_usage text := lower(btrim(coalesce(p_payload->>'insurance_usage', 'private')));
+  v_ncb text := lower(btrim(coalesce(p_payload->>'insurance_ncb', 'no')));
+  v_ncb_pct text := btrim(coalesce(p_payload->>'insurance_ncb_pct', ''));
+  v_ins_sr text := btrim(coalesce(p_payload->>'insurance_special_request', ''));
+  v_dl text := upper(btrim(coalesce(p_payload->>'driving_licence_no', '')));
+  v_nom_name text := btrim(coalesce(p_payload->>'nominee_name', ''));
+  v_nom_age text := btrim(coalesce(p_payload->>'nominee_age', ''));
+  v_nom_rel text := btrim(coalesce(p_payload->>'nominee_relation', ''));
+  v_del_date text := btrim(coalesce(p_payload->>'delivery_date', ''));
+  v_del_time text := btrim(coalesce(p_payload->>'delivery_time', ''));
+  v_disc_details text := btrim(coalesce(p_payload->>'discount_details', ''));
+  v_ctdms_inv text := upper(btrim(coalesce(p_payload->>'ctdms_invoice_no', '')));
+  v_photo_id_text text := btrim(coalesce(p_payload->>'customer_photo_document_id', ''));
+  v_dl_id_text text := btrim(coalesce(p_payload->>'driving_licence_document_id', ''));
+  v_stage1 jsonb;
+  v_data jsonb;
+  v_reg_same text;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'invalid_payload' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'bo_finalise_stage1',
+    'booking', p_booking,
+    'revision', p_revision,
+    'payload', p_payload
+  );
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode='42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if b.state not in ('bo_review', 'allocated') then
+    raise exception 'invalid_state' using errcode='22023';
+  end if;
+  if b.revision is distinct from p_revision then
+    raise exception 'stale_revision' using errcode='40001';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+  where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.role in ('BO', 'Admin') and m.active and s.active for share of m,s;
+  if not found then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  if v_temp_same then
+    v_temp_addr := v_perm_addr;
+    v_temp_pin := v_perm_pin;
+  end if;
+
+  if v_cust_name = '' or v_rto = '' or v_perm_addr = '' or v_perm_pin !~ '^\d{6}$' then
+    raise exception 'registration_identity_required' using errcode='22023';
+  end if;
+  if v_temp_pin <> '' and v_temp_pin !~ '^\d{6}$' then
+    raise exception 'invalid_temp_pin' using errcode='22023';
+  end if;
+  if v_mob_aadhaar = '' or v_pan = '' then
+    raise exception 'contact_pan_required' using errcode='22023';
+  end if;
+  if v_ctdms_inv = '' then
+    raise exception 'ctdms_invoice_no_required' using errcode='22023';
+  end if;
+  if v_fin_source not in ('dlr_dsa', 'customer') then
+    v_fin_source := 'customer';
+  end if;
+  if v_ins_provider not in ('nippon', 'direct') then v_ins_provider := 'nippon'; end if;
+  if v_ins_usage not in ('private', 'taxi') then v_ins_usage := 'private'; end if;
+  if v_ncb not in ('yes', 'no') then v_ncb := 'no'; end if;
+  if v_del_date <> '' then
+    if v_del_date !~ '^\d{4}-\d{2}-\d{2}$' then
+      raise exception 'invalid_delivery_date' using errcode='22023';
+    end if;
+    perform v_del_date::date;
+  end if;
+
+  if v_model = '' then v_model := coalesce(b.data->>'model', ''); end if;
+  if v_suffix = '' then v_suffix := coalesce(b.data->>'suffix_1', ''); end if;
+  if v_colour = '' then v_colour := coalesce(b.data->>'colour_1', ''); end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+
+  if v_photo_id_text = '' and sub.registration_stage1_data is not null then
+    v_photo_id_text := coalesce(sub.registration_stage1_data->>'customer_photo_document_id', '');
+  end if;
+  if v_dl_id_text = '' and sub.registration_stage1_data is not null then
+    v_dl_id_text := coalesce(sub.registration_stage1_data->>'driving_licence_document_id', '');
+  end if;
+
+  v_stage1 := jsonb_build_object(
+    'customer_name', left(v_cust_name, 200),
+    'relation_designation', left(v_rel_desig, 200),
+    'rto_name', left(v_rto, 120),
+    'permanent_address', left(v_perm_addr, 2000),
+    'permanent_pin', v_perm_pin,
+    'temporary_same_as_permanent', v_temp_same,
+    'temporary_address', left(v_temp_addr, 2000),
+    'temporary_pin', v_temp_pin,
+    'model', left(v_model, 120),
+    'suffix', left(v_suffix, 120),
+    'colour', left(v_colour, 120),
+    'mobile_aadhaar', left(v_mob_aadhaar, 30),
+    'mobile_fastag', left(coalesce(nullif(v_mob_fastag, ''), v_mob_aadhaar), 30),
+    'email', left(v_email, 200),
+    'aadhaar_no', left(v_aadhaar_no, 24),
+    'pan_no', left(v_pan, 20),
+    'finance_source', v_fin_source,
+    'hypothecation', left(v_hypo, 240),
+    'hypothecation_bank', left(v_hypo_bank, 140),
+    'hypothecation_branch', left(v_hypo_branch, 140),
+    'insurance_provider', v_ins_provider,
+    'insurance_usage', v_ins_usage,
+    'insurance_ncb', v_ncb,
+    'insurance_ncb_pct', left(v_ncb_pct, 10),
+    'insurance_special_request', left(v_ins_sr, 300),
+    'driving_licence_no', left(v_dl, 40),
+    'nominee_name', left(v_nom_name, 160),
+    'nominee_age', left(v_nom_age, 10),
+    'nominee_relation', left(v_nom_rel, 80),
+    'delivery_date', v_del_date,
+    'delivery_time', left(v_del_time, 30),
+    'discount_details', left(v_disc_details, 500),
+    'ctdms_invoice_no', left(v_ctdms_inv, 80),
+    'customer_photo_document_id', nullif(v_photo_id_text, ''),
+    'driving_licence_document_id', nullif(v_dl_id_text, '')
+  );
+
+  v_data := coalesce(b.data, '{}'::jsonb) || jsonb_build_object(
+    'registration_name', left(v_cust_name, 200),
+    'registration_address', left(v_perm_addr, 2000),
+    'registration_pin', v_perm_pin,
+    'registration_model', left(v_model, 200),
+    'registration_suffix', left(v_suffix, 200),
+    'registration_colour', left(v_colour, 200),
+    'model', left(v_model, 200),
+    'suffix_1', left(v_suffix, 200),
+    'colour_1', left(v_colour, 200),
+    'mobile', left(v_mob_aadhaar, 200),
+    'email', left(v_email, 200),
+    'nominee_name', left(v_nom_name, 200),
+    'nominee_relation', left(v_nom_rel, 200)
+  );
+  if v_del_date <> '' then
+    v_data := v_data || jsonb_build_object('likely_delivery_date', v_del_date);
+  end if;
+  if v_hypo_bank <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo_bank, 200));
+  elsif v_hypo <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo, 200));
+  end if;
+  if v_hypo_branch <> '' then
+    v_data := v_data || jsonb_build_object('financier_branch', left(v_hypo_branch, 200));
+  end if;
+
+  v_reg_same := case
+    when coalesce(v_data->>'registration_name','') = coalesce(v_data->>'customer_name','')
+      and coalesce(v_data->>'registration_address','') = coalesce(v_data->>'communication_address','')
+      and coalesce(v_data->>'registration_pin','') = coalesce(v_data->>'pin','')
+      and coalesce(v_data->>'registration_model','') = coalesce(v_data->>'model','')
+      and coalesce(v_data->>'registration_suffix','') = coalesce(v_data->>'suffix_1','')
+      and coalesce(v_data->>'registration_colour','') = coalesce(v_data->>'colour_1','')
+    then 'yes' else 'no'
+  end;
+  v_data := v_data || jsonb_build_object('registration_same', v_reg_same);
+
+  update file_mov.bookings set
+    state = 'bo_review',
+    data = v_data,
+    revision = revision + 1,
+    updated_at = v_now
+  where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  if sub.booking_id is not null then
+    update file_mov.sales_submissions set
+      registration_stage1_data = v_stage1,
+      ctdms_invoice_no = left(v_ctdms_inv, 80),
+      registration_stage1_saved_at = coalesce(registration_stage1_saved_at, v_now),
+      tl_confirmed_delivery_date = case when v_del_date <> '' then v_del_date::date else tl_confirmed_delivery_date end
+    where booking_id = b.id;
+  end if;
+
+  insert into file_mov.bo_preparations(booking_id, branch_id, bo_stage1_finalised_at, bo_stage1_finalised_by, bo_stage1_finalised_by_name)
+    values(b.id, b.branch_id, v_now, auth.uid(), actor_name)
+  on conflict (booking_id) do update set
+    bo_stage1_finalised_at = v_now,
+    bo_stage1_finalised_by = auth.uid(),
+    bo_stage1_finalised_by_name = actor_name,
+    updated_at = v_now;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'bo.stage1_finalised', b.id, b.revision, v_cust_name || ' · ' || v_rto || ' · CTDMS Inv: ' || left(v_ctdms_inv, 80));
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+exception
+  when datetime_field_overflow or invalid_datetime_format then
+    raise exception 'invalid_delivery_date' using errcode='22023';
+end $$;
+
+alter function file_mov_private.lock_booking_for_document(uuid, text) owner to filesdigi_commands;
+alter function file_mov_private.document_object_insert(text) owner to filesdigi_commands;
+alter function file_mov_private.registration_missing_fields(uuid, file_mov.sales_submissions) owner to filesdigi_commands;
+alter function file_mov.save_registration_stage1(uuid, uuid, jsonb) owner to filesdigi_commands;
+alter function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) owner to filesdigi_commands;
+
+revoke all on function file_mov.save_registration_stage1(uuid, uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function file_mov.save_registration_stage1(uuid, uuid, jsonb) to authenticated;
+
+revoke all on function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) from public, anon, authenticated, service_role;
+grant execute on function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261229000200_stage1_4line_address_and_ins_sync.sql =====
+-- Migration: 20261229000200_stage1_4line_address_and_ins_sync.sql
+-- 1. Persist 4-line Permanent & Temporary address fields (perm_addr_1..4, temp_addr_1..4) in save_registration_stage1 & bo_finalise_stage1.
+-- 2. Allow Insurance / BO / Admin to persist verified customer/vehicle/insurance-preference edits on registration_stage1_data via save_insurance_reference_stage1.
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov.save_registration_stage1(
+  p_operation uuid,
+  p_booking uuid,
+  p_payload jsonb
+) returns uuid
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  caller_role text;
+  v_now timestamptz := now();
+  v_unlocked boolean := false;
+  v_cust_name text := btrim(coalesce(p_payload->>'customer_name', ''));
+  v_rel_desig text := btrim(coalesce(p_payload->>'relation_designation', ''));
+  v_rto text := btrim(coalesce(p_payload->>'rto_name', ''));
+  v_perm_1 text := btrim(coalesce(p_payload->>'perm_addr_1', ''));
+  v_perm_2 text := btrim(coalesce(p_payload->>'perm_addr_2', ''));
+  v_perm_3 text := btrim(coalesce(p_payload->>'perm_addr_3', ''));
+  v_perm_4 text := btrim(coalesce(p_payload->>'perm_addr_4', ''));
+  v_perm_addr text := btrim(coalesce(p_payload->>'permanent_address', ''));
+  v_perm_pin text := btrim(coalesce(p_payload->>'permanent_pin', ''));
+  v_temp_same boolean := coalesce((p_payload->>'temporary_same_as_permanent')::boolean, false);
+  v_temp_1 text := btrim(coalesce(p_payload->>'temp_addr_1', ''));
+  v_temp_2 text := btrim(coalesce(p_payload->>'temp_addr_2', ''));
+  v_temp_3 text := btrim(coalesce(p_payload->>'temp_addr_3', ''));
+  v_temp_4 text := btrim(coalesce(p_payload->>'temp_addr_4', ''));
+  v_temp_addr text := btrim(coalesce(p_payload->>'temporary_address', ''));
+  v_temp_pin text := btrim(coalesce(p_payload->>'temporary_pin', ''));
+  v_model text := btrim(coalesce(p_payload->>'model', ''));
+  v_suffix text := btrim(coalesce(p_payload->>'suffix', ''));
+  v_colour text := btrim(coalesce(p_payload->>'colour', ''));
+  v_mob_aadhaar text := btrim(coalesce(p_payload->>'mobile_aadhaar', ''));
+  v_mob_fastag text := btrim(coalesce(p_payload->>'mobile_fastag', ''));
+  v_email text := btrim(coalesce(p_payload->>'email', ''));
+  v_aadhaar_no text := btrim(coalesce(p_payload->>'aadhaar_no', ''));
+  v_pan text := upper(btrim(coalesce(p_payload->>'pan_no', '')));
+  v_fin_source text := lower(btrim(coalesce(p_payload->>'finance_source', 'customer')));
+  v_hypo text := btrim(coalesce(p_payload->>'hypothecation', ''));
+  v_hypo_bank text := btrim(coalesce(p_payload->>'hypothecation_bank', ''));
+  v_hypo_branch text := btrim(coalesce(p_payload->>'hypothecation_branch', ''));
+  v_ins_provider text := lower(btrim(coalesce(p_payload->>'insurance_provider', 'nippon')));
+  v_ins_usage text := lower(btrim(coalesce(p_payload->>'insurance_usage', 'private')));
+  v_ncb text := lower(btrim(coalesce(p_payload->>'insurance_ncb', 'no')));
+  v_ncb_pct text := btrim(coalesce(p_payload->>'insurance_ncb_pct', ''));
+  v_ins_sr text := btrim(coalesce(p_payload->>'insurance_special_request', ''));
+  v_dl text := upper(btrim(coalesce(p_payload->>'driving_licence_no', '')));
+  v_nom_name text := btrim(coalesce(p_payload->>'nominee_name', ''));
+  v_nom_age text := btrim(coalesce(p_payload->>'nominee_age', ''));
+  v_nom_rel text := btrim(coalesce(p_payload->>'nominee_relation', ''));
+  v_del_date text := btrim(coalesce(p_payload->>'delivery_date', ''));
+  v_del_time text := btrim(coalesce(p_payload->>'delivery_time', ''));
+  v_discount_details text := btrim(coalesce(p_payload->>'discount_details', ''));
+  v_photo_doc_id uuid;
+  v_dl_doc_id uuid;
+  v_aadhaar_ok boolean;
+  v_pan_ok boolean;
+  v_stage1 jsonb;
+  v_data jsonb;
+  v_reg_same text;
+  v_so_resets boolean := false;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'invalid_payload' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'save_registration_stage1', 'booking', p_booking, 'payload', p_payload);
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if b.state not in ('sm_review', 'allocated', 'bo_review') then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  select m.role into caller_role
+  from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+  where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+    and (
+      m.role = 'Admin'
+      or (m.role='TL' and m.team_id=b.team_id)
+      or (m.role='SO' and m.team_id=b.team_id and b.so_id=auth.uid())
+    )
+  order by case m.role when 'TL' then 1 when 'Admin' then 2 else 3 end
+  limit 1;
+  if caller_role is null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+  if not found then
+    raise exception 'submission_missing' using errcode='22023';
+  end if;
+
+  select exists(
+    select 1 from file_mov.booking_payments p
+    where p.booking_id = b.id
+      and p.payment_type in ('balance_payment', 'margin_money', 'loan_disbursement')
+      and p.status = 'verified'
+      and p.receipt_document_id is not null
+  ) into v_unlocked;
+  if not v_unlocked then
+    raise exception 'registration_payment_required' using errcode='22023';
+  end if;
+
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='aadhaar' and d.status='ready') into v_aadhaar_ok;
+  select exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='pan' and d.status='ready') into v_pan_ok;
+  select d.id into v_photo_doc_id
+  from file_mov.booking_documents d
+  where d.booking_id=b.id and d.kind='customer_photo' and d.status='ready'
+  order by d.version desc
+  limit 1;
+  select d.id into v_dl_doc_id
+  from file_mov.booking_documents d
+  where d.booking_id=b.id and d.kind='driving_licence' and d.status='ready'
+  order by d.version desc
+  limit 1;
+
+  if not v_aadhaar_ok or not v_pan_ok or v_photo_doc_id is null or v_dl_doc_id is null then
+    raise exception 'mandatory_registration_docs_missing' using errcode='22023';
+  end if;
+
+  if v_perm_addr = '' then
+    v_perm_addr := array_to_string(
+      array_remove(array[nullif(v_perm_1, ''), nullif(v_perm_2, ''), nullif(v_perm_3, ''), nullif(v_perm_4, '')], null),
+      ', '
+    );
+  end if;
+
+  if v_temp_same then
+    v_temp_1 := v_perm_1;
+    v_temp_2 := v_perm_2;
+    v_temp_3 := v_perm_3;
+    v_temp_4 := v_perm_4;
+    v_temp_addr := v_perm_addr;
+    v_temp_pin := v_perm_pin;
+  elsif v_temp_addr = '' then
+    v_temp_addr := array_to_string(
+      array_remove(array[nullif(v_temp_1, ''), nullif(v_temp_2, ''), nullif(v_temp_3, ''), nullif(v_temp_4, '')], null),
+      ', '
+    );
+  end if;
+
+  if v_cust_name = '' or v_rto = '' or v_perm_addr = '' or v_perm_pin !~ '^\d{6}$' then
+    raise exception 'registration_identity_required' using errcode='22023';
+  end if;
+  if v_temp_pin <> '' and v_temp_pin !~ '^\d{6}$' then
+    raise exception 'invalid_temp_pin' using errcode='22023';
+  end if;
+  if v_mob_aadhaar = '' or v_email = '' or v_pan = '' then
+    raise exception 'contact_pan_required' using errcode='22023';
+  end if;
+  if v_fin_source not in ('dlr_dsa', 'customer') then
+    raise exception 'invalid_finance_source' using errcode='22023';
+  end if;
+  if v_ins_provider not in ('nippon', 'direct') or v_ins_usage not in ('private', 'taxi') or v_ncb not in ('yes', 'no') then
+    raise exception 'invalid_insurance_selection' using errcode='22023';
+  end if;
+  if v_nom_name = '' or v_nom_rel = '' then
+    raise exception 'nominee_required' using errcode='22023';
+  end if;
+  if v_del_date <> '' then
+    if v_del_date !~ '^\d{4}-\d{2}-\d{2}$' then
+      raise exception 'invalid_delivery_date' using errcode='22023';
+    end if;
+    perform v_del_date::date;
+  end if;
+
+  if v_model = '' then v_model := coalesce(b.data->>'model', ''); end if;
+  if v_suffix = '' then v_suffix := coalesce(b.data->>'suffix_1', ''); end if;
+  if v_colour = '' then v_colour := coalesce(b.data->>'colour_1', ''); end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  v_stage1 := jsonb_build_object(
+    'customer_name', left(v_cust_name, 200),
+    'relation_designation', left(v_rel_desig, 200),
+    'rto_name', left(v_rto, 120),
+    'perm_addr_1', left(v_perm_1, 500),
+    'perm_addr_2', left(v_perm_2, 500),
+    'perm_addr_3', left(v_perm_3, 500),
+    'perm_addr_4', left(v_perm_4, 500),
+    'permanent_address', left(v_perm_addr, 2000),
+    'permanent_pin', v_perm_pin,
+    'temporary_same_as_permanent', v_temp_same,
+    'temp_addr_1', left(v_temp_1, 500),
+    'temp_addr_2', left(v_temp_2, 500),
+    'temp_addr_3', left(v_temp_3, 500),
+    'temp_addr_4', left(v_temp_4, 500),
+    'temporary_address', left(v_temp_addr, 2000),
+    'temporary_pin', v_temp_pin,
+    'model', left(v_model, 120),
+    'suffix', left(v_suffix, 120),
+    'colour', left(v_colour, 120),
+    'mobile_aadhaar', left(v_mob_aadhaar, 30),
+    'mobile_fastag', left(coalesce(nullif(v_mob_fastag, ''), v_mob_aadhaar), 30),
+    'email', left(v_email, 200),
+    'aadhaar_no', left(v_aadhaar_no, 24),
+    'pan_no', left(v_pan, 20),
+    'finance_source', v_fin_source,
+    'hypothecation', left(v_hypo, 240),
+    'hypothecation_bank', left(v_hypo_bank, 140),
+    'hypothecation_branch', left(v_hypo_branch, 140),
+    'insurance_provider', v_ins_provider,
+    'insurance_usage', v_ins_usage,
+    'insurance_ncb', v_ncb,
+    'insurance_ncb_pct', left(v_ncb_pct, 10),
+    'insurance_special_request', left(v_ins_sr, 300),
+    'driving_licence_no', left(v_dl, 40),
+    'nominee_name', left(v_nom_name, 160),
+    'nominee_age', left(v_nom_age, 10),
+    'nominee_relation', left(v_nom_rel, 80),
+    'delivery_date', v_del_date,
+    'delivery_time', left(v_del_time, 30),
+    'discount_details', left(v_discount_details, 500),
+    'customer_photo_document_id', v_photo_doc_id::text,
+    'driving_licence_document_id', v_dl_doc_id::text
+  );
+
+  v_data := coalesce(b.data, '{}'::jsonb) || jsonb_build_object(
+    'registration_name', left(v_cust_name, 200),
+    'registration_address', left(v_perm_addr, 2000),
+    'registration_pin', v_perm_pin,
+    'registration_model', left(v_model, 200),
+    'registration_suffix', left(v_suffix, 200),
+    'registration_colour', left(v_colour, 200),
+    'mobile', left(v_mob_aadhaar, 200),
+    'email', left(v_email, 200),
+    'nominee_name', left(v_nom_name, 200),
+    'nominee_relation', left(v_nom_rel, 200)
+  );
+  if v_hypo_bank <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo_bank, 200));
+  elsif v_hypo <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo, 200));
+  end if;
+  if v_hypo_branch <> '' then
+    v_data := v_data || jsonb_build_object('financier_branch', left(v_hypo_branch, 200));
+  end if;
+
+  v_reg_same := case
+    when coalesce(v_data->>'registration_name','') = coalesce(v_data->>'customer_name','')
+      and coalesce(v_data->>'registration_address','') = coalesce(v_data->>'communication_address','')
+      and coalesce(v_data->>'registration_pin','') = coalesce(v_data->>'pin','')
+      and coalesce(v_data->>'registration_model','') = coalesce(v_data->>'model','')
+      and coalesce(v_data->>'registration_suffix','') = coalesce(v_data->>'suffix_1','')
+      and coalesce(v_data->>'registration_colour','') = coalesce(v_data->>'colour_1','')
+    then 'yes' else 'no'
+  end;
+  v_data := v_data || jsonb_build_object('registration_same', v_reg_same);
+
+  update file_mov.bookings set
+    data = v_data,
+    revision = revision + 1,
+    updated_at = v_now
+  where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  v_so_resets := (caller_role = 'SO' and sub.registration_sent_to_tl_at is not null);
+
+  update file_mov.sales_submissions set
+    registration_stage1_data = v_stage1,
+    registration_stage1_saved_at = v_now,
+    registration_stage1_saved_by = auth.uid(),
+    registration_stage1_saved_by_name = actor_name,
+    tl_confirmed_delivery_date = case when v_del_date <> '' then v_del_date::date else null end,
+    registration_sent_to_tl_at = case when v_so_resets then null else registration_sent_to_tl_at end,
+    registration_sent_to_tl_by = case when v_so_resets then null else registration_sent_to_tl_by end,
+    registration_sent_to_tl_by_name = case when v_so_resets then null else registration_sent_to_tl_by_name end,
+    registration_tl_verified_at = case when v_so_resets then null else registration_tl_verified_at end,
+    registration_tl_verified_by = case when v_so_resets then null else registration_tl_verified_by end,
+    registration_tl_verifier_name = case when v_so_resets then null else registration_tl_verifier_name end,
+    registration_sent_to_sm_at = case when v_so_resets then null else registration_sent_to_sm_at end,
+    registration_sent_to_sm_by = case when v_so_resets then null else registration_sent_to_sm_by end,
+    registration_sent_to_sm_by_name = case when v_so_resets then null else registration_sent_to_sm_by_name end
+  where booking_id = b.id;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(
+      b.branch_id,
+      auth.uid(),
+      'registration.stage1_saved',
+      b.id,
+      b.revision,
+      v_rto || case when v_del_date <> '' then ' · Delivery ' || v_del_date || coalesce(' ' || nullif(v_del_time, ''), '') else '' end
+    );
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+exception
+  when datetime_field_overflow or invalid_datetime_format then
+    raise exception 'invalid_delivery_date' using errcode='22023';
+end $$;
+
+create or replace function file_mov.bo_finalise_stage1(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_payload jsonb
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_now timestamptz := now();
+  v_cust_name text := btrim(coalesce(p_payload->>'customer_name', ''));
+  v_rel_desig text := btrim(coalesce(p_payload->>'relation_designation', ''));
+  v_rto text := btrim(coalesce(p_payload->>'rto_name', ''));
+  v_perm_1 text := btrim(coalesce(p_payload->>'perm_addr_1', ''));
+  v_perm_2 text := btrim(coalesce(p_payload->>'perm_addr_2', ''));
+  v_perm_3 text := btrim(coalesce(p_payload->>'perm_addr_3', ''));
+  v_perm_4 text := btrim(coalesce(p_payload->>'perm_addr_4', ''));
+  v_perm_addr text := btrim(coalesce(p_payload->>'permanent_address', ''));
+  v_perm_pin text := btrim(coalesce(p_payload->>'permanent_pin', ''));
+  v_temp_same boolean := coalesce((p_payload->>'temporary_same_as_permanent')::boolean, false);
+  v_temp_1 text := btrim(coalesce(p_payload->>'temp_addr_1', ''));
+  v_temp_2 text := btrim(coalesce(p_payload->>'temp_addr_2', ''));
+  v_temp_3 text := btrim(coalesce(p_payload->>'temp_addr_3', ''));
+  v_temp_4 text := btrim(coalesce(p_payload->>'temp_addr_4', ''));
+  v_temp_addr text := btrim(coalesce(p_payload->>'temporary_address', ''));
+  v_temp_pin text := btrim(coalesce(p_payload->>'temporary_pin', ''));
+  v_model text := btrim(coalesce(p_payload->>'model', ''));
+  v_suffix text := btrim(coalesce(p_payload->>'suffix', ''));
+  v_colour text := btrim(coalesce(p_payload->>'colour', ''));
+  v_mob_aadhaar text := btrim(coalesce(p_payload->>'mobile_aadhaar', ''));
+  v_mob_fastag text := btrim(coalesce(p_payload->>'mobile_fastag', ''));
+  v_email text := btrim(coalesce(p_payload->>'email', ''));
+  v_aadhaar_no text := btrim(coalesce(p_payload->>'aadhaar_no', ''));
+  v_pan text := upper(btrim(coalesce(p_payload->>'pan_no', '')));
+  v_fin_source text := lower(btrim(coalesce(p_payload->>'finance_source', 'customer')));
+  v_hypo text := btrim(coalesce(p_payload->>'hypothecation', ''));
+  v_hypo_bank text := btrim(coalesce(p_payload->>'hypothecation_bank', ''));
+  v_hypo_branch text := btrim(coalesce(p_payload->>'hypothecation_branch', ''));
+  v_ins_provider text := lower(btrim(coalesce(p_payload->>'insurance_provider', 'nippon')));
+  v_ins_usage text := lower(btrim(coalesce(p_payload->>'insurance_usage', 'private')));
+  v_ncb text := lower(btrim(coalesce(p_payload->>'insurance_ncb', 'no')));
+  v_ncb_pct text := btrim(coalesce(p_payload->>'insurance_ncb_pct', ''));
+  v_ins_sr text := btrim(coalesce(p_payload->>'insurance_special_request', ''));
+  v_dl text := upper(btrim(coalesce(p_payload->>'driving_licence_no', '')));
+  v_nom_name text := btrim(coalesce(p_payload->>'nominee_name', ''));
+  v_nom_age text := btrim(coalesce(p_payload->>'nominee_age', ''));
+  v_nom_rel text := btrim(coalesce(p_payload->>'nominee_relation', ''));
+  v_del_date text := btrim(coalesce(p_payload->>'delivery_date', ''));
+  v_del_time text := btrim(coalesce(p_payload->>'delivery_time', ''));
+  v_disc_details text := btrim(coalesce(p_payload->>'discount_details', ''));
+  v_ctdms_inv text := upper(btrim(coalesce(p_payload->>'ctdms_invoice_no', '')));
+  v_photo_id_text text := btrim(coalesce(p_payload->>'customer_photo_document_id', ''));
+  v_dl_id_text text := btrim(coalesce(p_payload->>'driving_licence_document_id', ''));
+  v_stage1 jsonb;
+  v_data jsonb;
+  v_reg_same text;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'invalid_payload' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'bo_finalise_stage1',
+    'booking', p_booking,
+    'revision', p_revision,
+    'payload', p_payload
+  );
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode='42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if b.state not in ('bo_review', 'allocated') then
+    raise exception 'invalid_state' using errcode='22023';
+  end if;
+  if b.revision is distinct from p_revision then
+    raise exception 'stale_revision' using errcode='40001';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+  where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.role in ('BO', 'Admin') and m.active and s.active for share of m,s;
+  if not found then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  if v_perm_addr = '' then
+    v_perm_addr := array_to_string(
+      array_remove(array[nullif(v_perm_1, ''), nullif(v_perm_2, ''), nullif(v_perm_3, ''), nullif(v_perm_4, '')], null),
+      ', '
+    );
+  end if;
+
+  if v_temp_same then
+    v_temp_1 := v_perm_1;
+    v_temp_2 := v_perm_2;
+    v_temp_3 := v_perm_3;
+    v_temp_4 := v_perm_4;
+    v_temp_addr := v_perm_addr;
+    v_temp_pin := v_perm_pin;
+  elsif v_temp_addr = '' then
+    v_temp_addr := array_to_string(
+      array_remove(array[nullif(v_temp_1, ''), nullif(v_temp_2, ''), nullif(v_temp_3, ''), nullif(v_temp_4, '')], null),
+      ', '
+    );
+  end if;
+
+  if v_cust_name = '' or v_rto = '' or v_perm_addr = '' or v_perm_pin !~ '^\d{6}$' then
+    raise exception 'registration_identity_required' using errcode='22023';
+  end if;
+  if v_temp_pin <> '' and v_temp_pin !~ '^\d{6}$' then
+    raise exception 'invalid_temp_pin' using errcode='22023';
+  end if;
+  if v_mob_aadhaar = '' or v_pan = '' then
+    raise exception 'contact_pan_required' using errcode='22023';
+  end if;
+  if v_ctdms_inv = '' then
+    raise exception 'ctdms_invoice_no_required' using errcode='22023';
+  end if;
+  if v_fin_source not in ('dlr_dsa', 'customer') then
+    v_fin_source := 'customer';
+  end if;
+  if v_ins_provider not in ('nippon', 'direct') then v_ins_provider := 'nippon'; end if;
+  if v_ins_usage not in ('private', 'taxi') then v_ins_usage := 'private'; end if;
+  if v_ncb not in ('yes', 'no') then v_ncb := 'no'; end if;
+  if v_del_date <> '' then
+    if v_del_date !~ '^\d{4}-\d{2}-\d{2}$' then
+      raise exception 'invalid_delivery_date' using errcode='22023';
+    end if;
+    perform v_del_date::date;
+  end if;
+
+  if v_model = '' then v_model := coalesce(b.data->>'model', ''); end if;
+  if v_suffix = '' then v_suffix := coalesce(b.data->>'suffix_1', ''); end if;
+  if v_colour = '' then v_colour := coalesce(b.data->>'colour_1', ''); end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+
+  if v_photo_id_text = '' and sub.registration_stage1_data is not null then
+    v_photo_id_text := coalesce(sub.registration_stage1_data->>'customer_photo_document_id', '');
+  end if;
+  if v_dl_id_text = '' and sub.registration_stage1_data is not null then
+    v_dl_id_text := coalesce(sub.registration_stage1_data->>'driving_licence_document_id', '');
+  end if;
+
+  v_stage1 := jsonb_build_object(
+    'customer_name', left(v_cust_name, 200),
+    'relation_designation', left(v_rel_desig, 200),
+    'rto_name', left(v_rto, 120),
+    'perm_addr_1', left(v_perm_1, 500),
+    'perm_addr_2', left(v_perm_2, 500),
+    'perm_addr_3', left(v_perm_3, 500),
+    'perm_addr_4', left(v_perm_4, 500),
+    'permanent_address', left(v_perm_addr, 2000),
+    'permanent_pin', v_perm_pin,
+    'temporary_same_as_permanent', v_temp_same,
+    'temp_addr_1', left(v_temp_1, 500),
+    'temp_addr_2', left(v_temp_2, 500),
+    'temp_addr_3', left(v_temp_3, 500),
+    'temp_addr_4', left(v_temp_4, 500),
+    'temporary_address', left(v_temp_addr, 2000),
+    'temporary_pin', v_temp_pin,
+    'model', left(v_model, 120),
+    'suffix', left(v_suffix, 120),
+    'colour', left(v_colour, 120),
+    'mobile_aadhaar', left(v_mob_aadhaar, 30),
+    'mobile_fastag', left(coalesce(nullif(v_mob_fastag, ''), v_mob_aadhaar), 30),
+    'email', left(v_email, 200),
+    'aadhaar_no', left(v_aadhaar_no, 24),
+    'pan_no', left(v_pan, 20),
+    'finance_source', v_fin_source,
+    'hypothecation', left(v_hypo, 240),
+    'hypothecation_bank', left(v_hypo_bank, 140),
+    'hypothecation_branch', left(v_hypo_branch, 140),
+    'insurance_provider', v_ins_provider,
+    'insurance_usage', v_ins_usage,
+    'insurance_ncb', v_ncb,
+    'insurance_ncb_pct', left(v_ncb_pct, 10),
+    'insurance_special_request', left(v_ins_sr, 300),
+    'driving_licence_no', left(v_dl, 40),
+    'nominee_name', left(v_nom_name, 160),
+    'nominee_age', left(v_nom_age, 10),
+    'nominee_relation', left(v_nom_rel, 80),
+    'delivery_date', v_del_date,
+    'delivery_time', left(v_del_time, 30),
+    'discount_details', left(v_disc_details, 500),
+    'ctdms_invoice_no', left(v_ctdms_inv, 80),
+    'customer_photo_document_id', nullif(v_photo_id_text, ''),
+    'driving_licence_document_id', nullif(v_dl_id_text, '')
+  );
+
+  v_data := coalesce(b.data, '{}'::jsonb) || jsonb_build_object(
+    'registration_name', left(v_cust_name, 200),
+    'registration_address', left(v_perm_addr, 2000),
+    'registration_pin', v_perm_pin,
+    'registration_model', left(v_model, 200),
+    'registration_suffix', left(v_suffix, 200),
+    'registration_colour', left(v_colour, 200),
+    'model', left(v_model, 200),
+    'suffix_1', left(v_suffix, 200),
+    'colour_1', left(v_colour, 200),
+    'mobile', left(v_mob_aadhaar, 200),
+    'email', left(v_email, 200),
+    'nominee_name', left(v_nom_name, 200),
+    'nominee_relation', left(v_nom_rel, 200)
+  );
+  if v_del_date <> '' then
+    v_data := v_data || jsonb_build_object('likely_delivery_date', v_del_date);
+  end if;
+  if v_hypo_bank <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo_bank, 200));
+  elsif v_hypo <> '' then
+    v_data := v_data || jsonb_build_object('financier_name', left(v_hypo, 200));
+  end if;
+  if v_hypo_branch <> '' then
+    v_data := v_data || jsonb_build_object('financier_branch', left(v_hypo_branch, 200));
+  end if;
+
+  v_reg_same := case
+    when coalesce(v_data->>'registration_name','') = coalesce(v_data->>'customer_name','')
+      and coalesce(v_data->>'registration_address','') = coalesce(v_data->>'communication_address','')
+      and coalesce(v_data->>'registration_pin','') = coalesce(v_data->>'pin','')
+      and coalesce(v_data->>'registration_model','') = coalesce(v_data->>'model','')
+      and coalesce(v_data->>'registration_suffix','') = coalesce(v_data->>'suffix_1','')
+      and coalesce(v_data->>'registration_colour','') = coalesce(v_data->>'colour_1','')
+    then 'yes' else 'no'
+  end;
+  v_data := v_data || jsonb_build_object('registration_same', v_reg_same);
+
+  update file_mov.bookings set
+    state = 'bo_review',
+    data = v_data,
+    revision = revision + 1,
+    updated_at = v_now
+  where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  if sub.booking_id is not null then
+    update file_mov.sales_submissions set
+      registration_stage1_data = v_stage1,
+      ctdms_invoice_no = left(v_ctdms_inv, 80),
+      registration_stage1_saved_at = coalesce(registration_stage1_saved_at, v_now),
+      tl_confirmed_delivery_date = case when v_del_date <> '' then v_del_date::date else tl_confirmed_delivery_date end
+    where booking_id = b.id;
+  end if;
+
+  insert into file_mov.bo_preparations(booking_id, branch_id, bo_stage1_finalised_at, bo_stage1_finalised_by, bo_stage1_finalised_by_name)
+    values(b.id, b.branch_id, v_now, auth.uid(), actor_name)
+  on conflict (booking_id) do update set
+    bo_stage1_finalised_at = v_now,
+    bo_stage1_finalised_by = auth.uid(),
+    bo_stage1_finalised_by_name = actor_name,
+    updated_at = v_now;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'bo.stage1_finalised', b.id, b.revision, v_cust_name || ' · ' || v_rto || ' · CTDMS Inv: ' || left(v_ctdms_inv, 80));
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+exception
+  when datetime_field_overflow or invalid_datetime_format then
+    raise exception 'invalid_delivery_date' using errcode='22023';
+end $$;
+
+create or replace function file_mov.save_insurance_reference_stage1(
+  p_operation uuid,
+  p_booking uuid,
+  p_payload jsonb
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_now timestamptz := now();
+  v_existing jsonb;
+  v_perm_1 text := btrim(coalesce(p_payload->>'perm_addr_1', ''));
+  v_perm_2 text := btrim(coalesce(p_payload->>'perm_addr_2', ''));
+  v_perm_3 text := btrim(coalesce(p_payload->>'perm_addr_3', ''));
+  v_perm_4 text := btrim(coalesce(p_payload->>'perm_addr_4', ''));
+  v_perm_addr text := btrim(coalesce(p_payload->>'permanent_address', ''));
+  v_temp_same boolean := coalesce((p_payload->>'temporary_same_as_permanent')::boolean, true);
+  v_temp_1 text := btrim(coalesce(p_payload->>'temp_addr_1', ''));
+  v_temp_2 text := btrim(coalesce(p_payload->>'temp_addr_2', ''));
+  v_temp_3 text := btrim(coalesce(p_payload->>'temp_addr_3', ''));
+  v_temp_4 text := btrim(coalesce(p_payload->>'temp_addr_4', ''));
+  v_temp_addr text := btrim(coalesce(p_payload->>'temporary_address', ''));
+  v_temp_pin text := btrim(coalesce(p_payload->>'temporary_pin', ''));
+  v_perm_pin text := btrim(coalesce(p_payload->>'permanent_pin', ''));
+  v_merged jsonb;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if p_payload is null or jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'invalid_payload' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'save_insurance_reference_stage1', 'booking', p_booking, 'payload', p_payload);
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+  where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.role in ('Insurance', 'BO', 'Admin') and m.active and s.active for share of m,s;
+  if not found then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+  if not found then
+    raise exception 'submission_missing' using errcode='22023';
+  end if;
+
+  if v_perm_addr = '' then
+    v_perm_addr := array_to_string(
+      array_remove(array[nullif(v_perm_1, ''), nullif(v_perm_2, ''), nullif(v_perm_3, ''), nullif(v_perm_4, '')], null),
+      ', '
+    );
+  end if;
+  if v_temp_same then
+    v_temp_1 := v_perm_1;
+    v_temp_2 := v_perm_2;
+    v_temp_3 := v_perm_3;
+    v_temp_4 := v_perm_4;
+    v_temp_addr := v_perm_addr;
+    v_temp_pin := v_perm_pin;
+  elsif v_temp_addr = '' then
+    v_temp_addr := array_to_string(
+      array_remove(array[nullif(v_temp_1, ''), nullif(v_temp_2, ''), nullif(v_temp_3, ''), nullif(v_temp_4, '')], null),
+      ', '
+    );
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  v_existing := coalesce(sub.registration_stage1_data, '{}'::jsonb);
+
+  v_merged := v_existing || jsonb_build_object(
+    'customer_name', left(coalesce(nullif(btrim(coalesce(p_payload->>'customer_name','')), ''), coalesce(v_existing->>'customer_name','')), 200),
+    'relation_designation', left(btrim(coalesce(p_payload->>'relation_designation', coalesce(v_existing->>'relation_designation',''))), 200),
+    'rto_name', left(btrim(coalesce(p_payload->>'rto_name', coalesce(v_existing->>'rto_name',''))), 120),
+    'perm_addr_1', left(v_perm_1, 500),
+    'perm_addr_2', left(v_perm_2, 500),
+    'perm_addr_3', left(v_perm_3, 500),
+    'perm_addr_4', left(v_perm_4, 500),
+    'permanent_address', left(v_perm_addr, 2000),
+    'permanent_pin', left(v_perm_pin, 6),
+    'temporary_same_as_permanent', v_temp_same,
+    'temp_addr_1', left(v_temp_1, 500),
+    'temp_addr_2', left(v_temp_2, 500),
+    'temp_addr_3', left(v_temp_3, 500),
+    'temp_addr_4', left(v_temp_4, 500),
+    'temporary_address', left(v_temp_addr, 2000),
+    'temporary_pin', left(v_temp_pin, 6),
+    'model', left(btrim(coalesce(p_payload->>'model', coalesce(v_existing->>'model',''))), 120),
+    'suffix', left(btrim(coalesce(p_payload->>'suffix', coalesce(v_existing->>'suffix',''))), 120),
+    'colour', left(btrim(coalesce(p_payload->>'colour', coalesce(v_existing->>'colour',''))), 120),
+    'mobile_aadhaar', left(btrim(coalesce(p_payload->>'mobile_aadhaar', coalesce(v_existing->>'mobile_aadhaar',''))), 30),
+    'mobile_fastag', left(btrim(coalesce(p_payload->>'mobile_aadhaar', coalesce(v_existing->>'mobile_fastag',''))), 30),
+    'email', left(btrim(coalesce(p_payload->>'email', coalesce(v_existing->>'email',''))), 200),
+    'aadhaar_no', left(btrim(coalesce(p_payload->>'aadhaar_no', coalesce(v_existing->>'aadhaar_no',''))), 24),
+    'pan_no', upper(left(btrim(coalesce(p_payload->>'pan_no', coalesce(v_existing->>'pan_no',''))), 20)),
+    'driving_licence_no', upper(left(btrim(coalesce(p_payload->>'driving_licence_no', coalesce(v_existing->>'driving_licence_no',''))), 40)),
+    'insurance_provider', case when lower(btrim(coalesce(p_payload->>'insurance_provider',''))) in ('nippon','direct') then lower(btrim(p_payload->>'insurance_provider')) else coalesce(v_existing->>'insurance_provider','nippon') end,
+    'insurance_usage', case when lower(btrim(coalesce(p_payload->>'insurance_usage',''))) in ('private','taxi') then lower(btrim(p_payload->>'insurance_usage')) else coalesce(v_existing->>'insurance_usage','private') end,
+    'insurance_ncb', case when lower(btrim(coalesce(p_payload->>'insurance_ncb',''))) in ('yes','no') then lower(btrim(p_payload->>'insurance_ncb')) else coalesce(v_existing->>'insurance_ncb','no') end,
+    'insurance_ncb_pct', left(btrim(coalesce(p_payload->>'insurance_ncb_pct', coalesce(v_existing->>'insurance_ncb_pct',''))), 10),
+    'insurance_special_request', left(btrim(coalesce(p_payload->>'insurance_special_request', coalesce(v_existing->>'insurance_special_request',''))), 300)
+  );
+
+  update file_mov.sales_submissions
+  set registration_stage1_data = v_merged
+  where booking_id = b.id;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'insurance.reference_updated', b.id, b.revision, coalesce(actor_name, 'Insurance') || ' verified/updated reference fields');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+alter function file_mov.save_registration_stage1(uuid, uuid, jsonb) owner to filesdigi_commands;
+alter function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) owner to filesdigi_commands;
+alter function file_mov.save_insurance_reference_stage1(uuid, uuid, jsonb) owner to filesdigi_commands;
+
+revoke all on function file_mov.save_registration_stage1(uuid, uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function file_mov.save_registration_stage1(uuid, uuid, jsonb) to authenticated;
+
+revoke all on function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) from public, anon, authenticated, service_role;
+grant execute on function file_mov.bo_finalise_stage1(uuid, uuid, integer, jsonb) to authenticated;
+
+revoke all on function file_mov.save_insurance_reference_stage1(uuid, uuid, jsonb) from public, anon, authenticated, service_role;
+grant execute on function file_mov.save_insurance_reference_stage1(uuid, uuid, jsonb) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261229000300_bo_insurance_4docs_gate.sql =====
+-- Migration: 20261229000300_bo_insurance_4docs_gate.sql
+-- 1. Enforce all 4 mandatory KYC documents (Customer Photo, Aadhaar, PAN, Driving Licence)
+--    before Back Office can dispatch a booking to Insurance (dispatch_bo_department).
+-- 2. Allow BO (alongside SO/TL/Admin) in bo_review/allocated to upload/replace missing
+--    customer_photo or driving_licence before dispatching to Insurance.
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov_private.lock_booking_for_document(p_booking uuid, p_kind text) returns file_mov.bookings
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then raise exception 'forbidden' using errcode='42501'; end if;
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if p_kind in ('aadhaar', 'pan', 'passport', 'voter_id', 'address_proof', 'gst_certificate') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'driving_licence' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and (
+          (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+          or (m.role='TL' and m.team_id=b.team_id)
+          or m.role in ('BO', 'Admin')
+        ))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'customer_photo' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or (m.role='TL' and m.team_id=b.team_id)
+        or m.role in ('BO', 'Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('sm_review', 'allocated', 'bo_review') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'vehicle_change_letter' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or m.role in ('TL','Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.role in ('BO','Admin') and m.branch_id=b.branch_id and m.active and s.active for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('bo_review', 'allocated') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'payment_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and (
+          (m.role='SO' and m.team_id=b.team_id and b.so_id=auth.uid() and b.state in ('draft', 'sm_review', 'allocated', 'bo_review'))
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'cashier_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and m.role in ('Cashier', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'insurance_policy' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Insurance','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null) then
+      raise exception 'insurance_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind in ('vehicle_invoice','road_tax_receipt','fastag_document') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accounts','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null) then
+      raise exception 'accounts_not_dispatched' using errcode='42501';
+    end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_completed_at is not null) then
+      raise exception 'insurance_must_precede_invoicing' using errcode='22023';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'accessories_bill' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accessories','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null) then
+      raise exception 'accessories_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'gate_pass' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'delivery_acknowledgment' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('SO','BO','Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  else
+    raise exception 'invalid_document_kind' using errcode='22023';
+  end if;
+  return b;
+end $$;
+
+create or replace function file_mov_private.document_object_insert(p_name text) returns boolean
+language sql stable security definer set search_path='' as $$
+  select exists(
+    select 1 from file_mov.booking_documents d
+    join file_mov.bookings b on b.id = d.booking_id
+    join file_mov.memberships m on m.branch_id = b.branch_id and m.staff_id = auth.uid() and m.active
+    where d.id::text = p_name and d.status = 'pending' and d.uploaded_by = auth.uid()
+      and (
+        (b.state = 'draft' and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state = 'tl_review' and m.role in ('TL','Admin') and (m.role = 'Admin' or m.team_id = b.team_id) and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and d.kind in ('customer_photo', 'driving_licence') and (
+          (b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role = 'TL' and m.team_id = b.team_id)
+          or m.role in ('BO', 'Admin')
+        ))
+        or (b.deleted_at is null and b.state <> 'archived' and d.kind = 'vehicle_change_letter' and ((m.role = 'SO' and b.so_id = auth.uid() and m.team_id = b.team_id) or m.role in ('TL', 'Admin')))
+        or (b.state in ('bo_review', 'allocated') and m.role in ('BO','Admin') and d.kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy'))
+        or (d.kind = 'payment_receipt' and (
+          (b.state in ('draft', 'sm_review', 'allocated', 'bo_review') and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ))
+        or (d.kind = 'cashier_receipt' and b.deleted_at is null and b.state <> 'archived' and m.role in ('Cashier', 'Admin'))
+        or (d.kind = 'insurance_policy' and m.role in ('Insurance','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null
+        ))
+        or (d.kind in ('vehicle_invoice','road_tax_receipt','fastag_document') and m.role in ('Accounts','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null
+        ))
+        or (d.kind = 'accessories_bill' and m.role in ('Accessories','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null
+        ))
+        or (d.kind = 'gate_pass' and m.role in ('Security','Admin'))
+        or (d.kind = 'delivery_acknowledgment' and m.role in ('SO','BO','Security','Admin'))
+      )
+  )
+$$;
+
+create or replace function file_mov.dispatch_bo_department(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_target_dept text
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_dept text;
+  v_missing_ins_docs text[] := array[]::text[];
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  v_dept := btrim(lower(coalesce(p_target_dept, '')));
+  if v_dept not in ('pdi', 'insurance', 'accounts', 'accessories') then
+    raise exception 'invalid_target_department' using errcode='22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'dispatch_bo_department',
+    'booking', p_booking,
+    'revision', p_revision,
+    'target_dept', v_dept
+  );
+
+  select * into saved from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode='42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode='22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking for update;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode='42501'; end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+    where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.role in ('BO', 'Admin') and m.active and s.active for share of m,s;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if b.state not in ('bo_review', 'allocated') then raise exception 'forbidden' using errcode='42501'; end if;
+  if b.revision is distinct from p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+
+  insert into file_mov.bo_preparations(booking_id, branch_id)
+    values(b.id, b.branch_id)
+  on conflict (booking_id) do nothing;
+
+  select * into prep from file_mov.bo_preparations where booking_id=b.id for update;
+
+  if v_dept = 'pdi' then
+    if prep.pdi_dispatched_at is not null then return b.id; end if;
+    if prep.bo_stage1_finalised_at is null then
+      raise exception 'bo_stage1_finalisation_required' using errcode='22023';
+    end if;
+    update file_mov.bo_preparations set pdi_dispatched_at=now(), pdi_dispatched_by=auth.uid(), updated_at=now() where booking_id=b.id;
+
+  elsif v_dept = 'insurance' then
+    if prep.insurance_dispatched_at is not null then return b.id; end if;
+    if prep.bo_stage1_finalised_at is null and prep.pdi_status is distinct from 'passed' then
+      raise exception 'bo_stage1_finalisation_required' using errcode='22023';
+    end if;
+    if not exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='customer_photo' and d.status='ready') then
+      v_missing_ins_docs := array_append(v_missing_ins_docs, 'Customer Photo');
+    end if;
+    if not exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='aadhaar' and d.status='ready') then
+      v_missing_ins_docs := array_append(v_missing_ins_docs, 'Aadhaar');
+    end if;
+    if not exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='pan' and d.status='ready') then
+      v_missing_ins_docs := array_append(v_missing_ins_docs, 'PAN');
+    end if;
+    if not exists(select 1 from file_mov.booking_documents d where d.booking_id=b.id and d.kind='driving_licence' and d.status='ready') then
+      v_missing_ins_docs := array_append(v_missing_ins_docs, 'Driving Licence');
+    end if;
+    if coalesce(array_length(v_missing_ins_docs, 1), 0) > 0 then
+      raise exception 'insurance_4_kyc_docs_required:%', array_to_string(v_missing_ins_docs, ', ') using errcode='22023';
+    end if;
+    update file_mov.bo_preparations set insurance_dispatched_at=now(), insurance_dispatched_by=auth.uid(), updated_at=now() where booking_id=b.id;
+
+  elsif v_dept = 'accounts' then
+    if prep.accounts_dispatched_at is not null then return b.id; end if;
+    if prep.insurance_dispatched_at is null then
+      raise exception 'insurance_dispatch_required_before_accounts' using errcode='22023';
+    end if;
+    if prep.insurance_completed_at is null then
+      raise exception 'insurance_must_precede_invoicing' using errcode='22023';
+    end if;
+    update file_mov.bo_preparations set accounts_dispatched_at=now(), accounts_dispatched_by=auth.uid(), updated_at=now() where booking_id=b.id;
+
+  elsif v_dept = 'accessories' then
+    if prep.accessories_dispatched_at is not null then return b.id; end if;
+    if prep.bo_stage1_finalised_at is null and prep.pdi_status is distinct from 'passed' then
+      raise exception 'bo_stage1_finalisation_required' using errcode='22023';
+    end if;
+    update file_mov.bo_preparations set accessories_dispatched_at=now(), accessories_dispatched_by=auth.uid(), updated_at=now() where booking_id=b.id;
+  end if;
+
+  update file_mov.bookings set state='bo_review', revision=revision+1, updated_at=now() where id=b.id returning * into b;
+
+  select display_name into actor_name from file_mov.staff where id=auth.uid();
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'bo.dispatched_' || v_dept, b.id, b.revision, v_dept);
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+alter function file_mov_private.lock_booking_for_document(uuid, text) owner to filesdigi_commands;
+alter function file_mov_private.document_object_insert(text) owner to filesdigi_commands;
+alter function file_mov.dispatch_bo_department(uuid, uuid, integer, text) owner to filesdigi_commands;
+
+revoke all on function file_mov_private.lock_booking_for_document(uuid, text) from public, anon, authenticated, service_role;
+revoke all on function file_mov_private.document_object_insert(text) from public, anon, authenticated, service_role;
+grant execute on function file_mov_private.document_object_insert(text) to authenticated;
+revoke all on function file_mov.dispatch_bo_department(uuid, uuid, integer, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.dispatch_bo_department(uuid, uuid, integer, text) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261229000400_bo_temp_reg_certificate_gate.sql =====
+-- Migration: 20261229000400_bo_temp_reg_certificate_gate.sql
+-- Temporary Registration Certificate upload gate:
+-- 1. Adds 'temp_registration_certificate' to booking_documents allowed kinds and BO/Admin upload rules.
+-- 2. Adds temp_cert_document_id column to bo_preparations.
+-- 3. Updates record_road_tax_payment so paying Road Tax NO LONGER auto-completes Temporary Registration.
+-- 4. Adds complete_temp_registration RPC requiring Road Tax paid + uploaded 'temp_registration_certificate'.
+
+alter table file_mov.booking_documents
+  drop constraint if exists booking_documents_kind_check;
+
+alter table file_mov.booking_documents
+  add constraint booking_documents_kind_check check (
+    kind = any (array[
+      'aadhaar'::text, 'pan'::text, 'customer_photo'::text,
+      'driving_licence'::text, 'passport'::text, 'voter_id'::text, 'address_proof'::text, 'gst_certificate'::text,
+      'form20'::text, 'form21'::text, 'form22'::text, 'form34'::text,
+      'sale_letter'::text, 'disclaimer'::text, 'vahan_ack'::text, 'temp_registration_certificate'::text,
+      'payment_receipt'::text, 'cashier_receipt'::text,
+      'vehicle_change_letter'::text,
+      'insurance_policy'::text, 'vehicle_invoice'::text, 'road_tax_receipt'::text,
+      'fastag_document'::text, 'accessories_bill'::text, 'rto_rc_copy'::text,
+      'gate_pass'::text, 'delivery_acknowledgment'::text
+    ])
+  );
+
+alter table file_mov.bo_preparations
+  add column if not exists temp_cert_document_id uuid references file_mov.booking_documents(id);
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov_private.lock_booking_for_document(p_booking uuid, p_kind text) returns file_mov.bookings
+language plpgsql security definer set search_path='' as $$
+declare
+  b file_mov.bookings;
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then raise exception 'forbidden' using errcode='42501'; end if;
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if p_kind in ('aadhaar', 'pan', 'passport', 'voter_id', 'address_proof', 'gst_certificate') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'driving_licence' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and (
+          (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+          or (m.role='TL' and m.team_id=b.team_id)
+          or m.role in ('BO', 'Admin')
+        ))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'customer_photo' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or (m.role='TL' and m.team_id=b.team_id)
+        or m.role in ('BO', 'Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('sm_review', 'allocated', 'bo_review') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'vehicle_change_letter' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+        or m.role in ('TL','Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.role in ('BO','Admin') and m.branch_id=b.branch_id and m.active and s.active for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state not in ('bo_review', 'allocated') then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'temp_registration_certificate' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.role in ('BO','Admin') and m.branch_id=b.branch_id and m.active and s.active for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'payment_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and (
+          (m.role='SO' and m.team_id=b.team_id and b.so_id=auth.uid() and b.state in ('draft', 'sm_review', 'allocated', 'bo_review'))
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'cashier_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active
+        and m.role in ('Cashier', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+    if b.state = 'archived' then raise exception 'forbidden' using errcode='42501'; end if;
+
+  elsif p_kind = 'insurance_policy' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Insurance','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null) then
+      raise exception 'insurance_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind in ('vehicle_invoice','road_tax_receipt','fastag_document') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accounts','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null) then
+      raise exception 'accounts_not_dispatched' using errcode='42501';
+    end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_completed_at is not null) then
+      raise exception 'insurance_must_precede_invoicing' using errcode='22023';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'accessories_bill' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accessories','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null) then
+      raise exception 'accessories_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'gate_pass' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'delivery_acknowledgment' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('SO','BO','Security','Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  else
+    raise exception 'invalid_document_kind' using errcode='22023';
+  end if;
+  return b;
+end $$;
+
+create or replace function file_mov_private.document_object_insert(p_name text) returns boolean
+language sql stable security definer set search_path='' as $$
+  select exists(
+    select 1 from file_mov.booking_documents d
+    join file_mov.bookings b on b.id = d.booking_id
+    join file_mov.memberships m on m.branch_id = b.branch_id and m.staff_id = auth.uid() and m.active
+    where d.id::text = p_name and d.status = 'pending' and d.uploaded_by = auth.uid()
+      and (
+        (b.state = 'draft' and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state = 'tl_review' and m.role in ('TL','Admin') and (m.role = 'Admin' or m.team_id = b.team_id) and d.kind in ('aadhaar','pan','driving_licence','passport','voter_id','address_proof','gst_certificate'))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and d.kind in ('customer_photo', 'driving_licence') and (
+          (b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role = 'TL' and m.team_id = b.team_id)
+          or m.role in ('BO', 'Admin')
+        ))
+        or (b.deleted_at is null and b.state <> 'archived' and d.kind = 'vehicle_change_letter' and ((m.role = 'SO' and b.so_id = auth.uid() and m.team_id = b.team_id) or m.role in ('TL', 'Admin')))
+        or (b.state in ('bo_review', 'allocated') and m.role in ('BO','Admin') and d.kind in ('form20','form21','form22','form34','sale_letter','disclaimer','vahan_ack','rto_rc_copy'))
+        or (b.deleted_at is null and b.state <> 'archived' and m.role in ('BO','Admin') and d.kind = 'temp_registration_certificate')
+        or (d.kind = 'payment_receipt' and (
+          (b.state in ('draft', 'sm_review', 'allocated', 'bo_review') and b.so_id = auth.uid() and m.role = 'SO' and m.team_id = b.team_id)
+          or (m.role in ('Cashier', 'Finance', 'Accessories', 'Admin'))
+        ))
+        or (d.kind = 'cashier_receipt' and b.deleted_at is null and b.state <> 'archived' and m.role in ('Cashier', 'Admin'))
+        or (d.kind = 'insurance_policy' and m.role in ('Insurance','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null
+        ))
+        or (d.kind in ('vehicle_invoice','road_tax_receipt','fastag_document') and m.role in ('Accounts','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accounts_dispatched_at is not null
+        ))
+        or (d.kind = 'accessories_bill' and m.role in ('Accessories','Admin') and exists (
+          select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null
+        ))
+        or (d.kind = 'gate_pass' and m.role in ('Security','Admin'))
+        or (d.kind = 'delivery_acknowledgment' and m.role in ('SO','BO','Security','Admin'))
+      )
+  )
+$$;
+
+-- Accounts records Road Tax payment & returns challan to BO.
+-- Neither Temporary nor Permanent registration is completed here:
+-- Temporary waits for BO to upload the Temporary Registration Certificate (complete_temp_registration).
+-- Permanent waits for BO to allocate the vehicle number plate (record_rto_registration).
+create or replace function file_mov.record_road_tax_payment(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_receipt_no text,
+  p_amount numeric,
+  p_payment_mode text,
+  p_paid_date date,
+  p_document_id uuid default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  v_branch uuid;
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  if p_operation is null then raise exception 'missing_operation' using errcode = '22023'; end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  if exists (select 1 from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation) then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    select result into b.id from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode = '42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = v_branch and m.active and s.active
+      and m.role in ('Accounts', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+  if not found or prep.accounts_dispatched_at is null then
+    raise exception 'accounts_not_dispatched' using errcode = '42501';
+  end if;
+  if prep.accounts_returned_at is not null and prep.road_tax_dispatched_at is null then
+    raise exception 'bo_vahan_verification_required' using errcode = '22023';
+  end if;
+
+  if p_receipt_no is null or length(btrim(p_receipt_no)) = 0 or length(btrim(p_receipt_no)) > 64 then
+    raise exception 'missing_receipt_no' using errcode = '22023';
+  end if;
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'invalid_tax_amount' using errcode = '22023';
+  end if;
+  if p_paid_date is null then
+    raise exception 'missing_paid_date' using errcode = '22023';
+  end if;
+  if p_payment_mode is null or p_payment_mode not in ('e_treasury_netbanking', 'vahan_challan', 'upi', 'rtgs_neft', 'challan_cash', 'dd') then
+    raise exception 'invalid_payment_mode' using errcode = '22023';
+  end if;
+
+  if p_document_id is not null then
+    perform 1 from file_mov.booking_documents
+      where id = p_document_id and booking_id = b.id and kind = 'road_tax_receipt' and status in ('ready', 'finalized');
+    if not found then raise exception 'invalid_tax_document' using errcode = '22023'; end if;
+  end if;
+
+  insert into file_mov.accounts_records(
+    booking_id, branch_id,
+    road_tax_receipt_no, road_tax_amount, road_tax_payment_mode, road_tax_paid_date,
+    road_tax_document_id, road_tax_recorded_by, road_tax_recorded_at, status, updated_at
+  ) values (
+    b.id, v_branch,
+    btrim(p_receipt_no), p_amount, p_payment_mode, p_paid_date,
+    p_document_id, auth.uid(), v_now, 'road_tax_paid', v_now
+  )
+  on conflict (booking_id) do update set
+    road_tax_receipt_no = excluded.road_tax_receipt_no,
+    road_tax_amount = excluded.road_tax_amount,
+    road_tax_payment_mode = excluded.road_tax_payment_mode,
+    road_tax_paid_date = excluded.road_tax_paid_date,
+    road_tax_document_id = coalesce(excluded.road_tax_document_id, accounts_records.road_tax_document_id),
+    road_tax_recorded_by = auth.uid(),
+    road_tax_recorded_at = v_now,
+    status = case when accounts_records.status = 'pending' then 'road_tax_paid' else accounts_records.status end,
+    updated_at = v_now;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(b.branch_id, auth.uid(), 'accounts.road_tax_recorded', b.id, b.revision,
+    'Kerala road tax payment challan ' || btrim(p_receipt_no) || ' recorded for Rs. ' || p_amount::text);
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd', 'record_road_tax_payment', 'booking', b.id, 'receipt', btrim(p_receipt_no)), b.id);
+
+  return b.id;
+end $$;
+
+-- BO completes Temporary Registration ONLY after uploading Temporary Registration Certificate
+-- (and after Accounts has paid Road Tax).
+create or replace function file_mov.complete_temp_registration(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_document_id uuid,
+  p_temp_reg_no text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  acc file_mov.accounts_records;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_temp_reg_no text := upper(btrim(coalesce(p_temp_reg_no, '')));
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if length(v_temp_reg_no) > 64 then
+    raise exception 'invalid_temp_registration_no' using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'complete_temp_registration',
+    'booking', p_booking,
+    'revision', p_revision,
+    'document_id', p_document_id,
+    'temp_reg_no', v_temp_reg_no
+  );
+
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+      and m.role in ('BO', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  if b.state = 'archived' then raise exception 'forbidden' using errcode = '42501'; end if;
+  if b.revision is distinct from p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  if coalesce(b.data->>'registration_type', '') <> 'temporary' then
+    raise exception 'temp_registration_required' using errcode = '22023';
+  end if;
+
+  select * into acc from file_mov.accounts_records where booking_id = b.id;
+  if not found or btrim(coalesce(acc.road_tax_receipt_no, '')) = '' then
+    raise exception 'road_tax_payment_required' using errcode = '22023';
+  end if;
+
+  if p_document_id is null then
+    raise exception 'temp_reg_certificate_required' using errcode = '22023';
+  end if;
+  perform 1 from file_mov.booking_documents d
+    where d.id = p_document_id
+      and d.booking_id = b.id
+      and d.kind = 'temp_registration_certificate'
+      and d.status in ('ready', 'finalized');
+  if not found then
+    raise exception 'temp_reg_certificate_required' using errcode = '22023';
+  end if;
+
+  insert into file_mov.bo_preparations(booking_id, branch_id)
+    values(b.id, b.branch_id)
+  on conflict (booking_id) do nothing;
+
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+
+  update file_mov.bo_preparations set
+    temp_cert_document_id = p_document_id,
+    rto_registration_no = coalesce(nullif(v_temp_reg_no, ''), rto_registration_no),
+    rto_registration_date = coalesce(rto_registration_date, acc.road_tax_paid_date, current_date),
+    rc_status = 'temporary_completed',
+    rto_completed_at = coalesce(rto_completed_at, v_now),
+    rto_completed_by = coalesce(rto_completed_by, auth.uid()),
+    reg_completed_at = v_now,
+    reg_completed_by = auth.uid(),
+    reg_completion_mode = 'temporary',
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(
+    b.branch_id,
+    auth.uid(),
+    'rto.temporary_registration_completed',
+    b.id,
+    b.revision,
+    'Temporary registration completed with certificate doc ' || p_document_id::text ||
+      case when v_temp_reg_no <> '' then ' (' || v_temp_reg_no || ')' else '' end
+  );
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+alter function file_mov_private.lock_booking_for_document(uuid, text) owner to filesdigi_commands;
+alter function file_mov_private.document_object_insert(text) owner to filesdigi_commands;
+alter function file_mov.record_road_tax_payment(uuid, uuid, integer, text, numeric, text, date, uuid) owner to filesdigi_commands;
+alter function file_mov.complete_temp_registration(uuid, uuid, integer, uuid, text) owner to filesdigi_commands;
+
+revoke all on function file_mov_private.lock_booking_for_document(uuid, text) from public, anon, authenticated, service_role;
+revoke all on function file_mov_private.document_object_insert(text) from public, anon, authenticated, service_role;
+grant execute on function file_mov_private.document_object_insert(text) to authenticated;
+
+revoke all on function file_mov.record_road_tax_payment(uuid, uuid, integer, text, numeric, text, date, uuid) from public, anon, authenticated, service_role;
+grant execute on function file_mov.record_road_tax_payment(uuid, uuid, integer, text, numeric, text, date, uuid) to authenticated;
+
+revoke all on function file_mov.complete_temp_registration(uuid, uuid, integer, uuid, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.complete_temp_registration(uuid, uuid, integer, uuid, text) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261229000500_allow_financier_branch_in_draft.sql =====
+-- Migration: 20261229000500_allow_financier_branch_in_draft.sql
+-- Adds 'financier_branch' to file_mov_private.valid_booking_draft allowed keys so SO booking draft saves
+-- (which serialize all bookingFields including financier_branch) pass validation.
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+create or replace function file_mov_private.valid_booking_draft(p_data jsonb) returns boolean
+language plpgsql immutable set search_path = '' as $$
+declare
+  item record;
+  value text;
+begin
+  if p_data is null or jsonb_typeof(p_data) <> 'object' or octet_length(p_data::text) > 24000 then
+    return false;
+  end if;
+
+  for item in select * from jsonb_each(p_data) loop
+    if item.key <> all(array[
+      'customer_code','booking_number','enquiry_number','booking_date','tl_name',
+      'gst_billing','registration_type','customer_name','communication_address',
+      'contact_person','mobile','email','pin','model','model_2','suffix_1','suffix_2','colour_1','colour_2',
+      'interior_colour','special_request','registration_same','registration_name',
+      'registration_address','registration_pin','registration_model','registration_suffix',
+      'registration_colour','requested_discount','discount_items','existing_customer','discount_notes',
+      'purchase_mode','financier_name','financier_branch','nominee_name','nominee_relation','likely_delivery_date'
+    ]) or jsonb_typeof(item.value) <> 'string' then
+      return false;
+    end if;
+
+    value := item.value #>> '{}';
+    if length(value) > (
+      case
+        when item.key = 'discount_items' then 4000
+        when item.key in ('communication_address','special_request','registration_address','discount_notes') then 2000
+        else 200
+      end
+    ) then
+      return false;
+    end if;
+  end loop;
+
+  if coalesce(p_data->>'gst_billing','') not in ('','yes','no')
+     or coalesce(p_data->>'registration_type','') not in ('','permanent','temporary')
+     or coalesce(p_data->>'existing_customer','') not in ('','yes','no')
+     or coalesce(p_data->>'purchase_mode','') not in ('','cash','in_house_finance','own_finance') then
+    return false;
+  end if;
+
+  if coalesce(p_data->>'booking_date','') <> '' then
+    if p_data->>'booking_date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+      return false;
+    end if;
+    begin
+      perform (p_data->>'booking_date')::date;
+    exception when others then
+      return false;
+    end;
+  end if;
+
+  if coalesce(p_data->>'likely_delivery_date','') <> '' then
+    if p_data->>'likely_delivery_date' !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then
+      return false;
+    end if;
+    begin
+      perform (p_data->>'likely_delivery_date')::date;
+    exception when others then
+      return false;
+    end;
+  end if;
+
+  return coalesce(p_data->>'pin','') ~ '^$|^[0-9]{6}$'
+     and coalesce(p_data->>'registration_pin','') ~ '^$|^[0-9]{6}$'
+     and coalesce(p_data->>'requested_discount','') ~ '^$|^[0-9]{1,8}(\.[0-9]{1,2})?$';
+end $$;
+
+alter function file_mov_private.valid_booking_draft(jsonb) owner to filesdigi_commands;
+revoke all on function file_mov_private.valid_booking_draft(jsonb) from public, anon, authenticated, service_role;
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261230000100_pdi_accessories_accounts_sm_gate_pass.sql =====
+-- Migration: 20261230000100_pdi_accessories_accounts_sm_gate_pass.sql
+-- Post-registration fulfilment pipeline:
+--   1. PDI confirmation & send-to-Accounts handoff (`pdi_sent_to_accounts_at`, `send_pdi_to_accounts`).
+--   2. Accessories confirmation & send-to-Accounts handoff (`accessories_sent_to_accounts_at`, `send_accessories_to_accounts`).
+--   3. Accounts Final Clearance (`record_financial_closure`) gated on registration completion + PDI & Accessories handoffs.
+--   4. Sales Manager 1-Page Gate Pass Approval (`delivery_records.sm_gate_pass_approved_at`, `approve_sm_gate_pass`).
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+alter table file_mov.bo_preparations
+  add column if not exists pdi_sent_to_accounts_at timestamptz null,
+  add column if not exists pdi_sent_to_accounts_by uuid null references file_mov.staff(id),
+  add column if not exists pdi_sent_to_accounts_by_name text null,
+  add column if not exists accessories_sent_to_accounts_at timestamptz null,
+  add column if not exists accessories_sent_to_accounts_by uuid null references file_mov.staff(id),
+  add column if not exists accessories_sent_to_accounts_by_name text null;
+
+alter table file_mov.delivery_records
+  add column if not exists sm_gate_pass_approved_at timestamptz null,
+  add column if not exists sm_gate_pass_approved_by uuid null references file_mov.staff(id),
+  add column if not exists sm_gate_pass_approved_by_name text null,
+  add column if not exists sm_gate_pass_no text null check(sm_gate_pass_no is null or length(sm_gate_pass_no) between 1 and 64),
+  add column if not exists sm_gate_pass_notes text null check(sm_gate_pass_notes is null or length(sm_gate_pass_notes) <= 500);
+
+alter table file_mov.delivery_records
+  drop constraint if exists delivery_records_status_check;
+
+alter table file_mov.delivery_records
+  add constraint delivery_records_status_check
+  check(status in ('pending', 'financial_closed', 'sm_gate_pass_approved', 'gate_pass_issued', 'delivered', 'file_returned', 'archived'));
+
+-- Keep Accounts visibility aligned if PDI or Accessories sent a file to Accounts
+create or replace function file_mov_private.can_read_booking_id(p_booking uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists(
+    select 1 from file_mov.bookings b
+    where b.id = p_booking and (
+      file_mov_private.can_read_booking(b.branch_id, b.team_id, b.so_id)
+      or exists(
+        select 1 from file_mov.memberships m
+        where m.staff_id = auth.uid()
+          and m.active
+          and m.branch_id = b.branch_id
+          and m.role in ('Cashier', 'Finance')
+      )
+      or (
+        b.state not in ('draft', 'cashier_review', 'tl_review', 'sm_review') and exists(
+          select 1 from file_mov.memberships m
+          where m.staff_id = auth.uid()
+            and m.active
+            and m.branch_id = b.branch_id
+            and (
+              m.role in ('Admin', 'BO', 'Finance')
+              or (
+                m.role = 'PDI'
+                and exists(select 1 from file_mov.bo_preparations p where p.booking_id = b.id and p.pdi_dispatched_at is not null)
+              )
+              or (
+                m.role = 'Insurance'
+                and exists(select 1 from file_mov.bo_preparations p where p.booking_id = b.id and p.insurance_dispatched_at is not null)
+              )
+              or (
+                m.role in ('Accounts', 'Cashier')
+                and exists(
+                  select 1 from file_mov.bo_preparations p
+                  where p.booking_id = b.id
+                    and (
+                      p.accounts_dispatched_at is not null
+                      or p.pdi_sent_to_accounts_at is not null
+                      or p.accessories_sent_to_accounts_at is not null
+                    )
+                )
+              )
+              or (
+                m.role = 'Accessories'
+                and exists(select 1 from file_mov.bo_preparations p where p.booking_id = b.id and p.accessories_dispatched_at is not null)
+              )
+              or (
+                m.role = 'Security'
+                and (
+                  exists(select 1 from file_mov.delivery_records d where d.booking_id = b.id and (d.financial_closure_at is not null or d.sm_gate_pass_approved_at is not null))
+                  or b.state in ('bo_review', 'archived')
+                )
+              )
+            )
+        )
+      )
+    )
+  )
+$$;
+
+-- 1. PDI confirms Passed inspection & sends file to Accounts for clearance
+create or replace function file_mov.send_pdi_to_accounts(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  caller_role text;
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'send_pdi_to_accounts', 'booking', p_booking, 'revision', p_revision);
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode = '42501'; end if;
+  if b.state not in ('bo_review', 'allocated', 'delivered') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if b.revision is distinct from p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  select m.role into caller_role
+  from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+  where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+    and m.role in ('PDI', 'BO', 'Admin')
+  order by case m.role when 'PDI' then 1 when 'BO' then 2 else 3 end
+  limit 1;
+  if caller_role is null then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+  if not found or (caller_role = 'PDI' and prep.pdi_dispatched_at is null) then
+    raise exception 'pdi_not_dispatched' using errcode = '42501';
+  end if;
+  if coalesce(prep.pdi_status, 'pending') <> 'passed' then
+    raise exception 'pdi_pass_required_before_accounts_send' using errcode = '22023';
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  update file_mov.bo_preparations set
+    pdi_completed_at = coalesce(pdi_completed_at, v_now),
+    pdi_completed_by = coalesce(pdi_completed_by, auth.uid()),
+    pdi_sent_to_accounts_at = coalesce(pdi_sent_to_accounts_at, v_now),
+    pdi_sent_to_accounts_by = auth.uid(),
+    pdi_sent_to_accounts_by_name = actor_name,
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'pdi.sent_to_accounts', b.id, b.revision,
+      'PDI inspection confirmed Passed and sent to Accounts for clearance by ' || coalesce(actor_name, 'PDI'));
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+-- 2. Accessories confirms completion (billed + margin signed, OR explicit NIL accessories) & sends to Accounts
+create or replace function file_mov.send_accessories_to_accounts(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_no_accessories boolean default false
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  v_acc file_mov.accessories_records;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  caller_role text;
+  v_no_acc boolean := coalesce(p_no_accessories, false);
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'send_accessories_to_accounts', 'booking', p_booking, 'revision', p_revision, 'no_accessories', v_no_acc);
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode = '42501'; end if;
+  if b.state not in ('bo_review', 'allocated', 'delivered') then raise exception 'forbidden' using errcode = '42501'; end if;
+  if b.revision is distinct from p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  select m.role into caller_role
+  from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+  where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+    and m.role in ('Accessories', 'BO', 'Admin')
+  order by case m.role when 'Accessories' then 1 when 'BO' then 2 else 3 end
+  limit 1;
+  if caller_role is null then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+  if not found or (caller_role = 'Accessories' and prep.accessories_dispatched_at is null) then
+    raise exception 'accessories_not_dispatched' using errcode = '42501';
+  end if;
+
+  select * into v_acc from file_mov.accessories_records where booking_id = b.id for update;
+
+  if v_no_acc then
+    if v_acc.id is not null and v_acc.bill_number is not null then
+      raise exception 'accessories_bill_already_recorded' using errcode = '22023';
+    end if;
+    insert into file_mov.accessories_records (
+      booking_id, branch_id, items, stock_status,
+      parts_amount, labour_amount, total_bill_amount, cost_amount, profit_loss_amount, margin_percentage,
+      margin_signed, margin_signed_by, margin_signed_at, payment_status, status,
+      bo_forwarded_at, bo_forwarded_by, updated_at
+    ) values (
+      b.id, b.branch_id, '[]'::jsonb, 'full_stock',
+      0, 0, 0, 0, 0, 0,
+      true, auth.uid(), v_now, 'foc_scheme', 'forwarded_bo',
+      v_now, auth.uid(), v_now
+    )
+    on conflict (booking_id) do update set
+      stock_status = 'full_stock',
+      total_bill_amount = 0,
+      cost_amount = 0,
+      profit_loss_amount = 0,
+      margin_percentage = 0,
+      margin_signed = true,
+      margin_signed_by = auth.uid(),
+      margin_signed_at = coalesce(accessories_records.margin_signed_at, v_now),
+      payment_status = 'foc_scheme',
+      status = 'forwarded_bo',
+      bo_forwarded_at = coalesce(accessories_records.bo_forwarded_at, v_now),
+      bo_forwarded_by = coalesce(accessories_records.bo_forwarded_by, auth.uid()),
+      updated_at = v_now;
+  else
+    if v_acc.id is null or v_acc.bill_number is null then
+      raise exception 'bill_missing' using errcode = '22023';
+    end if;
+    if not v_acc.margin_signed then
+      raise exception 'margin_signature_required' using errcode = '22023';
+    end if;
+    update file_mov.accessories_records set
+      status = 'forwarded_bo',
+      bo_forwarded_at = coalesce(bo_forwarded_at, v_now),
+      bo_forwarded_by = coalesce(bo_forwarded_by, auth.uid()),
+      updated_at = v_now
+    where booking_id = b.id;
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  update file_mov.bo_preparations set
+    accessories_completed_at = coalesce(accessories_completed_at, v_now),
+    accessories_completed_by = coalesce(accessories_completed_by, auth.uid()),
+    accessories_sent_to_accounts_at = coalesce(accessories_sent_to_accounts_at, v_now),
+    accessories_sent_to_accounts_by = auth.uid(),
+    accessories_sent_to_accounts_by_name = actor_name,
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'accessories.sent_to_accounts', b.id, b.revision,
+      case when v_no_acc
+        then 'No Accessories (NIL) confirmed and sent to Accounts for clearance by ' || coalesce(actor_name, 'Accessories')
+        else 'Accessories fitment, bill, and margin confirmed and sent to Accounts for clearance by ' || coalesce(actor_name, 'Accessories')
+      end);
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+-- Keep legacy forward_accessories_to_accounts synced with accessories_sent_to_accounts_at
+create or replace function file_mov.forward_accessories_to_accounts(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  v_rec file_mov.accessories_records;
+  v_branch uuid;
+  actor_name text;
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  if exists (select 1 from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation) then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    select result into b.id from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode = '42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = v_branch and m.active and s.active
+      and m.role in ('BO', 'Accessories', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  select * into v_rec from file_mov.accessories_records where booking_id = b.id;
+  if not found or not v_rec.margin_signed then
+    raise exception 'invalid_submission_state' using errcode = '22023';
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  update file_mov.accessories_records set
+    status = 'forwarded_bo',
+    bo_forwarded_at = coalesce(bo_forwarded_at, v_now),
+    bo_forwarded_by = coalesce(bo_forwarded_by, auth.uid()),
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bo_preparations set
+    accessories_completed_at = coalesce(accessories_completed_at, v_now),
+    accessories_completed_by = coalesce(accessories_completed_by, auth.uid()),
+    accessories_sent_to_accounts_at = coalesce(accessories_sent_to_accounts_at, v_now),
+    accessories_sent_to_accounts_by = coalesce(accessories_sent_to_accounts_by, auth.uid()),
+    accessories_sent_to_accounts_by_name = coalesce(accessories_sent_to_accounts_by_name, actor_name),
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(v_branch, auth.uid(), 'accessories.forwarded_to_accounts', b.id, b.revision,
+    'Forwarded accessory bills to Accounts for final clearance');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd', 'forward_accessories_to_accounts', 'booking', b.id), b.id);
+  return b.id;
+end $$;
+
+-- 3. Accounts Final Clearance / Financial Closure:
+--    Requires Accounts Stage 1+Tax completion, Registration completed, PDI sent to Accounts, and Accessories sent to Accounts.
+create or replace function file_mov.record_financial_closure(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_notes text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  prep file_mov.bo_preparations;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_notes text := nullif(btrim(coalesce(p_notes, '')), '');
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object('command', 'record_financial_closure', 'booking', p_booking, 'revision', p_revision, 'notes', v_notes);
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null or b.state = 'archived' then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+      and m.role in ('Accounts', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+  if not found or prep.accounts_completed_at is null then
+    raise exception 'accounts_clearance_required' using errcode = '22023';
+  end if;
+
+  if prep.reg_completed_at is null and prep.rto_completed_at is null then
+    raise exception 'registration_completion_required' using errcode = '22023';
+  end if;
+
+  if prep.pdi_dispatched_at is not null and prep.pdi_sent_to_accounts_at is null then
+    raise exception 'pdi_clearance_required' using errcode = '22023';
+  end if;
+
+  if prep.accessories_dispatched_at is not null
+     and prep.accessories_sent_to_accounts_at is null
+     and not exists (select 1 from file_mov.accessories_records ar where ar.booking_id = b.id and ar.bo_forwarded_at is not null)
+  then
+    raise exception 'accessories_clearance_required' using errcode = '22023';
+  end if;
+
+  if exists (select 1 from file_mov.accessories_records ar where ar.booking_id = b.id and ar.bill_number is not null and not ar.margin_signed) then
+    raise exception 'accessories_margin_sign_required' using errcode = '22023';
+  end if;
+
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  insert into file_mov.delivery_records(
+    booking_id, branch_id, financial_closure_at, financial_closure_by, financial_closure_notes, status, updated_at
+  ) values (
+    b.id, b.branch_id, v_now, auth.uid(), v_notes, 'financial_closed', v_now
+  )
+  on conflict (booking_id) do update set
+    financial_closure_at = coalesce(delivery_records.financial_closure_at, v_now),
+    financial_closure_by = auth.uid(),
+    financial_closure_notes = coalesce(v_notes, delivery_records.financial_closure_notes),
+    status = case when delivery_records.status in ('sm_gate_pass_approved', 'gate_pass_issued', 'delivered', 'file_returned', 'archived') then delivery_records.status else 'financial_closed' end,
+    updated_at = v_now;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(b.branch_id, auth.uid(), 'accounts.financial_closure', b.id, b.revision,
+    'Accounts completed final clearance (Registration, PDI, Accessories & Commercials verified); sent to SO & SM for Gate Pass approval');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+-- 4. Sales Manager Final Gate Pass Approval (1-Page Format) after Accounts Final Clearance
+create or replace function file_mov.approve_sm_gate_pass(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_gate_pass_no text default null,
+  p_notes text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  delv file_mov.delivery_records;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_pass_no text;
+  v_notes text := nullif(left(btrim(coalesce(p_notes, '')), 500), '');
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  v_pass_no := nullif(upper(btrim(coalesce(p_gate_pass_no, ''))), '');
+  if v_pass_no is not null and length(v_pass_no) > 64 then
+    raise exception 'invalid_gate_pass_no' using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'approve_sm_gate_pass',
+    'booking', p_booking,
+    'revision', p_revision,
+    'gate_pass_no', v_pass_no,
+    'notes', v_notes
+  );
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null or b.state = 'archived' then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+      and m.role in ('SM', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into delv from file_mov.delivery_records where booking_id = b.id for update;
+  if not found or delv.financial_closure_at is null then
+    raise exception 'accounts_financial_closure_required' using errcode = '22023';
+  end if;
+
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  if v_pass_no is null then
+    v_pass_no := 'GP-' || coalesce(
+      nullif(regexp_replace(upper(coalesce(b.data->>'booking_number', '')), '[^A-Z0-9]', '', 'g'), ''),
+      upper(left(b.id::text, 6))
+    );
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  update file_mov.delivery_records set
+    sm_gate_pass_approved_at = coalesce(sm_gate_pass_approved_at, v_now),
+    sm_gate_pass_approved_by = auth.uid(),
+    sm_gate_pass_approved_by_name = actor_name,
+    sm_gate_pass_no = coalesce(sm_gate_pass_no, v_pass_no),
+    sm_gate_pass_notes = coalesce(v_notes, sm_gate_pass_notes),
+    gate_pass_no = coalesce(gate_pass_no, v_pass_no),
+    status = case
+      when status in ('gate_pass_issued', 'delivered', 'file_returned', 'archived') then status
+      else 'sm_gate_pass_approved'
+    end,
+    updated_at = v_now
+  where booking_id = b.id;
+
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'sm.gate_pass_approved', b.id, b.revision,
+      'Sales Manager approved final 1-page Gate Pass #' || v_pass_no || ' by ' || coalesce(actor_name, 'SM'));
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+alter function file_mov_private.can_read_booking_id(uuid) owner to filesdigi_commands;
+alter function file_mov.send_pdi_to_accounts(uuid, uuid, integer) owner to filesdigi_commands;
+alter function file_mov.send_accessories_to_accounts(uuid, uuid, integer, boolean) owner to filesdigi_commands;
+alter function file_mov.forward_accessories_to_accounts(uuid, uuid, integer) owner to filesdigi_commands;
+alter function file_mov.record_financial_closure(uuid, uuid, integer, text) owner to filesdigi_commands;
+alter function file_mov.approve_sm_gate_pass(uuid, uuid, integer, text, text) owner to filesdigi_commands;
+
+revoke all on function file_mov.send_pdi_to_accounts(uuid, uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function file_mov.send_pdi_to_accounts(uuid, uuid, integer) to authenticated;
+
+revoke all on function file_mov.send_accessories_to_accounts(uuid, uuid, integer, boolean) from public, anon, authenticated, service_role;
+grant execute on function file_mov.send_accessories_to_accounts(uuid, uuid, integer, boolean) to authenticated;
+
+revoke all on function file_mov.forward_accessories_to_accounts(uuid, uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function file_mov.forward_accessories_to_accounts(uuid, uuid, integer) to authenticated;
+
+revoke all on function file_mov.record_financial_closure(uuid, uuid, integer, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.record_financial_closure(uuid, uuid, integer, text) to authenticated;
+
+revoke all on function file_mov.approve_sm_gate_pass(uuid, uuid, integer, text, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.approve_sm_gate_pass(uuid, uuid, integer, text, text) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20261230000200_so_delivery_date_alerts_and_dept_whatsapp.sql =====
+-- Migration: 20261230000200_so_delivery_date_alerts_and_dept_whatsapp.sql
+-- Enables:
+--   1. SO delivery date & time updates at any active booking stage (`update_so_delivery_schedule`).
+--   2. Cross-department live popup alert queue (`delivery_schedule_alerts` + `delivery_schedule_alert_reads`).
+--   3. DoubleTick WhatsApp delivery alerts for PDI & Accessories teams (`department_whatsapp_notifications`).
+
+grant create on schema file_mov, file_mov_private to filesdigi_commands;
+
+alter table file_mov.sales_submissions
+  add column if not exists tl_confirmed_delivery_time text;
+
+create table if not exists file_mov.delivery_schedule_alerts (
+  id uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references file_mov.bookings(id) on delete cascade,
+  branch_id uuid not null references file_mov.branches(id) on delete cascade,
+  order_number text not null,
+  customer_name text not null,
+  vehicle_label text not null,
+  vin text,
+  previous_date date,
+  new_date date not null,
+  delivery_time text,
+  change_reason text,
+  is_tomorrow boolean not null default false,
+  target_roles text[] not null default array[
+    'SO', 'TL', 'SM', 'BO', 'PDI', 'Insurance', 'Accounts', 'Finance', 'Accessories', 'Cashier', 'Security'
+  ]::text[],
+  changed_by uuid not null references file_mov.staff(id),
+  changed_by_name text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists delivery_schedule_alerts_branch_idx
+  on file_mov.delivery_schedule_alerts(branch_id, created_at desc);
+
+create table if not exists file_mov.delivery_schedule_alert_reads (
+  alert_id uuid not null references file_mov.delivery_schedule_alerts(id) on delete cascade,
+  staff_id uuid not null references file_mov.staff(id) on delete cascade,
+  role_context text not null default 'default',
+  acknowledged_at timestamptz not null default now(),
+  primary key (alert_id, staff_id, role_context)
+);
+
+create table if not exists file_mov.department_whatsapp_notifications (
+  id uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references file_mov.bookings(id) on delete cascade,
+  branch_id uuid not null references file_mov.branches(id) on delete cascade,
+  alert_id uuid references file_mov.delivery_schedule_alerts(id) on delete set null,
+  target_role text not null check(target_role in ('PDI', 'Accessories')),
+  recipient_staff_id uuid not null references file_mov.staff(id),
+  recipient_name text not null,
+  recipient_phone text,
+  delivery_date date not null,
+  delivery_time text,
+  template_name text not null,
+  placeholders jsonb not null default '[]'::jsonb,
+  message_preview text not null,
+  status text not null default 'pending' check(status in (
+    'pending',
+    'sent',
+    'simulated',
+    'failed',
+    'skipped_no_phone'
+  )),
+  provider text not null default 'doubletick',
+  provider_message_id text,
+  error_message text,
+  sent_at timestamptz,
+  created_by uuid references file_mov.staff(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists dept_wa_notifications_booking_idx
+  on file_mov.department_whatsapp_notifications(booking_id, created_at desc);
+
+alter table file_mov.delivery_schedule_alerts enable row level security;
+alter table file_mov.delivery_schedule_alert_reads enable row level security;
+alter table file_mov.department_whatsapp_notifications enable row level security;
+
+drop policy if exists delivery_schedule_alerts_read on file_mov.delivery_schedule_alerts;
+create policy delivery_schedule_alerts_read on file_mov.delivery_schedule_alerts
+  for select to authenticated
+  using (file_mov_private.can_read_booking_id(booking_id));
+
+drop policy if exists delivery_schedule_alert_reads_own on file_mov.delivery_schedule_alert_reads;
+create policy delivery_schedule_alert_reads_own on file_mov.delivery_schedule_alert_reads
+  for select to authenticated
+  using (staff_id = auth.uid());
+
+drop policy if exists dept_wa_notifications_read on file_mov.department_whatsapp_notifications;
+create policy dept_wa_notifications_read on file_mov.department_whatsapp_notifications
+  for select to authenticated
+  using (file_mov_private.can_read_booking_id(booking_id));
+
+revoke all on file_mov.delivery_schedule_alerts from anon, authenticated, service_role;
+grant select on file_mov.delivery_schedule_alerts to authenticated;
+
+revoke all on file_mov.delivery_schedule_alert_reads from anon, authenticated, service_role;
+grant select on file_mov.delivery_schedule_alert_reads to authenticated;
+
+revoke all on file_mov.department_whatsapp_notifications from anon, authenticated, service_role;
+grant select on file_mov.department_whatsapp_notifications to authenticated;
+
+alter table file_mov.delivery_schedule_alerts owner to filesdigi_commands;
+alter table file_mov.delivery_schedule_alert_reads owner to filesdigi_commands;
+alter table file_mov.department_whatsapp_notifications owner to filesdigi_commands;
+
+-- 1. SO (or TL / SM / Admin) updates final Delivery Date & Time at any active point
+create or replace function file_mov.update_so_delivery_schedule(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_delivery_date date,
+  p_delivery_time text default null,
+  p_reason text default null
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  sub file_mov.sales_submissions;
+  prep file_mov.bo_preparations;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  caller_role text;
+  v_time text := nullif(left(btrim(coalesce(p_delivery_time, '')), 32), '');
+  v_reason text := nullif(left(btrim(coalesce(p_reason, '')), 300), '');
+  v_prev_date date;
+  v_tomorrow_ist date := ((now() at time zone 'Asia/Kolkata')::date + 1);
+  v_is_tomorrow boolean;
+  v_order_no text;
+  v_customer text;
+  v_vehicle text;
+  v_vin text;
+  v_alert_id uuid;
+  v_data jsonb;
+  v_s1 jsonb;
+  v_now timestamptz := now();
+  v_res jsonb;
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  if p_delivery_date is null then
+    raise exception 'delivery_date_required' using errcode = '22023';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'update_so_delivery_schedule',
+    'booking', p_booking,
+    'revision', p_revision,
+    'delivery_date', to_char(p_delivery_date, 'YYYY-MM-DD'),
+    'delivery_time', coalesce(v_time, ''),
+    'reason', coalesce(v_reason, '')
+  );
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then
+      raise exception 'forbidden' using errcode = '42501';
+    end if;
+    if saved.input <> req then
+      raise exception 'operation_reused' using errcode = '22023';
+    end if;
+    select id, previous_date, new_date, delivery_time, is_tomorrow
+      into v_alert_id, v_prev_date, p_delivery_date, v_time, v_is_tomorrow
+    from file_mov.delivery_schedule_alerts
+    where booking_id = p_booking and changed_by = auth.uid()
+    order by created_at desc
+    limit 1;
+    return jsonb_build_object(
+      'booking_id', saved.result,
+      'revision', p_revision + 1,
+      'alert_id', v_alert_id,
+      'previous_date', to_char(v_prev_date, 'YYYY-MM-DD'),
+      'new_date', to_char(p_delivery_date, 'YYYY-MM-DD'),
+      'delivery_time', coalesce(v_time, ''),
+      'is_tomorrow', coalesce(v_is_tomorrow, false)
+    );
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null or b.state = 'archived' then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select m.role into caller_role
+  from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+  where m.staff_id = auth.uid()
+    and m.branch_id = b.branch_id
+    and m.active
+    and s.active
+    and (
+      (m.role = 'SO' and b.so_id = auth.uid() and m.team_id = b.team_id)
+      or (m.role = 'TL' and m.team_id = b.team_id)
+      or m.role in ('SM', 'Admin')
+    )
+  order by case m.role when 'SO' then 1 when 'TL' then 2 when 'SM' then 3 else 4 end
+  limit 1;
+  if caller_role is null then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  if b.revision <> p_revision then
+    raise exception 'stale_revision' using errcode = '40001';
+  end if;
+
+  select * into sub from file_mov.sales_submissions where booking_id = b.id for update;
+  select * into prep from file_mov.bo_preparations where booking_id = b.id for update;
+
+  begin
+    v_prev_date := coalesce(
+      sub.tl_confirmed_delivery_date,
+      nullif(substring(coalesce(sub.registration_stage1_data->>'delivery_date', '') from 1 for 10), '')::date,
+      nullif(substring(coalesce(b.data->>'likely_delivery_date', '') from 1 for 10), '')::date
+    );
+  exception when others then
+    v_prev_date := sub.tl_confirmed_delivery_date;
+  end;
+
+  v_data := coalesce(b.data, '{}'::jsonb) || jsonb_build_object(
+    'likely_delivery_date', to_char(p_delivery_date, 'YYYY-MM-DD')
+  );
+
+  update file_mov.bookings set
+    data = v_data,
+    revision = revision + 1,
+    updated_at = v_now
+  where id = b.id returning * into b;
+
+  if sub.booking_id is not null then
+    v_s1 := sub.registration_stage1_data;
+    if v_s1 is not null then
+      v_s1 := v_s1 || jsonb_build_object('delivery_date', to_char(p_delivery_date, 'YYYY-MM-DD'));
+      if v_time is not null then
+        v_s1 := v_s1 || jsonb_build_object('delivery_time', v_time);
+      end if;
+    end if;
+    update file_mov.sales_submissions set
+      tl_confirmed_delivery_date = p_delivery_date,
+      tl_confirmed_delivery_time = coalesce(v_time, tl_confirmed_delivery_time),
+      registration_stage1_data = v_s1
+    where booking_id = b.id;
+  end if;
+
+  if prep.booking_id is not null then
+    update file_mov.bo_preparations set updated_at = v_now where booking_id = b.id;
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+  v_is_tomorrow := (p_delivery_date = v_tomorrow_ist);
+  v_order_no := coalesce(nullif(btrim(b.data->>'booking_number'), ''), upper(left(b.id::text, 8)));
+  v_customer := coalesce(
+    nullif(btrim(sub.registration_stage1_data->>'customer_name'), ''),
+    nullif(btrim(b.data->>'customer_name'), ''),
+    'Customer'
+  );
+  v_vehicle := btrim(concat_ws(' ',
+    nullif(btrim(coalesce(sub.registration_stage1_data->>'model', b.data->>'model', '')), ''),
+    nullif(btrim(coalesce(sub.registration_stage1_data->>'suffix', b.data->>'suffix_1', '')), '')
+  ));
+  if v_vehicle = '' then v_vehicle := 'Toyota Vehicle'; end if;
+  v_vin := nullif(btrim(coalesce(sub.allocation_ref, '')), '');
+
+  insert into file_mov.delivery_schedule_alerts (
+    booking_id, branch_id, order_number, customer_name, vehicle_label, vin,
+    previous_date, new_date, delivery_time, change_reason, is_tomorrow,
+    changed_by, changed_by_name, created_at
+  ) values (
+    b.id, b.branch_id, v_order_no, v_customer, v_vehicle, v_vin,
+    v_prev_date, p_delivery_date, v_time, v_reason, v_is_tomorrow,
+    auth.uid(), coalesce(actor_name, 'Sales Officer'), v_now
+  ) returning id into v_alert_id;
+
+  -- Mark acknowledged for the sender's own role context so other roles still get the popup
+  insert into file_mov.delivery_schedule_alert_reads (alert_id, staff_id, role_context, acknowledged_at)
+    values (v_alert_id, auth.uid(), upper(caller_role), v_now)
+  on conflict do nothing;
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(
+      b.branch_id,
+      auth.uid(),
+      'booking.delivery_date_changed',
+      b.id,
+      b.revision,
+      'Delivery schedule updated to ' || to_char(p_delivery_date, 'YYYY-MM-DD') ||
+        case when v_time is not null then ' at ' || v_time else '' end ||
+        case when v_prev_date is not null then ' (was ' || to_char(v_prev_date, 'YYYY-MM-DD') || ')' else '' end ||
+        case when v_reason is not null then ' · ' || v_reason else '' end
+    );
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+
+  v_res := jsonb_build_object(
+    'booking_id', b.id,
+    'revision', b.revision,
+    'alert_id', v_alert_id,
+    'previous_date', to_char(v_prev_date, 'YYYY-MM-DD'),
+    'new_date', to_char(p_delivery_date, 'YYYY-MM-DD'),
+    'delivery_time', coalesce(v_time, ''),
+    'is_tomorrow', v_is_tomorrow
+  );
+  return v_res;
+end $$;
+
+-- 2. Acknowledge popup alert per (alert, staff, role_context)
+create or replace function file_mov.acknowledge_delivery_schedule_alert(
+  p_alert_id uuid,
+  p_role_context text default 'default'
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_alert file_mov.delivery_schedule_alerts;
+  v_ctx text := coalesce(nullif(upper(btrim(coalesce(p_role_context, ''))), ''), 'DEFAULT');
+begin
+  if auth.uid() is null or p_alert_id is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select * into v_alert from file_mov.delivery_schedule_alerts where id = p_alert_id;
+  if not found or not file_mov_private.can_read_booking_id(v_alert.booking_id) then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  insert into file_mov.delivery_schedule_alert_reads (alert_id, staff_id, role_context, acknowledged_at)
+    values (p_alert_id, auth.uid(), v_ctx, now())
+  on conflict (alert_id, staff_id, role_context) do update set acknowledged_at = excluded.acknowledged_at;
+
+  return p_alert_id;
+end $$;
+
+-- 3. Prepare DoubleTick WhatsApp rows for PDI & Accessories teams for Tomorrow's Delivery
+create or replace function file_mov.prepare_department_whatsapp_notifications(
+  p_booking uuid,
+  p_alert_id uuid default null,
+  p_delivery_date date default null,
+  p_delivery_time text default null
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  b file_mov.bookings;
+  v_del_date date;
+  v_del_time text := nullif(left(btrim(coalesce(p_delivery_time, '')), 32), '');
+  v_rec record;
+  v_notif_id uuid;
+  v_out jsonb := '[]'::jsonb;
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_booking is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking;
+  if not found or b.deleted_at is not null then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+  where m.staff_id = auth.uid()
+    and m.branch_id = b.branch_id
+    and m.active
+    and s.active
+    and (
+      (m.role = 'SO' and b.so_id = auth.uid() and m.team_id = b.team_id)
+      or (m.role = 'TL' and m.team_id = b.team_id)
+      or m.role in ('SM', 'BO', 'Admin')
+    )
+  for share of m, s;
+  if not found then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  v_del_date := coalesce(p_delivery_date, ((now() at time zone 'Asia/Kolkata')::date + 1));
+
+  for v_rec in
+    select distinct on (m.role, s.id)
+      m.role::text as target_role,
+      s.id as staff_id,
+      s.display_name as staff_name,
+      s.whatsapp_number as phone
+    from file_mov.memberships m
+    join file_mov.staff s on s.id = m.staff_id
+    where m.branch_id = b.branch_id
+      and m.active
+      and s.active
+      and m.role in ('PDI', 'Accessories')
+    order by m.role, s.id
+  loop
+    insert into file_mov.department_whatsapp_notifications (
+      booking_id, branch_id, alert_id, target_role,
+      recipient_staff_id, recipient_name, recipient_phone,
+      delivery_date, delivery_time, template_name, placeholders, message_preview,
+      status, provider, created_by, created_at, updated_at
+    ) values (
+      b.id, b.branch_id, p_alert_id, v_rec.target_role,
+      v_rec.staff_id, coalesce(v_rec.staff_name, v_rec.target_role || ' Team'), v_rec.phone,
+      v_del_date, v_del_time, 'pending', '[]'::jsonb, 'Pending DoubleTick payload',
+      'pending', 'doubletick', auth.uid(), v_now, v_now
+    )
+    returning id into v_notif_id;
+
+    v_out := v_out || jsonb_build_array(jsonb_build_object(
+      'notification_id', v_notif_id,
+      'target_role', v_rec.target_role,
+      'recipient_staff_id', v_rec.staff_id,
+      'recipient_name', coalesce(v_rec.staff_name, v_rec.target_role || ' Team'),
+      'recipient_phone', v_rec.phone
+    ));
+  end loop;
+
+  return v_out;
+end $$;
+
+create or replace function file_mov.record_department_whatsapp_result(
+  p_notification_id uuid,
+  p_template_name text,
+  p_placeholders jsonb,
+  p_message_preview text,
+  p_status text,
+  p_provider_message_id text default null,
+  p_error_message text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  n file_mov.department_whatsapp_notifications;
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+  if p_notification_id is null or p_status not in ('sent', 'simulated', 'failed', 'skipped_no_phone') then
+    raise exception 'invalid_input' using errcode = '22023';
+  end if;
+
+  select * into n from file_mov.department_whatsapp_notifications where id = p_notification_id for update;
+  if not found then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+  where m.staff_id = auth.uid()
+    and m.branch_id = n.branch_id
+    and m.active
+    and s.active
+    and m.role in ('SO', 'TL', 'SM', 'BO', 'Admin')
+  for share of m, s;
+  if not found then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  update file_mov.department_whatsapp_notifications set
+    template_name = left(btrim(coalesce(p_template_name, template_name)), 120),
+    placeholders = coalesce(p_placeholders, '[]'::jsonb),
+    message_preview = left(btrim(coalesce(p_message_preview, message_preview)), 1000),
+    status = p_status,
+    provider_message_id = nullif(btrim(coalesce(p_provider_message_id, '')), ''),
+    error_message = nullif(left(btrim(coalesce(p_error_message, '')), 500), ''),
+    sent_at = case when p_status in ('sent', 'simulated') then coalesce(sent_at, v_now) else sent_at end,
+    updated_at = v_now
+  where id = n.id;
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, reason)
+  values(
+    n.branch_id,
+    auth.uid(),
+    'whatsapp.dept_' || lower(n.target_role) || '_' || p_status,
+    n.booking_id,
+    'DoubleTick WhatsApp to ' || n.target_role || ' (' || n.recipient_name || ') for delivery ' ||
+      to_char(n.delivery_date, 'YYYY-MM-DD') || coalesce(' ' || n.delivery_time, '') || ': ' || p_status
+  );
+
+  return n.id;
+end $$;
+
+alter function file_mov.update_so_delivery_schedule(uuid, uuid, integer, date, text, text) owner to filesdigi_commands;
+alter function file_mov.acknowledge_delivery_schedule_alert(uuid, text) owner to filesdigi_commands;
+alter function file_mov.prepare_department_whatsapp_notifications(uuid, uuid, date, text) owner to filesdigi_commands;
+alter function file_mov.record_department_whatsapp_result(uuid, text, jsonb, text, text, text, text) owner to filesdigi_commands;
+
+revoke all on function file_mov.update_so_delivery_schedule(uuid, uuid, integer, date, text, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.update_so_delivery_schedule(uuid, uuid, integer, date, text, text) to authenticated;
+
+revoke all on function file_mov.acknowledge_delivery_schedule_alert(uuid, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.acknowledge_delivery_schedule_alert(uuid, text) to authenticated;
+
+revoke all on function file_mov.prepare_department_whatsapp_notifications(uuid, uuid, date, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.prepare_department_whatsapp_notifications(uuid, uuid, date, text) to authenticated;
+
+revoke all on function file_mov.record_department_whatsapp_result(uuid, text, jsonb, text, text, text, text) from public, anon, authenticated, service_role;
+grant execute on function file_mov.record_department_whatsapp_result(uuid, text, jsonb, text, text, text, text) to authenticated;
+
+revoke create on schema file_mov, file_mov_private from filesdigi_commands;
+
+notify pgrst, 'reload schema';
+
+
+-- ===== Migration: supabase/migrations/20270102000100_freeze_booking_after_gate_pass.sql =====
+-- Freeze the entire portal file for a booking once Sales Manager issues its 1-page Gate Pass.
+-- Enforces read-only protection at the database/trigger boundary while allowing only authorized
+-- post-Gate-Pass Security exit & final Archive transitions (`issue_gate_pass`, `record_vehicle_delivery`,
+-- `return_file_to_accounts`, `record_final_archive`) and monthly Finance P&L close (`month_closed_*`).
+
+-- 1. Allow all branch portal roles (including Insurance, PDI, TL) to read delivery_records
+--    so every department workbench can observe Gate Pass freeze state accurately.
+drop policy if exists delivery_records_read on file_mov.delivery_records;
+create policy delivery_records_read on file_mov.delivery_records
+  for select to authenticated
+  using (
+    exists (
+      select 1
+      from file_mov.memberships m
+      where m.branch_id = delivery_records.branch_id
+        and m.staff_id = auth.uid()
+        and m.active
+        and (
+          m.role = any (array[
+            'Security'::file_mov.staff_role,
+            'Accounts'::file_mov.staff_role,
+            'Cashier'::file_mov.staff_role,
+            'Finance'::file_mov.staff_role,
+            'BO'::file_mov.staff_role,
+            'SM'::file_mov.staff_role,
+            'Admin'::file_mov.staff_role,
+            'Accessories'::file_mov.staff_role,
+            'Insurance'::file_mov.staff_role,
+            'PDI'::file_mov.staff_role,
+            'TL'::file_mov.staff_role
+          ])
+          or exists (
+            select 1
+            from file_mov.bookings b
+            where b.id = delivery_records.booking_id
+              and b.team_id = m.team_id
+          )
+        )
+    )
+  );
+
+-- 2. Freeze check helper: returns true once SM approves/issues the 1-page Gate Pass (or Security issues exit pass).
+create or replace function file_mov_private.is_booking_gate_pass_frozen(p_booking uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to ''
+as $$
+  select exists (
+    select 1
+    from file_mov.delivery_records dr
+    where dr.booking_id = p_booking
+      and (dr.sm_gate_pass_approved_at is not null or dr.gate_pass_no is not null)
+  )
+$$;
+
+-- 3. Trigger enforcing the freeze across domain tables.
+create or replace function file_mov_private.enforce_gate_pass_freeze()
+returns trigger
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  v_booking_id uuid;
+begin
+  if tg_table_name = 'bookings' then
+    v_booking_id := coalesce(new.id, old.id);
+    if current_setting('filesdigi.gate_pass_exit_bypass', true) = 'on' then
+      return coalesce(new, old);
+    end if;
+    if file_mov_private.is_booking_gate_pass_frozen(v_booking_id) then
+      raise exception 'gate_pass_frozen' using errcode = '22023';
+    end if;
+    return coalesce(new, old);
+  end if;
+
+  v_booking_id := coalesce(new.booking_id, old.booking_id);
+  if v_booking_id is null or not file_mov_private.is_booking_gate_pass_frozen(v_booking_id) then
+    return coalesce(new, old);
+  end if;
+
+  if tg_table_name = 'booking_documents' then
+    if coalesce(new.kind, old.kind) in ('gate_pass', 'delivery_acknowledgment') then
+      return coalesce(new, old);
+    end if;
+    raise exception 'gate_pass_frozen' using errcode = '22023';
+  end if;
+
+  if tg_table_name = 'finance_ledger_entries' and tg_op = 'UPDATE' then
+    -- Permit monthly P&L lock/reopen metadata updates while keeping customer deal/ledger figures frozen.
+    if row(
+      old.finance_company, old.dsa_dma, old.finance_commission, old.finance_subvention,
+      old.finance_balance, old.insurance_commission, old.tkm_non_target, old.tkm_target,
+      old.incentive_so, old.incentive_insurance, old.incentive_finance, old.incentive_accessories,
+      old.dealer_discount, old.veh_margin, old.acc_incentive, old.admn_incentive,
+      old.kmpl_interest, old.other_income, old.other_expense, old.nett_profit,
+      old.remarks, old.cheque_responsibility_no, old.cheque_responsibility_amt,
+      old.cheque_responsibility_date, old.finance_type, old.finance_non_inhouse_reason,
+      old.outer_finance_bank, old.outer_finance_roi, old.finance_case_comments
+    ) is not distinct from row(
+      new.finance_company, new.dsa_dma, new.finance_commission, new.finance_subvention,
+      new.finance_balance, new.insurance_commission, new.tkm_non_target, new.tkm_target,
+      new.incentive_so, new.incentive_insurance, new.incentive_finance, new.incentive_accessories,
+      new.dealer_discount, new.veh_margin, new.acc_incentive, new.admn_incentive,
+      new.kmpl_interest, new.other_income, new.other_expense, new.nett_profit,
+      new.remarks, new.cheque_responsibility_no, new.cheque_responsibility_amt,
+      new.cheque_responsibility_date, new.finance_type, new.finance_non_inhouse_reason,
+      new.outer_finance_bank, new.outer_finance_roi, new.finance_case_comments
+    ) then
+      return new;
+    end if;
+    raise exception 'gate_pass_frozen' using errcode = '22023';
+  end if;
+
+  raise exception 'gate_pass_frozen' using errcode = '22023';
+end $$;
+
+drop trigger if exists bookings_gate_pass_freeze on file_mov.bookings;
+create trigger bookings_gate_pass_freeze
+  before update or delete on file_mov.bookings
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists booking_payments_gate_pass_freeze on file_mov.booking_payments;
+create trigger booking_payments_gate_pass_freeze
+  before insert or update or delete on file_mov.booking_payments
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists booking_documents_gate_pass_freeze on file_mov.booking_documents;
+create trigger booking_documents_gate_pass_freeze
+  before insert or update or delete on file_mov.booking_documents
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists sales_submissions_gate_pass_freeze on file_mov.sales_submissions;
+create trigger sales_submissions_gate_pass_freeze
+  before insert or update or delete on file_mov.sales_submissions
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists bo_preparations_gate_pass_freeze on file_mov.bo_preparations;
+create trigger bo_preparations_gate_pass_freeze
+  before insert or update or delete on file_mov.bo_preparations
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists insurance_policies_gate_pass_freeze on file_mov.insurance_policies;
+create trigger insurance_policies_gate_pass_freeze
+  before insert or update or delete on file_mov.insurance_policies
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists accounts_records_gate_pass_freeze on file_mov.accounts_records;
+create trigger accounts_records_gate_pass_freeze
+  before insert or update or delete on file_mov.accounts_records
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists accessories_records_gate_pass_freeze on file_mov.accessories_records;
+create trigger accessories_records_gate_pass_freeze
+  before insert or update or delete on file_mov.accessories_records
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists vehicle_change_requests_gate_pass_freeze on file_mov.vehicle_change_requests;
+create trigger vehicle_change_requests_gate_pass_freeze
+  before insert or update or delete on file_mov.vehicle_change_requests
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+drop trigger if exists finance_ledger_entries_gate_pass_freeze on file_mov.finance_ledger_entries;
+create trigger finance_ledger_entries_gate_pass_freeze
+  before insert or update or delete on file_mov.finance_ledger_entries
+  for each row execute function file_mov_private.enforce_gate_pass_freeze();
+
+-- 4. Guard file_mov_private.lock_booking_for_document before reserving/attaching non-exit documents.
+create or replace function file_mov_private.lock_booking_for_document(p_booking uuid, p_kind text)
+returns file_mov.bookings
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+begin
+  if auth.uid() is null or not file_mov_private.is_active() then raise exception 'forbidden' using errcode='42501'; end if;
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found or b.deleted_at is not null then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if p_kind not in ('gate_pass', 'delivery_acknowledgment') and file_mov_private.is_booking_gate_pass_frozen(b.id) then
+    raise exception 'gate_pass_frozen' using errcode='22023';
+  end if;
+
+  if p_kind in ('aadhaar', 'pan', 'passport', 'voter_id', 'address_proof', 'gst_certificate') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'driving_licence' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state='tl_review' and m.role in ('TL','Admin') and (m.role='Admin' or m.team_id=b.team_id))
+        or (b.state in ('sm_review', 'allocated', 'bo_review') and (
+          (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+          or (m.role='TL' and m.team_id=b.team_id)
+          or m.role in ('BO', 'Insurance', 'SM', 'Admin')
+        ))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'customer_photo' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.state='draft' and b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or (b.state in ('tl_review', 'sm_review', 'allocated', 'bo_review') and (
+          (m.role='SO' and b.so_id=auth.uid() and m.team_id=b.team_id)
+          or (m.role='TL' and m.team_id=b.team_id)
+          or m.role in ('BO', 'Insurance', 'SM', 'Admin')
+        ))
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'payment_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or m.role in ('Cashier', 'Finance', 'Accounts', 'TL', 'SM', 'Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'cashier_receipt' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Cashier', 'Finance', 'Accounts', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'vehicle_change_letter' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and (
+        (b.so_id=auth.uid() and m.role='SO' and m.team_id=b.team_id)
+        or m.role in ('TL', 'SM', 'Admin')
+      ) for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind in ('form20', 'form21', 'form22', 'form34', 'sale_letter', 'disclaimer', 'vahan_ack', 'temp_registration_certificate', 'rto_rc_copy') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('BO', 'Insurance', 'Accessories', 'Accounts', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'insurance_policy' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Insurance', 'BO', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_dispatched_at is not null) then
+      raise exception 'insurance_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind in ('vehicle_invoice', 'road_tax_receipt', 'fastag_document') then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accounts', 'BO', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.insurance_completed_at is not null) then
+      raise exception 'insurance_must_precede_invoicing' using errcode='22023';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'accessories_bill' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Accessories', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    if not exists (select 1 from file_mov.bo_preparations prep where prep.booking_id=b.id and prep.accessories_dispatched_at is not null) then
+      raise exception 'accessories_not_dispatched' using errcode='42501';
+    end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'gate_pass' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('Security', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  elsif p_kind = 'delivery_acknowledgment' then
+    perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+      where m.staff_id=auth.uid() and m.branch_id=b.branch_id and m.active and s.active and m.role in ('SO', 'BO', 'Security', 'Admin') for share of m,s;
+    if not found then raise exception 'forbidden' using errcode='42501'; end if;
+    select * into b from file_mov.bookings where id=p_booking for update;
+
+  else
+    raise exception 'invalid_document_kind' using errcode='22023';
+  end if;
+  return b;
+end $$;
+
+-- 5. Update approve_sm_gate_pass & the 4 post-Gate-Pass exit/archive RPCs to work cleanly with the freeze trigger.
+create or replace function file_mov.approve_sm_gate_pass(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_gate_pass_no text default null::text,
+  p_notes text default null::text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  delv file_mov.delivery_records;
+  req jsonb;
+  saved file_mov_private.command_results;
+  actor_name text;
+  v_pass_no text;
+  v_notes text := nullif(left(btrim(coalesce(p_notes, '')), 500), '');
+  v_now timestamptz := now();
+begin
+  if auth.uid() is null or p_operation is null or not file_mov_private.is_active() then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  v_pass_no := nullif(upper(btrim(coalesce(p_gate_pass_no, ''))), '');
+  if v_pass_no is not null and length(v_pass_no) > 64 then
+    raise exception 'invalid_gate_pass_no' using errcode = '22023';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text || p_operation::text, 0));
+  req := jsonb_build_object(
+    'command', 'approve_sm_gate_pass',
+    'booking', p_booking,
+    'revision', p_revision,
+    'gate_pass_no', v_pass_no,
+    'notes', v_notes
+  );
+  select * into saved from file_mov_private.command_results where actor_id = auth.uid() and operation_id = p_operation;
+  if found then
+    if not file_mov_private.can_read_booking_id(p_booking) then raise exception 'forbidden' using errcode = '42501'; end if;
+    if saved.input <> req then raise exception 'operation_reused' using errcode = '22023'; end if;
+    return saved.result;
+  end if;
+
+  select * into b from file_mov.bookings where id = p_booking for update;
+  if not found or b.deleted_at is not null or b.state = 'archived' then
+    raise exception 'forbidden' using errcode = '42501';
+  end if;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id = m.staff_id
+    where m.staff_id = auth.uid() and m.branch_id = b.branch_id and m.active and s.active
+      and m.role in ('SM', 'Admin') for share of m, s;
+  if not found then raise exception 'forbidden' using errcode = '42501'; end if;
+
+  select * into delv from file_mov.delivery_records where booking_id = b.id for update;
+  if not found or delv.financial_closure_at is null then
+    raise exception 'accounts_financial_closure_required' using errcode = '22023';
+  end if;
+
+  if delv.sm_gate_pass_approved_at is not null or delv.gate_pass_no is not null then
+    raise exception 'gate_pass_frozen' using errcode = '22023';
+  end if;
+
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode = '40001'; end if;
+
+  if v_pass_no is null then
+    v_pass_no := 'GP-' || coalesce(
+      nullif(regexp_replace(upper(coalesce(b.data->>'booking_number', '')), '[^A-Z0-9]', '', 'g'), ''),
+      upper(left(b.id::text, 6))
+    );
+  end if;
+
+  select display_name into actor_name from file_mov.staff where id = auth.uid();
+
+  update file_mov.delivery_records set
+    sm_gate_pass_approved_at = v_now,
+    sm_gate_pass_approved_by = auth.uid(),
+    sm_gate_pass_approved_by_name = actor_name,
+    sm_gate_pass_no = v_pass_no,
+    sm_gate_pass_notes = coalesce(v_notes, sm_gate_pass_notes),
+    gate_pass_no = coalesce(gate_pass_no, v_pass_no),
+    status = case
+      when status in ('gate_pass_issued', 'delivered', 'file_returned', 'archived') then status
+      else 'sm_gate_pass_approved'
+    end,
+    updated_at = v_now
+  where booking_id = b.id;
+
+  perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  update file_mov.bookings set revision = revision + 1, updated_at = v_now where id = b.id returning * into b;
+  perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+
+  insert into file_mov.booking_versions(booking_id, revision, data, actor_id, actor_name, form_version)
+    values(b.id, b.revision, b.data, auth.uid(), actor_name, b.form_version);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+    values(b.branch_id, auth.uid(), 'sm.gate_pass_approved', b.id, b.revision,
+      'Sales Manager issued 1-page Gate Pass #' || v_pass_no || ' by ' || coalesce(actor_name, 'SM') || ' (File frozen)');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, req, b.id);
+  return b.id;
+end $$;
+
+create or replace function file_mov.issue_gate_pass(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_gate_pass_no text,
+  p_officer_name text,
+  p_odometer integer,
+  p_document_id uuid default null::uuid
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  v_branch uuid;
+begin
+  if p_operation is null then raise exception 'missing_operation' using errcode='22023'; end if;
+  if exists (select 1 from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation) then
+    select result into b.id from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+    where m.staff_id=auth.uid() and m.branch_id=v_branch and m.active and s.active
+      and m.role in ('Security','Admin') for share of m,s;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if not exists (select 1 from file_mov.delivery_records dr where dr.booking_id=b.id and dr.financial_closure_at is not null) then
+    raise exception 'financial_closure_required_for_gate_pass' using errcode='22023';
+  end if;
+
+  if p_gate_pass_no is null or length(btrim(p_gate_pass_no)) = 0 then
+    raise exception 'missing_gate_pass_no' using errcode='22023';
+  end if;
+
+  if p_document_id is not null then
+    perform 1 from file_mov.booking_documents
+      where id=p_document_id and booking_id=b.id and kind='gate_pass' and status in ('ready','finalized');
+    if not found then raise exception 'invalid_gate_pass_document' using errcode='22023'; end if;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+
+  update file_mov.delivery_records set
+    gate_pass_no=btrim(p_gate_pass_no),
+    gate_pass_issued_at=now(),
+    gate_pass_issued_by=auth.uid(),
+    security_officer_name=btrim(p_officer_name),
+    odometer_reading=coalesce(p_odometer, 15),
+    gate_pass_document_id=coalesce(p_document_id, delivery_records.gate_pass_document_id),
+    status=case when delivery_records.status in ('delivered','file_returned','archived') then delivery_records.status else 'gate_pass_issued' end,
+    updated_at=now()
+  where booking_id=b.id;
+
+  perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  update file_mov.bookings set revision=revision+1, updated_at=now() where id=b.id returning * into b;
+  perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(v_branch, auth.uid(), 'security.gate_pass_issued', b.id, b.revision,
+    'Showroom security gate pass #' || btrim(p_gate_pass_no) || ' issued for vehicle release (Odometer: ' || coalesce(p_odometer, 15)::text || ' km)');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd','issue_gate_pass','booking',b.id,'pass',btrim(p_gate_pass_no)), b.id);
+
+  return b.id;
+end $$;
+
+create or replace function file_mov.record_vehicle_delivery(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_recipient_name text,
+  p_relationship text default 'Self'::text,
+  p_keys_handed_over boolean default true,
+  p_notes text default null::text,
+  p_document_id uuid default null::uuid
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  v_branch uuid;
+begin
+  if p_operation is null then raise exception 'missing_operation' using errcode='22023'; end if;
+  if exists (select 1 from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation) then
+    select result into b.id from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+    where m.staff_id=auth.uid() and m.branch_id=v_branch and m.active and s.active
+      and m.role in ('SO','BO','Security','Admin') for share of m,s;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if not exists (select 1 from file_mov.delivery_records dr where dr.booking_id=b.id and dr.gate_pass_issued_at is not null) then
+    raise exception 'gate_pass_required_before_delivery' using errcode='22023';
+  end if;
+
+  if p_recipient_name is null or length(btrim(p_recipient_name)) = 0 then
+    raise exception 'missing_recipient_name' using errcode='22023';
+  end if;
+
+  if p_document_id is not null then
+    perform 1 from file_mov.booking_documents
+      where id=p_document_id and booking_id=b.id and kind='delivery_acknowledgment' and status in ('ready','finalized');
+    if not found then raise exception 'invalid_delivery_document' using errcode='22023'; end if;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+
+  update file_mov.delivery_records set
+    delivered_at=now(),
+    delivered_by=auth.uid(),
+    recipient_name=btrim(p_recipient_name),
+    recipient_relationship=coalesce(btrim(p_relationship), 'Self'),
+    keys_handed_over=coalesce(p_keys_handed_over, true),
+    delivery_document_id=coalesce(p_document_id, delivery_records.delivery_document_id),
+    delivery_notes=btrim(p_notes),
+    status=case when delivery_records.status in ('file_returned','archived') then delivery_records.status else 'delivered' end,
+    updated_at=now()
+  where booking_id=b.id;
+
+  perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  update file_mov.bookings set revision=revision+1, updated_at=now() where id=b.id returning * into b;
+  perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(v_branch, auth.uid(), 'delivery.vehicle_delivered', b.id, b.revision,
+    'Vehicle handed over to customer (' || btrim(p_recipient_name) || '); keys and delivery kit presented');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd','record_vehicle_delivery','booking',b.id,'recipient',btrim(p_recipient_name)), b.id);
+
+  return b.id;
+end $$;
+
+create or replace function file_mov.return_file_to_accounts(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  v_branch uuid;
+begin
+  if p_operation is null then raise exception 'missing_operation' using errcode='22023'; end if;
+  if exists (select 1 from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation) then
+    select result into b.id from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+    where m.staff_id=auth.uid() and m.branch_id=v_branch and m.active and s.active
+      and m.role in ('Security','Admin') for share of m,s;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if not exists (select 1 from file_mov.delivery_records dr where dr.booking_id=b.id and dr.gate_pass_issued_at is not null) then
+    raise exception 'gate_pass_not_issued' using errcode='22023';
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+
+  update file_mov.delivery_records set
+    security_file_returned_at=now(),
+    security_file_returned_by=auth.uid(),
+    status=case when delivery_records.status = 'archived' then 'archived' else 'file_returned' end,
+    updated_at=now()
+  where booking_id=b.id;
+
+  perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  update file_mov.bookings set revision=revision+1, updated_at=now() where id=b.id returning * into b;
+  perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(v_branch, auth.uid(), 'security.file_returned_to_accounts', b.id, b.revision,
+    'Physical customer file returned by Security back to Accounts for final audit & record archiving');
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd','return_file_to_accounts','booking',b.id), b.id);
+
+  return b.id;
+end $$;
+
+create or replace function file_mov.record_final_archive(
+  p_operation uuid,
+  p_booking uuid,
+  p_revision integer,
+  p_location text,
+  p_physical_audit jsonb default '{}'::jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  v_branch uuid;
+begin
+  if p_operation is null then raise exception 'missing_operation' using errcode='22023'; end if;
+  if exists (select 1 from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation) then
+    select result into b.id from file_mov_private.command_results where actor_id=auth.uid() and operation_id=p_operation;
+    return b.id;
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+  v_branch := b.branch_id;
+
+  perform 1 from file_mov.memberships m join file_mov.staff s on s.id=m.staff_id
+    where m.staff_id=auth.uid() and m.branch_id=v_branch and m.active and s.active
+      and m.role in ('Accounts','Admin') for share of m,s;
+  if not found then raise exception 'forbidden' using errcode='42501'; end if;
+
+  if not exists (select 1 from file_mov.delivery_records dr where dr.booking_id=b.id and dr.security_file_returned_at is not null) then
+    raise exception 'file_must_be_returned_from_security_first' using errcode='22023';
+  end if;
+
+  if p_location is null or length(btrim(p_location)) = 0 then
+    raise exception 'missing_archive_location' using errcode='22023';
+  end if;
+
+  select * into b from file_mov.bookings where id=p_booking for update;
+  if b.revision <> p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+
+  update file_mov.delivery_records set
+    archived_at=now(),
+    archived_by=auth.uid(),
+    archive_location=btrim(p_location),
+    archive_physical_audit=coalesce(p_physical_audit, '{}'::jsonb),
+    status='archived',
+    updated_at=now()
+  where booking_id=b.id;
+
+  perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  update file_mov.bookings set
+    state='archived',
+    revision=revision+1,
+    updated_at=now()
+  where id=b.id returning * into b;
+  perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+
+  insert into file_mov.audit_events(branch_id, actor_id, action, target_id, revision, reason)
+  values(v_branch, auth.uid(), 'accounts.file_archived', b.id, b.revision,
+    'Customer file audit verified; physical folder archived at location: ' || btrim(p_location));
+
+  insert into file_mov_private.command_results values(auth.uid(), p_operation, jsonb_build_object('cmd','record_final_archive','booking',b.id,'loc',btrim(p_location)), b.id);
+
+  return b.id;
+end $$;
+
+-- 6. Allow finalize_booking_document to increment booking revision only for exit documents ('gate_pass', 'delivery_acknowledgment') once frozen.
+create or replace function file_mov.finalize_booking_document(
+  p_document uuid,
+  p_revision integer,
+  p_attestation text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path to ''
+as $$
+declare
+  b file_mov.bookings;
+  d file_mov.booking_documents;
+  signature text;
+  actor_name text;
+begin
+  select * into d from file_mov.booking_documents where id=p_document;
+  if not found or d.uploaded_by<>auth.uid() or auth.uid() is null then raise exception 'forbidden' using errcode='42501'; end if;
+  b := file_mov_private.lock_booking_for_document(d.booking_id, d.kind);
+  select * into d from file_mov.booking_documents where id=p_document for update;
+  if d.status='ready' then return d.id; end if;
+  if b.revision is distinct from p_revision then raise exception 'stale_revision' using errcode='40001'; end if;
+  select encode(extensions.hmac(d.id::text||':'||d.sha256,secret,'sha256'),'hex') into signature from file_mov_private.document_verifier where singleton;
+  if p_attestation is distinct from signature or not file_mov_private.document_object_matches(d.id) or d.owner_snapshot<>file_mov_private.registration_subject(b.data) then raise exception 'invalid_document' using errcode='22023'; end if;
+  update file_mov.booking_documents set status='ready',finalized_at=now() where id=d.id;
+  if d.kind in ('gate_pass', 'delivery_acknowledgment') then
+    perform set_config('filesdigi.gate_pass_exit_bypass', 'on', true);
+  end if;
+  update file_mov.bookings set revision=revision+1,updated_at=now() where id=b.id returning * into b;
+  if d.kind in ('gate_pass', 'delivery_acknowledgment') then
+    perform set_config('filesdigi.gate_pass_exit_bypass', '', true);
+  end if;
+  select display_name into actor_name from file_mov.staff where id=auth.uid();
+  insert into file_mov.booking_versions(booking_id,revision,data,actor_id,actor_name,form_version) values(b.id,b.revision,b.data,auth.uid(),actor_name,b.form_version);
+  insert into file_mov.audit_events(branch_id,actor_id,action,target_id,revision) values(b.branch_id,auth.uid(),'document.attached',d.id,b.revision);
+  return d.id;
+end $$;
+
+-- 7. Ensure PDI can read bookings where PDI was dispatched OR PDI outcome was already recorded (non-pending).
+create or replace function file_mov_private.can_read_booking_id(p_booking uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path to ''
+as $$
+  select exists(
+    select 1 from file_mov.bookings b
+    where b.id = p_booking and (
+      file_mov_private.can_read_booking(b.branch_id, b.team_id, b.so_id)
+      or exists(
+        select 1 from file_mov.memberships m
+        where m.staff_id = auth.uid()
+          and m.active
+          and m.branch_id = b.branch_id
+          and m.role in ('Cashier', 'Finance')
+      )
+      or (
+        b.state not in ('draft', 'cashier_review', 'tl_review', 'sm_review') and exists(
+          select 1 from file_mov.memberships m
+          where m.staff_id = auth.uid()
+            and m.active
+            and m.branch_id = b.branch_id
+            and (
+              m.role in ('Admin', 'BO', 'Finance')
+              or (
+                m.role = 'PDI'
+                and exists(
+                  select 1 from file_mov.bo_preparations p
+                  where p.booking_id = b.id
+                    and (p.pdi_dispatched_at is not null or p.pdi_completed_at is not null or p.pdi_status <> 'pending')
+                )
+              )
+              or (
+                m.role = 'Insurance'
+                and exists(select 1 from file_mov.bo_preparations p where p.booking_id = b.id and p.insurance_dispatched_at is not null)
+              )
+              or (
+                m.role in ('Accounts', 'Cashier')
+                and exists(
+                  select 1 from file_mov.bo_preparations p
+                  where p.booking_id = b.id
+                    and (
+                      p.accounts_dispatched_at is not null
+                      or p.pdi_sent_to_accounts_at is not null
+                      or p.accessories_sent_to_accounts_at is not null
+                    )
+                )
+              )
+              or (
+                m.role = 'Accessories'
+                and exists(select 1 from file_mov.bo_preparations p where p.booking_id = b.id and p.accessories_dispatched_at is not null)
+              )
+              or (
+                m.role = 'Security'
+                and (
+                  exists(select 1 from file_mov.delivery_records d where d.booking_id = b.id and (d.financial_closure_at is not null or d.sm_gate_pass_approved_at is not null))
+                  or b.state in ('bo_review', 'archived')
+                )
+              )
+            )
+        )
+      )
+    )
+  )
+$$;
 
 
 notify pgrst, 'reload schema';

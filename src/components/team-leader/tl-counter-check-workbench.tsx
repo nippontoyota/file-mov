@@ -38,6 +38,7 @@ import {
 import { getDeliveryBlockingPriority } from '@/modules/team-leader/priority';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
 import { RegistrationTypePill } from '@/components/workspace/registration-type-pill';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import { toast } from '@/components/toast';
 import type { BookingData } from '@/modules/bookings/fields';
 import type { Json } from '@/lib/database.types';
@@ -126,6 +127,12 @@ interface TlCounterCheckWorkbenchProps {
   payments: PaymentItem[];
   pendingVehicleChange?: PendingVehicleChangeItem | null;
   discountMatrices?: readonly import('@/modules/bookings/discounts').SmMonthlyMatrixRow[];
+  delivery?: {
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_approved_by_name?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
+  } | null;
   asParam?: string;
 }
 
@@ -139,6 +146,7 @@ export function TlCounterCheckWorkbench({
   payments,
   pendingVehicleChange,
   discountMatrices,
+  delivery = null,
   asParam,
 }: TlCounterCheckWorkbenchProps) {
   const router = useRouter();
@@ -768,6 +776,14 @@ export function TlCounterCheckWorkbench({
       </div>
 
       {/* Header */}
+      <FrozenPortalShell
+        frozen={Boolean(delivery?.sm_gate_pass_approved_at || delivery?.gate_pass_no)}
+        bookingId={booking.id}
+        passNo={delivery?.sm_gate_pass_no || delivery?.gate_pass_no}
+        approvedAt={delivery?.sm_gate_pass_approved_at}
+        approvedBy={delivery?.sm_gate_pass_approved_by_name}
+        canPreviewGatePass={false}
+      >
       {regSentToTl && !regSentToSm && (
         <div
           style={{
@@ -2204,6 +2220,7 @@ export function TlCounterCheckWorkbench({
         </div>
       </div>
 
+      </FrozenPortalShell>
     </div>
   );
 }

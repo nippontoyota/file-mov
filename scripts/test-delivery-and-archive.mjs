@@ -281,9 +281,10 @@ try {
   check(closedId === id, 'Financial closure recorded for booking');
   revision++;
 
-  // D. Idempotent call with same operation ID
+  // D. Idempotent call with same operation ID & payload
   const dupClosure = ok(await acc.rpc('record_financial_closure', {
-    p_operation: closureOp, p_booking: id, p_revision: revision,
+    p_operation: closureOp, p_booking: id, p_revision: revision - 1,
+    p_notes: 'All vehicle invoices, tax receipts, and customer payments verified. Cleared for vehicle release.',
   }));
   check(dupClosure === id, 'Idempotent financial closure returns booking id');
 
@@ -292,6 +293,45 @@ try {
   check(delvRecord1 !== null, 'delivery_records entry created');
   check(delvRecord1.financial_closure_at !== null, 'financial_closure_at timestamp set');
   check(delvRecord1.status === 'financial_closed', 'delivery_records status is financial_closed');
+
+  // ---------------------------------------------------------
+  // 2b. Test SM 1-Page Gate Pass Issuance & Portal-Wide Freeze
+  // ---------------------------------------------------------
+
+  const unauthSmGp = await so.rpc('approve_sm_gate_pass', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+  });
+  check(unauthSmGp.error && unauthSmGp.error.code === '42501', 'SO rejected from issuing SM 1-Page Gate Pass');
+
+  const smGpOp = randomUUID();
+  const smGpId = ok(await sm.rpc('approve_sm_gate_pass', {
+    p_operation: smGpOp, p_booking: id, p_revision: revision,
+    p_notes: 'All clearances verified by SM',
+  }));
+  check(smGpId === id, 'SM issues 1-Page Gate Pass');
+  revision++;
+
+  const dupSmGpNewOp = await sm.rpc('approve_sm_gate_pass', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+  });
+  check(dupSmGpNewOp.error && dupSmGpNewOp.error.code === '22023' && dupSmGpNewOp.error.message?.includes('gate_pass_frozen'), 'Duplicate SM Gate Pass issue rejected once frozen');
+
+  const frozenSched = await so.rpc('update_so_delivery_schedule', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_delivery_date: '2026-12-28',
+  });
+  check(frozenSched.error && frozenSched.error.code === '22023' && frozenSched.error.message?.includes('gate_pass_frozen'), 'SO delivery schedule edit rejected once Gate Pass issued');
+
+  const frozenTaxDoc = await acc.rpc('reserve_booking_document', {
+    p_operation: randomUUID(), p_booking: id, p_revision: revision,
+    p_kind: 'road_tax_receipt', p_filename: 'frozen-tax.pdf', p_mime: 'application/pdf',
+    p_size: 128, p_sha256: 'a'.repeat(64),
+  });
+  check(frozenTaxDoc.error && frozenTaxDoc.error.code === '22023' && frozenTaxDoc.error.message?.includes('gate_pass_frozen'), 'Accounts document upload rejected once Gate Pass issued');
+
+  const { data: delvFrozen } = await sm.from('delivery_records').select('*').eq('booking_id', id).single();
+  check(delvFrozen.sm_gate_pass_approved_at !== null, 'sm_gate_pass_approved_at timestamp recorded');
+  check(delvFrozen.status === 'sm_gate_pass_approved', 'delivery_records status is sm_gate_pass_approved');
 
   // ---------------------------------------------------------
   // 3. Test Security Gate Pass Counter (SRC-X10, SRC-T07, R-15)

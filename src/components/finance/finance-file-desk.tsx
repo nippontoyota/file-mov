@@ -19,6 +19,7 @@ import type { Form20Data } from '@/modules/back-office/form20-types';
 import type { ExtraFormsDataMap } from '@/modules/back-office/extra-forms';
 import { toast } from '@/components/toast';
 import { SpecialRequestBadge } from '@/components/workspace/special-request-badge';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import { InHouseSelect } from '@/components/bookings/in-house-select';
 import { bookingDocumentsEndpoint } from '@/lib/role-url';
 import {
@@ -88,6 +89,7 @@ export function FinanceFileDesk({
   allocationRef,
   asParam = 'fin',
   submission,
+  deliveryRecord = null,
   payments,
   financeLedger,
   isMonthLocked,
@@ -95,6 +97,9 @@ export function FinanceFileDesk({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const asQuery = asParam ? `?as=${encodeURIComponent(asParam)}` : '';
+  const isGatePassFrozen = Boolean(
+    deliveryRecord?.sm_gate_pass_approved_at || deliveryRecord?.gate_pass_no,
+  );
 
   const doFileInputRef = useRef<HTMLInputElement | null>(null);
   const [doMethod, setDoMethod] = useState<'finance_do' | 'neft_rtgs' | 'cheque'>('finance_do');
@@ -294,6 +299,14 @@ export function FinanceFileDesk({
       </div>
 
       {/* 1. Financing Type (1-click In-House, inline details only for Cash/Outer) */}
+      <FrozenPortalShell
+        frozen={isGatePassFrozen}
+        bookingId={booking.id}
+        passNo={deliveryRecord?.sm_gate_pass_no || deliveryRecord?.gate_pass_no}
+        approvedAt={deliveryRecord?.sm_gate_pass_approved_at}
+        approvedBy={deliveryRecord?.sm_gate_pass_approved_by_name}
+        canPreviewGatePass={false}
+      >
       <section style={{ borderTop: '1px solid #e2e8f0', paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -708,6 +721,7 @@ export function FinanceFileDesk({
           </div>
         </div>
       )}
+      </FrozenPortalShell>
     </div>
   );
 }

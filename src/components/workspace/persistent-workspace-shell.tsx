@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname, useSearchParams } from "next/navigation";
 import { signOut } from "@/modules/identity/actions";
 import { Icon, type IconName } from "./icon";
+import { DeliveryAlertPopup } from "./delivery-alert-popup";
 import { MobileNavigation } from "./mobile-navigation";
 import { SectionNavigation } from "./section-navigation";
 import {
@@ -260,6 +261,7 @@ export function PersistentWorkspaceShell({
 
         <main className={styles.topbarMain}>
           <div className={styles.topbarPageContent}>{children}</div>
+          <DeliveryAlertPopup />
           <SectionNavigation />
         </main>
       </div>
@@ -389,6 +391,7 @@ export function PersistentWorkspaceShell({
           </Link>
         </div>
         <div className={styles.pageContent} data-print-passthrough="true">{children}</div>
+        <DeliveryAlertPopup />
         <SectionNavigation />
       </div>
     </div>

@@ -68,6 +68,9 @@ export interface LedgerAccessoriesRecord {
 export interface LedgerDeliveryRecord {
   status?: string | null;
   gate_pass_no?: string | null;
+  sm_gate_pass_approved_at?: string | null;
+  sm_gate_pass_approved_by_name?: string | null;
+  sm_gate_pass_no?: string | null;
   delivered_at?: string | null;
   security_file_returned_at?: string | null;
 }

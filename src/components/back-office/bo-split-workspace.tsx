@@ -10,6 +10,7 @@ import {
   RegistrationTypePill,
   extractRegistrationType,
 } from '@/components/workspace/registration-type-pill';
+import { FrozenPortalShell } from '@/components/workspace/frozen-file-banner';
 import type { LedgerPaymentItem } from '@/components/ledger/ledger-types';
 import { BoWorkbenchSplit } from './bo-workbench-split';
 import type { Json } from '@/lib/database.types';
@@ -71,8 +72,16 @@ export function BoSplitWorkspace({
   insurancePolicy,
   accountsRecord,
   accessoriesRecord,
+  deliveryRecord,
   initialTab,
 }: BoSplitWorkspaceProps) {
+  const isGatePassFrozen = Boolean(
+    deliveryRecord?.sm_gate_pass_approved_at || deliveryRecord?.gate_pass_no,
+  );
+  const frozenPassNo = String(
+    deliveryRecord?.sm_gate_pass_no || deliveryRecord?.gate_pass_no || '',
+  );
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -213,6 +222,14 @@ export function BoSplitWorkspace({
             )}
 
             <div className={splitStyles.mainColumnBody} data-print-passthrough="true">
+              <FrozenPortalShell
+                frozen={isGatePassFrozen}
+                bookingId={booking.id}
+                passNo={frozenPassNo}
+                approvedAt={deliveryRecord?.sm_gate_pass_approved_at ? String(deliveryRecord.sm_gate_pass_approved_at) : null}
+                approvedBy={deliveryRecord?.sm_gate_pass_approved_by_name ? String(deliveryRecord.sm_gate_pass_approved_by_name) : null}
+                canPreviewGatePass={false}
+              >
               <BoWorkbenchSplit
                 bookingId={booking.id}
                 revision={booking.revision}
@@ -228,6 +245,7 @@ export function BoSplitWorkspace({
                 accessoriesRecord={accessoriesRecord}
                 initialTab={initialTab}
               />
+              </FrozenPortalShell>
             </div>
           </div>
         </div>

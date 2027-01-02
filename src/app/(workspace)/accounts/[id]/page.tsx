@@ -57,7 +57,7 @@ export default async function AccountsFilePage({
       .maybeSingle(),
     session.client
       .from('delivery_records')
-      .select('id,status,financial_closure_at,financial_closure_notes,gate_pass_no,delivered_at,security_file_returned_at,archived_at,archive_location')
+      .select('id,status,financial_closure_at,financial_closure_notes,sm_gate_pass_approved_at,sm_gate_pass_approved_by_name,sm_gate_pass_no,sm_gate_pass_notes,gate_pass_no,delivered_at,security_file_returned_at,archived_at,archive_location')
       .eq('booking_id', id)
       .maybeSingle(),
     session.client
@@ -83,6 +83,19 @@ export default async function AccountsFilePage({
         vahan_docs_verified_at: rawPrep.vahan_docs_verified_at,
         road_tax_dispatched_at: rawPrep.road_tax_dispatched_at,
         accounts_completed_at: rawPrep.accounts_completed_at,
+        pdi_dispatched_at: rawPrep.pdi_dispatched_at,
+        pdi_status: rawPrep.pdi_status,
+        pdi_completed_at: rawPrep.pdi_completed_at,
+        pdi_sent_to_accounts_at: rawPrep.pdi_sent_to_accounts_at,
+        pdi_sent_to_accounts_by_name: rawPrep.pdi_sent_to_accounts_by_name,
+        accessories_dispatched_at: rawPrep.accessories_dispatched_at,
+        accessories_completed_at: rawPrep.accessories_completed_at,
+        accessories_sent_to_accounts_at: rawPrep.accessories_sent_to_accounts_at,
+        accessories_sent_to_accounts_by_name: rawPrep.accessories_sent_to_accounts_by_name,
+        rto_completed_at: rawPrep.rto_completed_at,
+        rto_registration_no: rawPrep.rto_registration_no,
+        reg_completed_at: rawPrep.reg_completed_at,
+        reg_completion_mode: rawPrep.reg_completion_mode,
         vahan_app_no: rawPrep.vahan_app_no,
         vahan_entered_at: rawPrep.vahan_entered_at,
         form20_data: (rawPrep.form20_data ?? null) as Partial<Form20Data> | null,

@@ -97,6 +97,12 @@ export interface SmQueueItem {
     registration_sent_to_sm_at?: string | null;
     registration_sent_to_sm_by_name?: string | null;
   } | null;
+  delivery?: {
+    financial_closure_at?: string | null;
+    sm_gate_pass_approved_at?: string | null;
+    sm_gate_pass_no?: string | null;
+    gate_pass_no?: string | null;
+  } | null;
   documents: SmQueueDoc[];
   payments: SmQueuePayment[];
 }
@@ -193,6 +199,8 @@ export function SmExpandableQueue({
         <tbody>
           {items.map((item, idx) => {
             const isExpanded = expandedIds.includes(item.id);
+            const isGatePassFrozen = Boolean(item.delivery?.sm_gate_pass_approved_at || item.delivery?.gate_pass_no);
+            const gatePassNo = item.delivery?.sm_gate_pass_no || item.delivery?.gate_pass_no || '';
             const isSmReview = item.state === 'sm_review';
             const discountVerified = Boolean(item.sub?.discount_verified_at);
             const hasSentToBo = item.state === 'bo_review' || item.state === 'delivered' || item.state === 'archived';
@@ -253,6 +261,7 @@ export function SmExpandableQueue({
               <FragmentRow
                 key={item.id}
                 isExpanded={isExpanded}
+                isFrozen={isGatePassFrozen}
                 onToggle={() => toggleRow(item.id)}
                 rowCells={
                   <>
@@ -332,7 +341,16 @@ export function SmExpandableQueue({
                     </td>
 
                     <td>
-                      {hasSentToBo ? (
+                      {isGatePassFrozen ? (
+                        <div>
+                          <span className={styles.badge} style={{ background: '#e2e8f0', color: '#334155', borderColor: '#cbd5e1' }}>
+                            Gate Pass {gatePassNo || 'Issued'} · Frozen
+                          </span>
+                          <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                            Preview &amp; Print Gate Pass Only
+                          </div>
+                        </div>
+                      ) : hasSentToBo ? (
                         <div>
                           <span className={`${styles.badge} ${styles.badgeGreen}`}>
                             Sent to BO · Disc {inr(approvedDiscount)}
@@ -532,12 +550,22 @@ export function SmExpandableQueue({
                       isPending={isPending && submittingId === item.id}
                       onApprove={(payload) => handleApproveDiscount(item, payload)}
                       secondaryActionSlot={
-                        <Link
-                          href={`/sales-manager/${item.id}${asQueryQuestion}`}
-                          className={styles.fullWorkbenchRedBtn}
-                        >
-                          Full Workbench →
-                        </Link>
+                        isGatePassFrozen ? (
+                          <Link
+                            href={`/bookings/${item.id}/print-gate-pass${asQueryQuestion || '?as=sm'}`}
+                            className={styles.fullWorkbenchRedBtn}
+                            style={{ background: '#0f172a', borderColor: '#0f172a' }}
+                          >
+                            Preview &amp; Print Gate Pass →
+                          </Link>
+                        ) : (
+                          <Link
+                            href={`/sales-manager/${item.id}${asQueryQuestion}`}
+                            className={styles.fullWorkbenchRedBtn}
+                          >
+                            Full Workbench →
+                          </Link>
+                        )
                       }
                     />
                   </div>
@@ -553,11 +581,13 @@ export function SmExpandableQueue({
 
 function FragmentRow({
   isExpanded,
+  isFrozen = false,
   onToggle,
   rowCells,
   expandedContent,
 }: {
   isExpanded: boolean;
+  isFrozen?: boolean;
   onToggle: () => void;
   rowCells: React.ReactNode;
   expandedContent: React.ReactNode;
@@ -567,6 +597,7 @@ function FragmentRow({
       <tr
         onClick={onToggle}
         className={`${styles.clickableRow} ${isExpanded ? styles.expandedHeaderRow : ''}`}
+        style={isFrozen ? { opacity: 0.72, background: '#f1f5f9' } : undefined}
       >
         {rowCells}
       </tr>

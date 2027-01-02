@@ -61,6 +61,34 @@
   cursor: not-allowed;
 }
 
+.triggerToneGreen {
+  background: #f0fdf4;
+  border-color: #16a34a;
+  color: #166534;
+}
+
+.triggerToneGreen:hover {
+  border-color: #15803d;
+}
+
+.triggerToneGreen .chevron {
+  color: #15803d;
+}
+
+.triggerToneAmber {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.triggerToneAmber:hover {
+  border-color: #d97706;
+}
+
+.triggerToneAmber .chevron {
+  color: #b45309;
+}
+
 .label {
   font-weight: 550;
   overflow: hidden;

@@ -27,11 +27,11 @@ export default async function AccessoriesFilePage({
   );
   if (!membership) redirect('/workspace');
 
-  const [bookingRes, accessoriesRes, billDocRes] = await Promise.all([
+  const [bookingRes, accessoriesRes, billDocRes, deliveryRes] = await Promise.all([
     session.client
       .from('bookings')
       .select(
-        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,engine_no,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(*)',
+        'id,state,revision,deleted_at,data,branches(name),sales_submissions(allocation_ref,engine_no,tl_confirmed_delivery_date,tl_special_request,tl_special_request_notes,registration_stage1_data),bo_preparations(*)',
       )
       .eq('id', id)
       .maybeSingle(),
@@ -44,6 +44,11 @@ export default async function AccessoriesFilePage({
       .eq('status', 'ready')
       .order('version', { ascending: false })
       .limit(1)
+      .maybeSingle(),
+    session.client
+      .from('delivery_records')
+      .select('sm_gate_pass_approved_at,sm_gate_pass_approved_by_name,sm_gate_pass_no,gate_pass_no')
+      .eq('booking_id', id)
       .maybeSingle(),
   ]);
 
@@ -77,12 +82,16 @@ export default async function AccessoriesFilePage({
       engineNo={sub?.engine_no || f20?.engine_no || null}
       specialRequest={Boolean(sub?.tl_special_request)}
       specialRequestNotes={sub?.tl_special_request_notes || null}
+      deliveryDate={s1?.delivery_date || sub?.tl_confirmed_delivery_date || parsed.likely_delivery_date || null}
       boFinalisedByName={prep?.bo_stage1_finalised_by_name || null}
       dispatchedAt={prep?.accessories_dispatched_at || null}
+      sentToAccountsAt={prep?.accessories_sent_to_accounts_at || accessoriesRes.data?.bo_forwarded_at || null}
+      sentToAccountsByName={prep?.accessories_sent_to_accounts_by_name || null}
       asParam={asParam || undefined}
       canEdit={canEdit}
       canSignMargin={canSignMargin}
       accessories={accessoriesRes.data}
+      delivery={deliveryRes.data}
       billDoc={billDocRes.data ?? null}
     />
   );
